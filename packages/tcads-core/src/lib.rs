@@ -133,7 +133,7 @@ pub use ads::{
     AdsSymbolUploadInfoV1, AdsSymbolUploadInfoV2, AdsSymbolUploadInfoV3, AdsSystemState,
     AdsSystemStateFlags, AdsTargetType, AdsTransMode, AdsTypeCategory, AdsTypeFlags, AdsTypeId,
     AdsTypeInfo, AdsTypeInfoIterator, AdsTypeInfoIteratorOwned, DeviceState, Guid, IndexGroup,
-    IndexOffset, InvokeId, LogEntry, LogMessageType, SumAddNotificationIter,
+    IndexOffset, InvokeId, LogEntry, LogMessageType, StateFlag, SumAddNotificationIter,
     SumAddNotificationRequest, SumAddNotificationResponse, SumDeleteNotificationIter,
     SumDeleteNotificationResponse, SumReadRequest, SumReadResponse, SumReadResponseIter,
     SumReadResponseOwned, SumReadWriteRequest, SumReadWriteRequestOwned, SumReadWriteResponse,
