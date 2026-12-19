@@ -1,22 +1,50 @@
 use super::AdsRequest;
+use crate::tasks::blocking::responder::{FromRequest, Responder, error_resp_frame};
 use std::io::Read;
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
-use tcads_core::ads::StateFlag;
-use tcads_core::protocol::RouterNotification;
+use tcads_core::protocol::{
+    AdsReadDeviceInfoRequest, AdsReadRequest, AdsReadStateRequest, AdsReadWriteRequest,
+    AdsWriteControlRequest, AdsWriteRequest, RouterNotification,
+};
 use tcads_core::{AdsCommand, AdsHeader, AdsReturnCode, AmsCommand, AmsFrame};
 use tcads_io::blocking::AmsReader;
+
+/// Spawns a dedicated reader thread that turns incoming frames into [`AdsRequest`]s.
+///
+/// Every ADS request with a readable header gets exactly one answer: either its
+/// [`Responder`] goes to the user through the returned [`Receiver`], or the reader answers it
+/// itself with an error code:
+///
+/// - `AdsErrDeviceSrvNotSupp` for a command the server does not handle yet.
+/// - `AdsErrDeviceInvalidParm` for a request whose body does not parse, or a request sent
+///   with the response flag set. Frames that already carry an error code are not answered,
+///   so two servers cannot bounce errors back and forth.
+///
+/// Frames without a readable ADS header are skipped, because there is no address to answer.
+///
+/// The thread exits when the connection closes, when the router sends a `PortClose`, or when
+/// the [`Receiver`] is dropped and the next request cannot be delivered.
 pub struct AmsRequestReader;
 
 impl AmsRequestReader {
+    /// Spawns the reader thread.
+    ///
+    /// Returns a [`Receiver`] for the requests and a [`JoinHandle`] that yields the error the
+    /// thread stopped with, or `Ok(())` if the connection closed normally.
+    ///
+    /// The thread owns `write_tx` and gives each responder a clone of it. A
+    /// [`ShutdownToken`](crate::devices::ads_device::blocking::ShutdownToken) holds only a weak
+    /// reference, so once this thread ends, the token cannot keep the writer thread alive.
     pub fn spawn<R: Read + Send + 'static>(
-        write_tx: Sender<AmsFrame>,
+        write_tx: Arc<Sender<AmsFrame>>,
         reader: AmsReader<R>,
     ) -> (Receiver<AdsRequest>, JoinHandle<crate::Result<()>>) {
         let (tx, rx) = mpsc::channel();
         let handle = thread::spawn(move || {
             for result in reader.incoming() {
-                let Ok(frame) = result else { continue };
+                let frame = result?;
 
                 match frame.header().command() {
                     AmsCommand::RouterNotification => {
@@ -25,42 +53,24 @@ impl AmsRequestReader {
                         }
                     }
                     AmsCommand::AdsCommand => {
-                        let Ok((header, data)) = AdsHeader::parse_prefix(frame.payload()) else {
+                        let Ok((header, _)) = AdsHeader::parse_prefix(frame.payload()) else {
                             continue;
                         };
 
-                        match header.command_id() {
-                            AdsCommand::AdsReadDeviceInfo => {
-                                tx.send(AdsRequest::ReadDeviceInfo(
-                                    (header.with_swapped_addrs(), write_tx.clone()).into(),
-                                ))?
+                        if header.state_flags().is_response() {
+                            // Never answer an error with an error, or two servers can bounce frames forever.
+                            if header.error_code().is_success() {
+                                write_tx.send(reject(
+                                    &header,
+                                    AdsReturnCode::AdsErrDeviceInvalidParm,
+                                ))?;
                             }
-                            AdsCommand::AdsRead => tx.send(AdsRequest::Read)?,
-                            AdsCommand::AdsWrite => tx.send(AdsRequest::Write)?,
-                            AdsCommand::AdsReadState => tx.send(AdsRequest::ReadState)?,
-                            AdsCommand::AdsWriteControl => tx.send(AdsRequest::WriteControl)?,
-                            AdsCommand::AdsAddDeviceNotification => {
-                                tx.send(AdsRequest::AddNotification)?
-                            }
-                            AdsCommand::AdsDeleteDeviceNotification => {
-                                tx.send(AdsRequest::DeleteNotification)?
-                            }
-                            AdsCommand::AdsReadWrite => tx.send(AdsRequest::ReadWrite)?,
-                            _ => {
-                                let header = AdsHeader::new(
-                                    *header.source(),
-                                    *header.target(),
-                                    header.command_id(),
-                                    StateFlag::tcp_ads_response(),
-                                    0,
-                                    AdsReturnCode::AdsErrDeviceSrvNotSupp,
-                                    header.invoke_id(),
-                                );
+                            continue;
+                        }
 
-                                let frame =
-                                    AmsFrame::new(AmsCommand::AdsCommand, header.to_bytes());
-                                write_tx.send(frame)?;
-                            }
+                        match to_request(&frame, &header, &write_tx) {
+                            Ok(request) => tx.send(request)?,
+                            Err(code) => write_tx.send(reject(&header, code))?,
                         }
                     }
                     AmsCommand::PortClose => break,
@@ -73,4 +83,79 @@ impl AmsRequestReader {
 
         (rx, handle)
     }
+}
+
+/// Turns a request frame into an [`AdsRequest`], or returns the code to reject it with.
+fn to_request(
+    frame: &AmsFrame,
+    header: &AdsHeader,
+    write_tx: &Sender<AmsFrame>,
+) -> Result<AdsRequest, AdsReturnCode> {
+    let invalid = |_| AdsReturnCode::AdsErrDeviceInvalidParm;
+
+    match header.command_id() {
+        AdsCommand::AdsReadDeviceInfo => {
+            let req = AdsReadDeviceInfoRequest::try_from(frame).map_err(invalid)?;
+            Ok(AdsRequest::ReadDeviceInfo(Responder::from_request(
+                &req,
+                write_tx.clone(),
+            )))
+        }
+        AdsCommand::AdsRead => {
+            let req = AdsReadRequest::try_from(frame).map_err(invalid)?;
+            Ok(AdsRequest::Read(
+                req.index_group(),
+                req.index_offset(),
+                req.length(),
+                Responder::from_request(&req, write_tx.clone()),
+            ))
+        }
+        AdsCommand::AdsWrite => {
+            let req = AdsWriteRequest::try_from(frame).map_err(invalid)?;
+            Ok(AdsRequest::Write(
+                req.index_group(),
+                req.index_offset(),
+                req.data().to_vec(),
+                Responder::from_request(&req, write_tx.clone()),
+            ))
+        }
+        AdsCommand::AdsReadWrite => {
+            let req = AdsReadWriteRequest::try_from(frame).map_err(invalid)?;
+            Ok(AdsRequest::ReadWrite(
+                req.index_group(),
+                req.index_offset(),
+                req.read_length(),
+                req.data().to_vec(),
+                Responder::from_request(&req, write_tx.clone()),
+            ))
+        }
+        AdsCommand::AdsReadState => {
+            let req = AdsReadStateRequest::try_from(frame).map_err(invalid)?;
+            Ok(AdsRequest::ReadState(Responder::from_request(
+                &req,
+                write_tx.clone(),
+            )))
+        }
+        AdsCommand::AdsWriteControl => {
+            let req = AdsWriteControlRequest::try_from(frame).map_err(invalid)?;
+            Ok(AdsRequest::WriteControl(
+                req.ads_state(),
+                req.device_state(),
+                req.data().to_vec(),
+                Responder::from_request(&req, write_tx.clone()),
+            ))
+        }
+        _ => Err(AdsReturnCode::AdsErrDeviceSrvNotSupp),
+    }
+}
+
+/// The error answer for a request the reader rejects itself.
+fn reject(request: &AdsHeader, code: AdsReturnCode) -> AmsFrame {
+    error_resp_frame(
+        *request.source(),
+        *request.target(),
+        request.command_id(),
+        request.invoke_id(),
+        code,
+    )
 }
