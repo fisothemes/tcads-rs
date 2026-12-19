@@ -14,3 +14,6 @@ serde_json = { workspace = true }
 tcads = { workspace = true, features = ["tokio"]}
 tokio = { workspace = true, features = ["full"] }
 tokio-stream = { workspace = true }
+
+[lints]
+workspace = true
