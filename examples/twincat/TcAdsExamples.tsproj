@@ -1,6 +1,6 @@
 <?xml version="1.0"?>
-<TcSmProject xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://www.beckhoff.com/schemas/2012/07/TcSmProject" TcSmVersion="1.0" TcVersion="3.1.4024.68">
-	<Project ProjectGUID="{524B9AF6-F061-4331-8400-C2BEDFCF4D20}" Target64Bit="true" ShowHideConfigurations="#x6">
+<TcSmProject xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://www.beckhoff.com/schemas/2012/07/TcSmProject" TcSmVersion="1.0" TcVersion="3.1.4024.78">
+	<Project ProjectGUID="{524B9AF6-F061-4331-8400-C2BEDFCF4D20}" TargetNetId="39.139.122.3.1.1" ShowHideConfigurations="#x6">
 		<System>
 			<Tasks>
 				<Task Id="3" Priority="20" CycleTime="100000" AmsPort="350" AdtTasks="true">
@@ -10,7 +10,7 @@
 		</System>
 		<Plc>
 			<Project GUID="{A30889D2-7BD9-4264-BDCD-37B03F63F7C4}" Name="TcAdsExamplesPlcRt" PrjFilePath="TcAdsExamplesPlcRt\TcAdsExamplesPlcRt.plcproj" TmcFilePath="TcAdsExamplesPlcRt\TcAdsExamplesPlcRt.tmc" ReloadTmc="true" AmsPort="851" FileArchiveSettings="#x000e" CopyTmcToTarget="true" SymbolicMapping="true">
-				<Instance Id="#x08502000" TcSmClass="TComPlcObjDef" KeepUnrestoredLinks="2" TmcPath="TcAdsExamplesPlcRt\TcAdsExamplesPlcRt.tmc" TmcHash="{ABFBA7BE-13F5-5AC3-A5EB-18A755A49276}">
+				<Instance Id="#x08502000" TcSmClass="TComPlcObjDef" KeepUnrestoredLinks="2" TmcPath="TcAdsExamplesPlcRt\TcAdsExamplesPlcRt.tmc" TmcHash="{61367DAA-229E-7809-819B-A4873AC33F7F}">
 					<Name>TcAdsExamplesPlcRt Instance</Name>
 					<CLSID ClassFactory="TcPlc30">{08500001-0000-0000-F000-000000000064}</CLSID>
 					<Contexts>

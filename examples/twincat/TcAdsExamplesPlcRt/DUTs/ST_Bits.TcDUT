@@ -1,0 +1,14 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1" ProductVersion="3.1.4024.16">
+  <DUT Name="ST_Bits" Id="{0bf90f3d-c237-4e42-8355-c05e3f14cc44}">
+    <Declaration><![CDATA[TYPE ST_Bits :
+STRUCT
+	a		: BIT;
+	b		: BIT;
+	c		: BIT;
+	d		: BIT;
+END_STRUCT
+END_TYPE
+]]></Declaration>
+  </DUT>
+</TcPlcObject>
