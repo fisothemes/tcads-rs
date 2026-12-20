@@ -1,5 +1,10 @@
 # Personal
 .sandbox/
+examples/src/bin/play*.rs
+*_dump.*
+*-dump.*
+*.diff
+*.patch
 
 # Rust
 target/
