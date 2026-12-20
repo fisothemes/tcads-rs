@@ -1,6 +1,6 @@
 use crate::TypeProvider;
 use std::collections::HashSet;
-use tcads_core::{AdsFieldInfo, AdsTypeCategory, AdsTypeInfo};
+use tcads_core::{AdsFieldInfo, AdsTypeCategory, AdsTypeId, AdsTypeInfo};
 
 // The maximum allowed depth when recursively unwrapping `ALIAS` types.
 /// Prevents cyclic alias declarations in the PLC from causing an infinite loop.
@@ -218,6 +218,11 @@ pub fn missing_types(type_info: &AdsTypeInfo, provider: &impl TypeProvider) -> V
 /// via the [`TypeProvider`], carrying its byte offset and size within the
 /// struct.
 ///
+/// A packed `BIT` member (a field with [`AdsTypeFlags::BIT_VALUES`](tcads_core::AdsTypeFlags::BIT_VALUES)
+/// set) shares its byte with other members, and the PLC gives its offset and size in bits.
+/// [`resolve_fields`] converts that to the byte holding the bit, with a size of 1, and
+/// keeps the bit's position within that byte in [`bit`](Self::bit).
+///
 /// Resolving a field is a [`TypeProvider`] lookup by name plus alias unwinding.
 /// A struct's field types are fixed for the type, identical across every
 /// element of an array of that struct; only the underlying bytes differ per
@@ -228,6 +233,7 @@ pub fn missing_types(type_info: &AdsTypeInfo, provider: &impl TypeProvider) -> V
 pub struct ResolvedField<'a> {
     offset: u32,
     size: u32,
+    bit: Option<u8>,
     type_info: &'a AdsTypeInfo,
     name: &'a str,
 }
@@ -238,6 +244,7 @@ impl<'a> ResolvedField<'a> {
         Self {
             offset,
             size,
+            bit: None,
             type_info,
             name: "",
         }
@@ -256,6 +263,12 @@ impl<'a> ResolvedField<'a> {
     /// Returns the size of this field in bytes.
     pub fn size(&self) -> u32 {
         self.size
+    }
+
+    /// Returns the bit position (0 to 7) within the byte at [`offset`](Self::offset), if this
+    /// field is a packed `BIT` member. `None` for every other field.
+    pub fn bit(&self) -> Option<u8> {
+        self.bit
     }
 
     /// Returns the resolved type info for this field.
@@ -284,12 +297,48 @@ pub fn resolve_fields<'a>(
                 .get_type_info(type_name)
                 .ok_or_else(|| crate::Error::TypeNotFound(type_name.to_string()))?;
             let type_info = resolve_alias(raw, provider, ptr_size)?;
+
+            if field.flags().is_bit_values() {
+                return resolve_bit_field(field, type_info);
+            }
+
             Ok(ResolvedField {
                 offset: field.offset(),
                 size: field.size(),
+                bit: None,
                 type_info,
                 name: field.name(),
             })
         })
         .collect()
+}
+
+/// Converts a packed `BIT` member's bit offset to the byte that holds it plus the bit
+/// position within that byte.
+///
+/// TwinCAT packs consecutive `BIT` members into shared bytes, filling each byte from the
+/// lowest bit up. Only single-bit `BIT` fields are known to carry the flag, so anything
+/// else is refused rather than read at a guessed position.
+fn resolve_bit_field<'a>(
+    field: &'a AdsFieldInfo,
+    type_info: &'a AdsTypeInfo,
+) -> Result<ResolvedField<'a>, crate::Error> {
+    if field.size() != 1 || type_info.type_id() != AdsTypeId::Bit {
+        return Err(crate::Error::TypeMismatch {
+            expected: format!(
+                "a 1-bit BIT for packed field '{}', got {} bit(s) of {:?}",
+                field.name(),
+                field.size(),
+                type_info.type_id()
+            ),
+        });
+    }
+
+    Ok(ResolvedField {
+        offset: field.offset() / 8,
+        size: 1,
+        bit: Some((field.offset() % 8) as u8),
+        type_info,
+        name: field.name(),
+    })
 }

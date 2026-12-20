@@ -1,7 +1,6 @@
 use super::unsupported_serialize_methods;
 use crate::TypeProvider;
 use crate::resolvers::ResolvedField;
-use crate::ser::AdsSerializer;
 use serde::ser::{Impossible, SerializeMap};
 use std::rc::Rc;
 
@@ -62,22 +61,7 @@ impl<'ser, P: TypeProvider> SerializeMap for AdsMapSerializer<'ser, P> {
             .take()
             .expect("serialize_value called before serialize_key");
 
-        let start = field.offset() as usize;
-        let end = start + field.size() as usize;
-        let len = self.output.len();
-        let field_output = self
-            .output
-            .get_mut(start..end)
-            .ok_or(crate::Error::SizeMismatch {
-                expected: end,
-                got: len,
-            })?;
-
-        value.serialize(AdsSerializer::new(
-            field_output,
-            field.type_info(),
-            self.provider,
-        ))
+        super::serialize_field(value, &field, self.output, self.provider)
     }
 
     fn end(self) -> Result<Self::Ok, Self::Error> {

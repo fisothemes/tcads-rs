@@ -51,15 +51,7 @@ impl<'de, P: TypeProvider> MapAccess<'de> for AdsMapAccess<'de, P> {
         let field = self.fields[self.index].clone();
         self.index += 1;
 
-        let start = field.offset() as usize;
-        let end = start + field.size() as usize;
-        let field_bytes = self
-            .input
-            .get(start..end)
-            .ok_or(crate::Error::SizeMismatch {
-                expected: end,
-                got: self.input.len(),
-            })?;
+        let field_bytes = super::field_input(&field, self.input)?;
 
         seed.deserialize(AdsDeserializer::new(
             field_bytes,

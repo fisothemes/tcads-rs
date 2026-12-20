@@ -1,6 +1,5 @@
 use crate::TypeProvider;
 use crate::resolvers::ResolvedField;
-use crate::ser::AdsSerializer;
 use serde::ser::{SerializeSeq, SerializeStruct, SerializeTuple, SerializeTupleStruct};
 use std::rc::Rc;
 
@@ -50,22 +49,7 @@ impl<'ser, P: TypeProvider> AdsStructSerializer<'ser, P> {
             .ok_or_else(|| crate::Error::Custom("too many fields for this PLC type".into()))?;
         self.index += 1;
 
-        let start = field.offset() as usize;
-        let end = start + field.size() as usize;
-        let len = self.output.len();
-        let field_output = self
-            .output
-            .get_mut(start..end)
-            .ok_or(crate::Error::SizeMismatch {
-                expected: end,
-                got: len,
-            })?;
-
-        value.serialize(AdsSerializer::new(
-            field_output,
-            field.type_info(),
-            self.provider,
-        ))
+        super::serialize_field(value, &field, self.output, self.provider)
     }
 }
 

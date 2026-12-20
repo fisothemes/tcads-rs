@@ -1,3 +1,7 @@
+use crate::TypeProvider;
+use crate::resolvers::ResolvedField;
+use crate::ser::AdsSerializer;
+
 pub mod array_serializer;
 pub mod map_serializer;
 pub mod struct_serializer;
@@ -139,3 +143,51 @@ macro_rules! unsupported_serialize_methods {
 }
 
 pub(crate) use unsupported_serialize_methods;
+
+/// Writes one struct field's value into its place in `output`.
+///
+/// A packed `BIT` member is encoded like a `BOOL` into a scratch byte, then only its own bit
+/// is set or cleared, so the other members that share the byte keep their values.
+pub fn serialize_field<T, P>(
+    value: &T,
+    field: &ResolvedField<'_>,
+    output: &mut [u8],
+    provider: &P,
+) -> Result<(), crate::Error>
+where
+    T: ?Sized + serde::Serialize,
+    P: TypeProvider,
+{
+    let start = field.offset() as usize;
+    let end = start + field.size() as usize;
+    let len = output.len();
+    let field_output = output
+        .get_mut(start..end)
+        .ok_or(crate::Error::SizeMismatch {
+            expected: end,
+            got: len,
+        })?;
+
+    let Some(bit) = field.bit() else {
+        return value.serialize(AdsSerializer::new(
+            field_output,
+            field.type_info(),
+            provider,
+        ));
+    };
+
+    let mut scratch = [0u8; 1];
+    value.serialize(AdsSerializer::new(
+        &mut scratch,
+        field.type_info(),
+        provider,
+    ))?;
+
+    let mask = 1u8 << bit;
+    if scratch[0] != 0 {
+        field_output[0] |= mask;
+    } else {
+        field_output[0] &= !mask;
+    }
+    Ok(())
+}

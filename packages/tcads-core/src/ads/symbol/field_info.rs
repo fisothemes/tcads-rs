@@ -63,6 +63,7 @@ impl AdsFieldInfo {
         self.size
     }
     /// Byte offset of this field within its parent struct/function block/array.
+    /// In bits if [`AdsTypeFlags::BIT_VALUES`] is set.
     /// Zero for root type entries.
     pub fn offset(&self) -> u32 {
         self.offset
