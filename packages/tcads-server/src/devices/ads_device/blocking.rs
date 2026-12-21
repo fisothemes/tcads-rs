@@ -80,7 +80,7 @@ use tcads_io::blocking::{AmsReader, AmsWriter, TcpAmsStream};
 /// for request in server.incoming() {
 ///     match request {
 ///         AdsRequest::ReadState(resp) => resp.ok(state.0, state.1)?,
-///         AdsRequest::WriteControl(ads_state, device_state, _, resp) => match ads_state {
+///         AdsRequest::WriteControl { ads_state, device_state, responder: resp, .. } => match ads_state {
 ///             AdsState::Run | AdsState::Stop => {
 ///                 state = (ads_state, device_state);
 ///                 resp.ok()?

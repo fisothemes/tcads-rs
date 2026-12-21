@@ -103,31 +103,31 @@ fn to_request(
         }
         AdsCommand::AdsRead => {
             let req = AdsReadRequest::try_from(frame).map_err(invalid)?;
-            Ok(AdsRequest::Read(
-                req.index_group(),
-                req.index_offset(),
-                req.length(),
-                Responder::from_request(&req, write_tx.clone()),
-            ))
+            Ok(AdsRequest::Read {
+                index_group: req.index_group(),
+                index_offset: req.index_offset(),
+                length: req.length(),
+                responder: Responder::from_request(&req, write_tx.clone()),
+            })
         }
         AdsCommand::AdsWrite => {
             let req = AdsWriteRequest::try_from(frame).map_err(invalid)?;
-            Ok(AdsRequest::Write(
-                req.index_group(),
-                req.index_offset(),
-                req.data().to_vec(),
-                Responder::from_request(&req, write_tx.clone()),
-            ))
+            Ok(AdsRequest::Write {
+                index_group: req.index_group(),
+                index_offset: req.index_offset(),
+                data: req.data().to_vec(),
+                responder: Responder::from_request(&req, write_tx.clone()),
+            })
         }
         AdsCommand::AdsReadWrite => {
             let req = AdsReadWriteRequest::try_from(frame).map_err(invalid)?;
-            Ok(AdsRequest::ReadWrite(
-                req.index_group(),
-                req.index_offset(),
-                req.read_length(),
-                req.data().to_vec(),
-                Responder::from_request(&req, write_tx.clone()),
-            ))
+            Ok(AdsRequest::ReadWrite {
+                index_group: req.index_group(),
+                index_offset: req.index_offset(),
+                read_length: req.read_length(),
+                data: req.data().to_vec(),
+                responder: Responder::from_request(&req, write_tx.clone()),
+            })
         }
         AdsCommand::AdsReadState => {
             let req = AdsReadStateRequest::try_from(frame).map_err(invalid)?;
@@ -138,12 +138,12 @@ fn to_request(
         }
         AdsCommand::AdsWriteControl => {
             let req = AdsWriteControlRequest::try_from(frame).map_err(invalid)?;
-            Ok(AdsRequest::WriteControl(
-                req.ads_state(),
-                req.device_state(),
-                req.data().to_vec(),
-                Responder::from_request(&req, write_tx.clone()),
-            ))
+            Ok(AdsRequest::WriteControl {
+                ads_state: req.ads_state(),
+                device_state: req.device_state(),
+                data: req.data().to_vec(),
+                responder: Responder::from_request(&req, write_tx.clone()),
+            })
         }
         _ => Err(AdsReturnCode::AdsErrDeviceSrvNotSupp),
     }

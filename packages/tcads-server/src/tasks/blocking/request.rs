@@ -11,8 +11,10 @@ use tcads_core::{AdsState, DeviceState, IndexGroup, IndexOffset};
 /// responder that is dropped without an answer replies `AdsErrDeviceAborted`, so a request
 /// that falls into a `_ => {}` arm still gets an answer.
 ///
-/// Requests with a body carry its fields before the responder. Requests without a body
-/// (device info, state) carry only the responder.
+/// Requests with a body have named fields, the same names as the accessors on the matching
+/// `tcads-core` request, ending with `responder`. Requests without a body (device info, state)
+/// carry only the responder. Skip fields you do not need with `..`, and rename the responder in
+/// the pattern if you want it shorter.
 ///
 /// # Example
 ///
@@ -26,15 +28,19 @@ use tcads_core::{AdsState, DeviceState, IndexGroup, IndexOffset};
 ///
 /// for request in server.incoming() {
 ///     match request {
-///         AdsRequest::Read(group, offset, length, resp) if group == IndexGroup::new(0x4020) => {
-///             let start = u32::from(offset) as usize;
+///         AdsRequest::Read { index_group, index_offset, length, responder: resp }
+///             if index_group == IndexGroup::new(0x4020) =>
+///         {
+///             let start = u32::from(index_offset) as usize;
 ///             match memory.get(start..start + length as usize) {
 ///                 Some(bytes) => resp.ok(bytes)?,
 ///                 None => resp.err(AdsReturnCode::AdsErrDeviceInvalidSize)?,
 ///             }
 ///         }
-///         AdsRequest::Write(group, offset, data, resp) if group == IndexGroup::new(0x4020) => {
-///             let start = u32::from(offset) as usize;
+///         AdsRequest::Write { index_group, index_offset, data, responder: resp }
+///             if index_group == IndexGroup::new(0x4020) =>
+///         {
+///             let start = u32::from(index_offset) as usize;
 ///             match memory.get_mut(start..start + data.len()) {
 ///                 Some(bytes) => {
 ///                     bytes.copy_from_slice(&data);
@@ -57,45 +63,45 @@ pub enum AdsRequest {
     /// ADS Read Device Info: the client asks for this device's name and version.
     ReadDeviceInfo(Responder<AdsReadDeviceInfoResponse>),
     /// ADS Read: the client asks for data from an index group and offset.
-    Read(
-        IndexGroup,
-        IndexOffset,
+    Read {
+        index_group: IndexGroup,
+        index_offset: IndexOffset,
         /// Length of data to read, usually the size of the client's buffer.
-        u32,
-        Responder<AdsReadResponseOwned>,
-    ),
+        length: u32,
+        responder: Responder<AdsReadResponseOwned>,
+    },
     /// ADS Write: the client sends data to an index group and offset.
-    Write(
-        IndexGroup,
-        IndexOffset,
+    Write {
+        index_group: IndexGroup,
+        index_offset: IndexOffset,
         /// The data to write. Its length is the length the client declared.
-        Vec<u8>,
-        Responder<AdsWriteResponse>,
-    ),
+        data: Vec<u8>,
+        responder: Responder<AdsWriteResponse>,
+    },
     /// ADS Read Write: the client sends data and asks for data back in one round trip. Used
     /// for symbol handles (`0xF003`), Sum commands (`0xF080`–`0xF082`) and similar.
-    ReadWrite(
-        IndexGroup,
-        IndexOffset,
+    ReadWrite {
+        index_group: IndexGroup,
+        index_offset: IndexOffset,
         /// Length of data to read, usually the size of the client's buffer.
-        u32,
+        read_length: u32,
         /// The data the client sent. Its length is the write length the client declared.
-        Vec<u8>,
-        Responder<AdsReadWriteResponseOwned>,
-    ),
+        data: Vec<u8>,
+        responder: Responder<AdsReadWriteResponseOwned>,
+    },
     /// ADS Read State: the client asks for this device's ADS state and device state.
     ReadState(Responder<AdsReadStateResponse>),
     /// ADS Write Control: the client asks this device to change its ADS state and device
     /// state.
-    WriteControl(
+    WriteControl {
         /// The ADS state the client asks for.
-        AdsState,
+        ads_state: AdsState,
         /// The device state the client asks for.
-        DeviceState,
+        device_state: DeviceState,
         /// Optional extra data. Usually empty.
-        Vec<u8>,
-        Responder<AdsWriteControlResponse>,
-    ),
+        data: Vec<u8>,
+        responder: Responder<AdsWriteControlResponse>,
+    },
     /// ADS Add Device Notification. Not produced yet: the reader answers it with
     /// `AdsErrDeviceSrvNotSupp`.
     AddNotification,
