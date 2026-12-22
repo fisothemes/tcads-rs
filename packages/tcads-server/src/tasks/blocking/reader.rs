@@ -18,11 +18,15 @@ use tcads_io::blocking::AmsReader;
 /// itself with an error code:
 ///
 /// - `AdsErrDeviceSrvNotSupp` for a command the server does not handle yet.
-/// - `AdsErrDeviceInvalidParm` for a request whose body does not parse, or a request sent
-///   with the response flag set. Frames that already carry an error code are not answered,
-///   so two servers cannot bounce errors back and forth.
+/// - `AdsErrDeviceInvalidParm` for a request whose body does not parse, a request sent with
+///   the response flag set, or a request that already carries an error code.
 ///
-/// Frames without a readable ADS header are skipped, because there is no address to answer.
+/// Some frames are dropped without an answer, because nobody is waiting for one:
+///
+/// - Device notifications, with or without an error code.
+/// - Responses that carry an error code. Answering these could bounce errors back and forth
+///   forever.
+/// - Frames without a readable ADS header, because there is no address to answer.
 ///
 /// The thread exits when the connection closes, when the router sends a `PortClose`, or when
 /// the [`Receiver`] is dropped and the next request cannot be delivered.
@@ -57,14 +61,25 @@ impl AmsRequestReader {
                             continue;
                         };
 
-                        if header.state_flags().is_response() {
-                            // Never answer an error with an error, or two servers can bounce frames forever.
-                            if header.error_code().is_success() {
-                                write_tx.send(reject(
-                                    &header,
-                                    AdsReturnCode::AdsErrDeviceInvalidParm,
-                                ))?;
-                            }
+                        // Checked before the flags: TwinCAT sends notifications without the
+                        // response flag, so they would pass for requests.
+                        if header.command_id() == AdsCommand::AdsDeviceNotification {
+                            continue;
+                        }
+
+                        let is_response = header.state_flags().is_response();
+                        let is_error = !header.error_code().is_success();
+
+                        // An error response ends an exchange. Answering it could bounce
+                        // errors back and forth forever.
+                        if is_response && is_error {
+                            continue;
+                        }
+
+                        // A malformed request: its sender may be waiting on the invoke ID.
+                        if is_response || is_error {
+                            write_tx
+                                .send(reject(&header, AdsReturnCode::AdsErrDeviceInvalidParm))?;
                             continue;
                         }
 
