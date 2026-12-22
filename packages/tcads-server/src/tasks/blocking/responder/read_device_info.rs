@@ -1,7 +1,7 @@
 use super::{FromRequest, Responder};
-use std::sync::mpsc::Sender;
+use crate::tasks::blocking::Registry;
 use tcads_core::protocol::{AdsReadDeviceInfoRequest, AdsReadDeviceInfoResponse};
-use tcads_core::{AdsDeviceVersion, AdsReturnCode, AmsFrame};
+use tcads_core::{AdsDeviceVersion, AdsReturnCode};
 
 impl Responder<AdsReadDeviceInfoResponse> {
     /// Answers with this device's version and name.
@@ -30,7 +30,7 @@ impl Responder<AdsReadDeviceInfoResponse> {
 }
 
 impl FromRequest<AdsReadDeviceInfoRequest> for Responder<AdsReadDeviceInfoResponse> {
-    fn from_request(req: &AdsReadDeviceInfoRequest, write_tx: Sender<AmsFrame>) -> Self {
-        Self::from_request_header(req.header(), write_tx)
+    fn from_request(req: &AdsReadDeviceInfoRequest, registry: Registry) -> Self {
+        Self::from_request_header(req.header(), registry)
     }
 }

@@ -1,7 +1,7 @@
 use super::{FromRequest, Responder};
-use std::sync::mpsc::Sender;
+use crate::tasks::blocking::Registry;
 use tcads_core::protocol::{AdsReadStateRequest, AdsReadStateResponse};
-use tcads_core::{AdsReturnCode, AdsState, AmsFrame, DeviceState};
+use tcads_core::{AdsReturnCode, AdsState, DeviceState};
 
 impl Responder<AdsReadStateResponse> {
     /// Answers with this device's ADS state and device state.
@@ -24,7 +24,7 @@ impl Responder<AdsReadStateResponse> {
 }
 
 impl FromRequest<AdsReadStateRequest> for Responder<AdsReadStateResponse> {
-    fn from_request(req: &AdsReadStateRequest, write_tx: Sender<AmsFrame>) -> Self {
-        Self::from_request_header(req.header(), write_tx)
+    fn from_request(req: &AdsReadStateRequest, registry: Registry) -> Self {
+        Self::from_request_header(req.header(), registry)
     }
 }

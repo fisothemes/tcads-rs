@@ -4,8 +4,8 @@
 //! addresses, the invoke ID, error answers and the drop guard) lives on `impl<T> Responder<T>`.
 //! Each response type adds its own `ok` in its own file.
 
+use super::registry::{PendingRequest, Registry, RequestId};
 use std::marker::PhantomData;
-use std::sync::mpsc::Sender;
 use tcads_core::{
     AdsCommand, AdsHeader, AdsReturnCode, AmsAddr, AmsCommand, AmsFrame, InvokeId, StateFlag,
 };
@@ -42,8 +42,9 @@ mod write_control;
 ///
 /// # Answering Later
 ///
-/// A responder can be moved to another thread and answered there. While it is held, the
-/// connection's writer thread stays alive.
+/// A responder can be moved to another thread and answered there. If the server shuts down or
+/// the connection ends first, the request is answered `AdsErrDeviceAborted` for you, and `ok`
+/// and [`err`](Self::err) return [`Error::Disconnected`](crate::Error::Disconnected).
 #[derive(Debug)]
 pub struct Responder<T> {
     target: AmsAddr,
@@ -51,7 +52,8 @@ pub struct Responder<T> {
     invoke_id: InvokeId,
     command: AdsCommand,
     answered: bool,
-    write_tx: Sender<AmsFrame>,
+    id: RequestId,
+    registry: Registry,
     _data: PhantomData<fn() -> T>,
 }
 
@@ -85,20 +87,27 @@ impl<T> Responder<T> {
         } else {
             code
         };
-        let frame = self.header_only_resp_frame(code);
+        let frame = error_resp_frame(self.target, self.source, self.command, self.invoke_id, code);
         self.send(frame)
     }
 
     /// Creates a responder for a request header exactly as it was received. The addresses are
     /// swapped here, and nowhere else.
-    fn from_request_header(header: &AdsHeader, write_tx: Sender<AmsFrame>) -> Self {
-        Self {
+    fn from_request_header(header: &AdsHeader, registry: Registry) -> Self {
+        let request = PendingRequest {
             target: *header.source(),
             source: *header.target(),
-            invoke_id: header.invoke_id(),
             command: header.command_id(),
+            invoke_id: header.invoke_id(),
+        };
+        Self {
+            target: request.target,
+            source: request.source,
+            invoke_id: request.invoke_id,
+            command: request.command,
             answered: false,
-            write_tx,
+            id: registry.register(request),
+            registry,
             _data: PhantomData,
         }
     }
@@ -107,20 +116,14 @@ impl<T> Responder<T> {
     /// through here, so none of them can forget to set `answered`.
     fn send(&mut self, frame: AmsFrame) -> crate::Result<()> {
         self.answered = true;
-        self.write_tx.send(frame)?;
-        Ok(())
-    }
-
-    fn header_only_resp_frame(&self, code: AdsReturnCode) -> AmsFrame {
-        error_resp_frame(self.target, self.source, self.command, self.invoke_id, code)
+        self.registry.answer(self.id, frame)
     }
 }
 
 impl<T> Drop for Responder<T> {
     fn drop(&mut self) {
         if !self.answered {
-            let frame = self.header_only_resp_frame(AdsReturnCode::AdsErrDeviceAborted);
-            let _ = self.write_tx.send(frame);
+            self.registry.abort(self.id);
         }
     }
 }
@@ -128,14 +131,14 @@ impl<T> Drop for Responder<T> {
 /// Builds a responder from a parsed request. Implemented once per request type, next to the
 /// `ok` for its response type.
 pub trait FromRequest<R>: Sized {
-    /// Creates the responder that answers `req`. Answers are sent on `write_tx`.
-    fn from_request(req: &R, write_tx: Sender<AmsFrame>) -> Self;
+    /// Creates the responder that answers `req`, and registers the request with `registry`.
+    fn from_request(req: &R, registry: Registry) -> Self;
 }
 
 /// Builds a response that carries `code` in its header and no payload.
 ///
-/// Every error the server sends is built here: by [`Responder::err`], by the drop guard, and by
-/// the reader when it rejects a request itself.
+/// Every error the server sends is built here: by [`Responder::err`], by the [`Registry`] when it
+/// aborts a request, and by the reader when it rejects a request itself.
 pub fn error_resp_frame(
     target: AmsAddr,
     source: AmsAddr,

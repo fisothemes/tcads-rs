@@ -1,7 +1,7 @@
 use super::{FromRequest, Responder};
-use std::sync::mpsc::Sender;
+use crate::tasks::blocking::Registry;
+use tcads_core::AdsReturnCode;
 use tcads_core::protocol::{AdsWriteControlRequest, AdsWriteControlResponse};
-use tcads_core::{AdsReturnCode, AmsFrame};
 
 impl Responder<AdsWriteControlResponse> {
     /// Answers that the state change was accepted.
@@ -22,7 +22,7 @@ impl Responder<AdsWriteControlResponse> {
 }
 
 impl FromRequest<AdsWriteControlRequest<'_>> for Responder<AdsWriteControlResponse> {
-    fn from_request(req: &AdsWriteControlRequest<'_>, write_tx: Sender<AmsFrame>) -> Self {
-        Self::from_request_header(req.header(), write_tx)
+    fn from_request(req: &AdsWriteControlRequest<'_>, registry: Registry) -> Self {
+        Self::from_request_header(req.header(), registry)
     }
 }

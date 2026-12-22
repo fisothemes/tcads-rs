@@ -1,7 +1,7 @@
 use super::{FromRequest, Responder};
-use std::sync::mpsc::Sender;
+use crate::tasks::blocking::Registry;
+use tcads_core::AdsReturnCode;
 use tcads_core::protocol::{AdsWriteRequest, AdsWriteResponse};
-use tcads_core::{AdsReturnCode, AmsFrame};
 
 impl Responder<AdsWriteResponse> {
     /// Answers that the data was written.
@@ -18,7 +18,7 @@ impl Responder<AdsWriteResponse> {
 }
 
 impl FromRequest<AdsWriteRequest<'_>> for Responder<AdsWriteResponse> {
-    fn from_request(req: &AdsWriteRequest<'_>, write_tx: Sender<AmsFrame>) -> Self {
-        Self::from_request_header(req.header(), write_tx)
+    fn from_request(req: &AdsWriteRequest<'_>, registry: Registry) -> Self {
+        Self::from_request_header(req.header(), registry)
     }
 }

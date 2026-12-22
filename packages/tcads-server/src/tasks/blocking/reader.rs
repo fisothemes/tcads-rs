@@ -1,8 +1,7 @@
-use super::AdsRequest;
+use super::{AdsRequest, Registry};
 use crate::tasks::blocking::responder::{FromRequest, Responder, error_resp_frame};
 use std::io::Read;
-use std::sync::Arc;
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver};
 use std::thread::{self, JoinHandle};
 use tcads_core::protocol::{
     AdsReadDeviceInfoRequest, AdsReadRequest, AdsReadStateRequest, AdsReadWriteRequest,
@@ -38,15 +37,17 @@ impl AmsRequestReader {
     /// Returns a [`Receiver`] for the requests and a [`JoinHandle`] that yields the error the
     /// thread stopped with, or `Ok(())` if the connection closed normally.
     ///
-    /// The thread owns `write_tx` and gives each responder a clone of it. A
-    /// [`ShutdownToken`](crate::devices::ads_device::blocking::ShutdownToken) holds only a weak
-    /// reference, so once this thread ends, the token cannot keep the writer thread alive.
+    /// Requests are registered with `registry` as they arrive. The thread closes it on the way
+    /// out, which aborts every unanswered request and lets the writer thread exit.
     pub fn spawn<R: Read + Send + 'static>(
-        write_tx: Arc<Sender<AmsFrame>>,
+        registry: Registry,
         reader: AmsReader<R>,
     ) -> (Receiver<AdsRequest>, JoinHandle<crate::Result<()>>) {
         let (tx, rx) = mpsc::channel();
         let handle = thread::spawn(move || {
+            let registry = CloseOnDrop(registry);
+            let registry = &registry.0;
+
             for result in reader.incoming() {
                 let frame = result?;
 
@@ -78,14 +79,13 @@ impl AmsRequestReader {
 
                         // A malformed request: its sender may be waiting on the invoke ID.
                         if is_response || is_error {
-                            write_tx
-                                .send(reject(&header, AdsReturnCode::AdsErrDeviceInvalidParm))?;
+                            reject(&header, AdsReturnCode::AdsErrDeviceInvalidParm, registry);
                             continue;
                         }
 
-                        match to_request(&frame, &header, &write_tx) {
+                        match to_request(&frame, &header, registry) {
                             Ok(request) => tx.send(request)?,
-                            Err(code) => write_tx.send(reject(&header, code))?,
+                            Err(code) => reject(&header, code, registry),
                         }
                     }
                     AmsCommand::PortClose => break,
@@ -104,7 +104,7 @@ impl AmsRequestReader {
 fn to_request(
     frame: &AmsFrame,
     header: &AdsHeader,
-    write_tx: &Sender<AmsFrame>,
+    registry: &Registry,
 ) -> Result<AdsRequest, AdsReturnCode> {
     let invalid = |_| AdsReturnCode::AdsErrDeviceInvalidParm;
 
@@ -113,7 +113,7 @@ fn to_request(
             let req = AdsReadDeviceInfoRequest::try_from(frame).map_err(invalid)?;
             Ok(AdsRequest::ReadDeviceInfo(Responder::from_request(
                 &req,
-                write_tx.clone(),
+                registry.clone(),
             )))
         }
         AdsCommand::AdsRead => {
@@ -122,7 +122,7 @@ fn to_request(
                 index_group: req.index_group(),
                 index_offset: req.index_offset(),
                 length: req.length(),
-                responder: Responder::from_request(&req, write_tx.clone()),
+                responder: Responder::from_request(&req, registry.clone()),
             })
         }
         AdsCommand::AdsWrite => {
@@ -131,7 +131,7 @@ fn to_request(
                 index_group: req.index_group(),
                 index_offset: req.index_offset(),
                 data: req.data().to_vec(),
-                responder: Responder::from_request(&req, write_tx.clone()),
+                responder: Responder::from_request(&req, registry.clone()),
             })
         }
         AdsCommand::AdsReadWrite => {
@@ -141,14 +141,14 @@ fn to_request(
                 index_offset: req.index_offset(),
                 read_length: req.read_length(),
                 data: req.data().to_vec(),
-                responder: Responder::from_request(&req, write_tx.clone()),
+                responder: Responder::from_request(&req, registry.clone()),
             })
         }
         AdsCommand::AdsReadState => {
             let req = AdsReadStateRequest::try_from(frame).map_err(invalid)?;
             Ok(AdsRequest::ReadState(Responder::from_request(
                 &req,
-                write_tx.clone(),
+                registry.clone(),
             )))
         }
         AdsCommand::AdsWriteControl => {
@@ -157,20 +157,31 @@ fn to_request(
                 ads_state: req.ads_state(),
                 device_state: req.device_state(),
                 data: req.data().to_vec(),
-                responder: Responder::from_request(&req, write_tx.clone()),
+                responder: Responder::from_request(&req, registry.clone()),
             })
         }
         _ => Err(AdsReturnCode::AdsErrDeviceSrvNotSupp),
     }
 }
 
-/// The error answer for a request the reader rejects itself.
-fn reject(request: &AdsHeader, code: AdsReturnCode) -> AmsFrame {
-    error_resp_frame(
+/// Closes the registry when the reader thread ends, even if it panics.
+struct CloseOnDrop(Registry);
+
+impl Drop for CloseOnDrop {
+    fn drop(&mut self) {
+        self.0.close();
+    }
+}
+
+/// Answers a request the reader does not pass on, with only an error code.
+///
+/// Fails only once the connection is closing, when there is nobody left to tell.
+fn reject(request: &AdsHeader, code: AdsReturnCode, registry: &Registry) {
+    let _ = registry.send(error_resp_frame(
         *request.source(),
         *request.target(),
         request.command_id(),
         request.invoke_id(),
         code,
-    )
+    ));
 }

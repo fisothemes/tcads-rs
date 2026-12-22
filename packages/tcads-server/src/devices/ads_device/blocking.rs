@@ -1,15 +1,14 @@
-use crate::tasks::blocking::{AdsRequest, AmsRequestReader, AmsResponseWriter};
+use crate::tasks::blocking::{AdsRequest, AmsRequestReader, AmsResponseWriter, Registry};
 use std::fmt;
 use std::io::{Read, Write};
 use std::net::ToSocketAddrs;
 #[cfg(unix)]
 use std::path::Path;
-use std::sync::mpsc::{Receiver, Sender, TryRecvError};
-use std::sync::{Arc, Weak};
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::thread::JoinHandle;
 use std::time::Duration;
-use tcads_core::protocol::{PortCloseRequest, PortConnectRequest, PortConnectResponse};
-use tcads_core::{AmsAddr, AmsFrame, AmsPort};
+use tcads_core::protocol::{PortConnectRequest, PortConnectResponse};
+use tcads_core::{AmsAddr, AmsPort};
 #[cfg(unix)]
 use tcads_io::blocking::UnixAmsStream;
 use tcads_io::blocking::{AmsReader, AmsWriter, TcpAmsStream};
@@ -107,8 +106,9 @@ use tcads_io::blocking::{AmsReader, AmsWriter, TcpAmsStream};
 /// the connection, and [`join`](Self::join) waits for both threads and returns why the
 /// connection ended.
 ///
-/// Requests still waiting to be received when the port closes are not answered, and their
-/// clients wait for their own timeout.
+/// Requests without an answer at that point are answered `AdsErrDeviceAborted`, whether they are
+/// still waiting to be received or their responder is held somewhere. Answering one of them
+/// afterwards returns [`Error::Disconnected`](crate::Error::Disconnected).
 pub struct AdsDevice {
     source: AmsAddr,
     request_rx: Receiver<AdsRequest>,
@@ -313,12 +313,12 @@ impl AdsDevice {
         let source = source.into();
 
         let (write_tx, writer) = AmsResponseWriter::spawn(writer);
-        let write_tx = Arc::new(write_tx);
+        let registry = Registry::new(write_tx);
         let token = ShutdownToken {
-            write_tx: Arc::downgrade(&write_tx),
+            registry: registry.clone(),
             port: source.port(),
         };
-        let (request_rx, reader) = AmsRequestReader::spawn(write_tx, reader);
+        let (request_rx, reader) = AmsRequestReader::spawn(registry, reader);
 
         Self {
             request_rx,
@@ -332,8 +332,9 @@ impl AdsDevice {
     /// Sends a `PortClose` to the router to end the connection.
     ///
     /// The `PortClose` is queued behind any responses already given, so those still go out
-    /// first. [`incoming`](Self::incoming) ends once the router closes the connection. Calling
-    /// this more than once, or after the connection has ended, does nothing.
+    /// first. Requests without an answer are answered `AdsErrDeviceAborted`.
+    /// [`incoming`](Self::incoming) ends once the router closes the connection. Calling this
+    /// more than once, or after the connection has ended, does nothing.
     ///
     /// To shut down from another thread, use a [`ShutdownToken`] from
     /// [`shutdown_token`](Self::shutdown_token).
@@ -396,22 +397,13 @@ impl AdsDevice {
     ///
     /// If the reader or writer thread panicked, the panic is resumed here.
     pub fn join(self) -> crate::Result<()> {
-        let Self {
-            request_rx,
-            reader,
-            writer,
-            ..
-        } = self;
+        let Self { reader, writer, .. } = self;
 
         let result = reader
             .join()
             .unwrap_or_else(|e| std::panic::resume_unwind(e));
 
-        // Drop requests the user never received. Their responders try to answer with
-        // `AdsErrDeviceAborted`, but after a shutdown the writer has already stopped,
-        // so those answers are lost.
-        drop(request_rx);
-
+        // The reader closed the registry on its way out, so the writer stops as well.
         writer
             .join()
             .unwrap_or_else(|e| std::panic::resume_unwind(e));
@@ -560,8 +552,8 @@ impl fmt::Debug for AdsDevice {
 /// Get one from [`AdsDevice::shutdown_token`]. Calling [`shutdown`](Self::shutdown) more than
 /// once, or after the connection has already ended, does nothing.
 ///
-/// The token holds only a weak reference to the connection. Keeping one alive, for example in a
-/// Ctrl-C handler, does not keep the connection or its threads alive.
+/// Keeping a token alive, for example in a Ctrl-C handler, does not keep the connection or its
+/// threads alive.
 ///
 /// # Example
 ///
@@ -587,7 +579,7 @@ impl fmt::Debug for AdsDevice {
 /// ```
 #[derive(Clone)]
 pub struct ShutdownToken {
-    write_tx: Weak<Sender<AmsFrame>>,
+    registry: Registry,
     port: AmsPort,
 }
 
@@ -595,9 +587,7 @@ impl ShutdownToken {
     /// Sends a `PortClose` to the router. It is queued behind any responses already given, so
     /// those still go out first. See [`AdsDevice::shutdown`].
     pub fn shutdown(&self) {
-        if let Some(write_tx) = self.write_tx.upgrade() {
-            let _ = write_tx.send(PortCloseRequest::new(self.port).into_frame());
-        }
+        self.registry.shutdown(self.port);
     }
 }
 
