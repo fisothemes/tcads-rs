@@ -88,6 +88,11 @@ impl Registry {
         id
     }
 
+    /// Whether a request still needs an answer.
+    pub(crate) fn is_pending(&self, id: RequestId) -> bool {
+        self.lock().pending.contains_key(&id)
+    }
+
     /// Queues the answer to a request, unless it was already answered.
     pub(crate) fn answer(&self, id: RequestId, frame: AmsFrame) -> crate::Result<()> {
         let mut inner = self.lock();

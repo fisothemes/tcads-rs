@@ -91,6 +91,12 @@ impl<T> Responder<T> {
         self.send(frame)
     }
 
+    /// Whether the request can still be answered. `false` once it was aborted because the server
+    /// shut down or the connection ended.
+    pub(crate) fn is_pending(&self) -> bool {
+        self.registry.is_pending(self.id)
+    }
+
     /// Creates a responder for a request header exactly as it was received. The addresses are
     /// swapped here, and nowhere else.
     fn from_request_header(header: &AdsHeader, registry: Registry) -> Self {

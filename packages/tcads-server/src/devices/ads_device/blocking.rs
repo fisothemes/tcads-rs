@@ -6,7 +6,7 @@ use std::net::ToSocketAddrs;
 use std::path::Path;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tcads_core::protocol::{PortConnectRequest, PortConnectResponse};
 use tcads_core::{AmsAddr, AmsPort};
 #[cfg(unix)]
@@ -107,8 +107,10 @@ use tcads_io::blocking::{AmsReader, AmsWriter, TcpAmsStream};
 /// connection ended.
 ///
 /// Requests without an answer at that point are answered `AdsErrDeviceAborted`, whether they are
-/// still waiting to be received or their responder is held somewhere. Answering one of them
-/// afterwards returns [`Error::Disconnected`](crate::Error::Disconnected).
+/// still waiting to be received or their responder is held somewhere. The ones still waiting are
+/// never handed to you, so a write whose client was told it failed is not applied. Answering one
+/// you already hold returns [`Error::Disconnected`](crate::Error::Disconnected). The same happens
+/// when the connection is lost.
 pub struct AdsDevice {
     source: AmsAddr,
     request_rx: Receiver<AdsRequest>,
@@ -417,43 +419,63 @@ impl AdsDevice {
 
     /// Blocks until the next request arrives.
     ///
+    /// Requests aborted by a shutdown or a lost connection are skipped.
+    ///
     /// # Errors
     ///
-    /// [`Error::Disconnected`](crate::Error::Disconnected) once the connection has ended and
-    /// every request has been received.
+    /// [`Error::Disconnected`](crate::Error::Disconnected) once the connection has ended.
     pub fn recv(&self) -> crate::Result<AdsRequest> {
-        Ok(self.request_rx.recv()?)
+        loop {
+            let request = self.request_rx.recv()?;
+            if request.is_live() {
+                return Ok(request);
+            }
+        }
     }
 
     /// Waits up to `timeout` for the next request.
     ///
+    /// Requests aborted by a shutdown or a lost connection are skipped, without restarting the
+    /// timeout.
+    ///
     /// # Errors
     ///
     /// - [`Error::Timeout`](crate::Error::Timeout) if no request arrived in time.
-    /// - [`Error::Disconnected`](crate::Error::Disconnected) once the connection has ended and
-    ///   every request has been received.
+    /// - [`Error::Disconnected`](crate::Error::Disconnected) once the connection has ended.
     pub fn recv_timeout(&self, timeout: Duration) -> crate::Result<AdsRequest> {
-        Ok(self.request_rx.recv_timeout(timeout)?)
+        let start = Instant::now();
+        loop {
+            let remaining = timeout.saturating_sub(start.elapsed());
+            let request = self.request_rx.recv_timeout(remaining)?;
+            if request.is_live() {
+                return Ok(request);
+            }
+        }
     }
 
     /// Returns the next request if one is waiting, or `None` if there is none yet.
     ///
+    /// Requests aborted by a shutdown or a lost connection are skipped.
+    ///
     /// # Errors
     ///
-    /// [`Error::Disconnected`](crate::Error::Disconnected) once the connection has ended and
-    /// every request has been received.
+    /// [`Error::Disconnected`](crate::Error::Disconnected) once the connection has ended.
     pub fn try_recv(&self) -> crate::Result<Option<AdsRequest>> {
-        match self.request_rx.try_recv() {
-            Ok(request) => Ok(Some(request)),
-            Err(TryRecvError::Empty) => Ok(None),
-            Err(TryRecvError::Disconnected) => Err(crate::Error::Disconnected),
+        loop {
+            match self.request_rx.try_recv() {
+                Ok(request) if request.is_live() => return Ok(Some(request)),
+                Ok(_) => {}
+                Err(TryRecvError::Empty) => return Ok(None),
+                Err(TryRecvError::Disconnected) => return Err(crate::Error::Disconnected),
+            }
         }
     }
 
     /// Returns an iterator over incoming requests.
     ///
     /// The iterator blocks while waiting for the next request and ends when the connection
-    /// closes, so a `for` loop over it is the whole life of the server.
+    /// closes, so a `for` loop over it is the whole life of the server. Like
+    /// [`recv`](Self::recv), it skips requests aborted by a shutdown or a lost connection.
     ///
     /// # Example
     ///
@@ -472,9 +494,7 @@ impl AdsDevice {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn incoming(&self) -> Incoming<'_> {
-        Incoming {
-            request_rx: &self.request_rx,
-        }
+        Incoming { device: self }
     }
 
     /// Asks the AMS router for `port` and returns the address it assigns.
@@ -604,13 +624,13 @@ impl fmt::Debug for ShutdownToken {
 /// Returned by [`AdsDevice::incoming`]. Each call to `next` blocks until a request arrives, and
 /// the iterator ends when the connection closes.
 pub struct Incoming<'a> {
-    request_rx: &'a Receiver<AdsRequest>,
+    device: &'a AdsDevice,
 }
 
 impl Iterator for Incoming<'_> {
     type Item = AdsRequest;
 
     fn next(&mut self) -> Option<AdsRequest> {
-        self.request_rx.recv().ok()
+        self.device.recv().ok()
     }
 }

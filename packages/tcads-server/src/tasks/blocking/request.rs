@@ -109,3 +109,20 @@ pub enum AdsRequest {
     /// `AdsErrDeviceSrvNotSupp`.
     DeleteNotification,
 }
+
+impl AdsRequest {
+    /// Whether this is still worth handing to the user. `false` for a request that was aborted
+    /// while it waited in the queue, because its client was already told it failed.
+    pub(crate) fn is_live(&self) -> bool {
+        match self {
+            Self::ReadDeviceInfo(responder) => responder.is_pending(),
+            Self::Read { responder, .. } => responder.is_pending(),
+            Self::Write { responder, .. } => responder.is_pending(),
+            Self::ReadWrite { responder, .. } => responder.is_pending(),
+            Self::ReadState(responder) => responder.is_pending(),
+            Self::WriteControl { responder, .. } => responder.is_pending(),
+            // Nothing to answer, so nothing to abort.
+            Self::RouterState(_) | Self::AddNotification | Self::DeleteNotification => true,
+        }
+    }
+}
