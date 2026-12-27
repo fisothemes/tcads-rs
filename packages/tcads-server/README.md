@@ -7,7 +7,7 @@ to that port. Any ADS client, including TwinCAT itself, can then talk to it like
 device.
 
 > **Work in progress.** The blocking server handles every plain ADS command (device info, state,
-> read, write, read/write, write control). Notifications and the Tokio server are not written
+> read, write, read/write, write control) and notifications. The Tokio server is not written
 > yet, and the API may still change.
 
 ```rust,no_run

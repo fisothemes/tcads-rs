@@ -53,6 +53,13 @@ pub enum Error {
     /// The connection has ended: the reader or writer thread is gone.
     #[error("Disconnected")]
     Disconnected,
+    /// The subscription has ended, but the connection has not: the client unsubscribed or is
+    /// gone.
+    #[error("the notification subscription is closed")]
+    NotificationClosed,
+    /// A notification without data. A client would read it as the end of the subscription.
+    #[error("a notification must carry data")]
+    EmptyNotification,
     /// No request arrived within the timeout given to `recv_timeout`.
     #[error("Timed out")]
     Timeout,

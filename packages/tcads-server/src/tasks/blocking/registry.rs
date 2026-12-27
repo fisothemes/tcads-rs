@@ -1,42 +1,51 @@
-//! The state every part of a connection shares: the outgoing queue, and the requests that
-//! still need an answer.
+//! The state every part of a connection shares: the outgoing queue, the requests that still need
+//! an answer, and the open subscriptions.
 
 use super::responder::error_resp_frame;
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use tcads_core::protocol::PortCloseRequest;
-use tcads_core::{AdsCommand, AdsReturnCode, AmsAddr, AmsFrame, AmsPort, InvokeId};
+use tcads_core::protocol::{
+    AdsAddDeviceNotificationResponse, AdsDeleteDeviceNotificationResponse,
+    AdsDeviceNotificationOwned, AdsNotificationSampleOwned, AdsStampHeaderOwned, PortCloseRequest,
+};
+use tcads_core::{
+    AdsCommand, AdsNotificationHandle, AdsReturnCode, AmsAddr, AmsFrame, AmsPort, InvokeId,
+    WindowsFileTime,
+};
 
-/// Tracks the requests of one connection that are not answered yet, and queues every frame the
-/// server sends.
+/// Tracks the unanswered requests and open subscriptions of one connection, and queues every
+/// frame the server sends.
 ///
 /// Cheap to clone: every clone refers to the same connection. The reader, each
-/// [`Responder`](super::responder::Responder) and each
+/// [`Responder`](super::responder::Responder), each [`Notifier`](super::Notifier) and each
 /// [`ShutdownToken`](crate::devices::blocking::ShutdownToken) hold one.
 ///
 /// # Closing
 ///
 /// The registry owns the only [`Sender`] to the writer thread, and drops it when it closes. The
 /// writer then finishes its queue and exits, however many clones of the registry still exist.
-/// Requests without an answer get `AdsErrDeviceAborted` first.
+/// Requests without an answer get `AdsErrDeviceAborted` first, and every subscriber gets a sample
+/// without data.
 ///
 /// # Locking
 ///
-/// Checking that a request is still open and queueing its answer happen under one lock, so a
-/// request gets exactly one answer, and nothing is queued after the connection closes. The lock
-/// is never held during I/O.
+/// Checking that a request or subscription is still open and queueing its frame happen under one
+/// lock. So a request gets exactly one answer, no sample follows the end of its subscription, and
+/// nothing is queued after the connection closes. The lock is never held during I/O.
 #[derive(Clone)]
 pub struct Registry(Arc<Mutex<Inner>>);
 
 struct Inner {
     /// `None` once the registry is closed.
     write_tx: Option<Sender<AmsFrame>>,
-    /// Plain data only. Storing a `Responder` here would create a reference cycle, and dropping
-    /// one under the lock would deadlock.
+    /// Plain data only, here and in `subscriptions`. Storing a `Responder` or a `Notifier` would
+    /// create a reference cycle, and dropping one under the lock would deadlock.
     pending: HashMap<RequestId, PendingRequest>,
     next_id: u64,
+    subscriptions: HashMap<AdsNotificationHandle, Subscription>,
+    last_handle: u32,
 }
 
 /// Identifies a pending request. Invoke IDs cannot do this, because clients choose them and may
@@ -66,6 +75,22 @@ impl PendingRequest {
     }
 }
 
+/// An open subscription.
+#[derive(Debug, Clone, Copy)]
+struct Subscription {
+    client: AmsAddr,
+    source: AmsAddr,
+}
+
+impl Subscription {
+    /// The sample without data that tells the client its handle is no longer valid.
+    fn ended(&self, handle: AdsNotificationHandle) -> AmsFrame {
+        let sample = AdsNotificationSampleOwned::new(handle, Vec::new());
+        let stamp = AdsStampHeaderOwned::new(WindowsFileTime::now(), vec![sample]);
+        AdsDeviceNotificationOwned::new(self.client, self.source, vec![stamp]).into_frame()
+    }
+}
+
 impl Registry {
     /// Creates a registry that queues its frames on `write_tx`.
     pub fn new(write_tx: Sender<AmsFrame>) -> Self {
@@ -73,6 +98,8 @@ impl Registry {
             write_tx: Some(write_tx),
             pending: HashMap::new(),
             next_id: 0,
+            subscriptions: HashMap::new(),
+            last_handle: 0,
         })))
     }
 
@@ -110,20 +137,127 @@ impl Registry {
         }
     }
 
+    /// Answers a pending Add Device Notification request with a new handle and opens its
+    /// subscription. The answer is queued before any sample can be.
+    pub(crate) fn subscribe(&self, id: RequestId) -> crate::Result<AdsNotificationHandle> {
+        let mut inner = self.lock();
+        let Some(request) = inner.pending.remove(&id) else {
+            return Err(crate::Error::Disconnected);
+        };
+
+        let handle = inner.next_handle();
+        inner.send(
+            AdsAddDeviceNotificationResponse::new(
+                request.target,
+                request.source,
+                request.invoke_id,
+                AdsReturnCode::Ok,
+                handle,
+            )
+            .into_frame(),
+        )?;
+        inner.subscriptions.insert(
+            handle,
+            Subscription {
+                client: request.target,
+                source: request.source,
+            },
+        );
+        Ok(handle)
+    }
+
+    /// Whether a subscription is open.
+    pub(crate) fn is_subscribed(&self, handle: AdsNotificationHandle) -> bool {
+        self.lock().subscriptions.contains_key(&handle)
+    }
+
+    /// Queues a sample for a subscription, if it is still open.
+    pub(crate) fn publish(
+        &self,
+        handle: AdsNotificationHandle,
+        frame: AmsFrame,
+    ) -> crate::Result<()> {
+        let mut inner = self.lock();
+        if inner.write_tx.is_none() {
+            return Err(crate::Error::Disconnected);
+        }
+        if !inner.subscriptions.contains_key(&handle) {
+            return Err(crate::Error::NotificationClosed);
+        }
+        inner.send(frame)
+    }
+
+    /// Ends a subscription from the server's side and tells the client. Does nothing if it has
+    /// already ended.
+    pub(crate) fn unsubscribe(&self, handle: AdsNotificationHandle) {
+        let mut inner = self.lock();
+        if let Some(subscription) = inner.subscriptions.remove(&handle) {
+            let _ = inner.send(subscription.ended(handle));
+        }
+    }
+
+    /// Ends a subscription because its client asked for it, and answers the client. Returns
+    /// `false`, without an answer, if `client` has no such subscription.
+    pub(crate) fn unsubscribe_client(
+        &self,
+        handle: AdsNotificationHandle,
+        client: AmsAddr,
+        invoke_id: InvokeId,
+    ) -> bool {
+        let mut inner = self.lock();
+        let Some(subscription) = inner
+            .subscriptions
+            .get(&handle)
+            .copied()
+            .filter(|subscription| subscription.client == client)
+        else {
+            return false;
+        };
+
+        inner.subscriptions.remove(&handle);
+        let _ = inner.send(
+            AdsDeleteDeviceNotificationResponse::new(
+                subscription.client,
+                subscription.source,
+                invoke_id,
+                AdsReturnCode::Ok,
+            )
+            .into_frame(),
+        );
+        true
+    }
+
+    /// Ends every subscription of a client that is gone, without sending it anything. Returns
+    /// the handles that were open.
+    pub(crate) fn remove_client(&self, client: AmsAddr) -> Vec<AdsNotificationHandle> {
+        let mut inner = self.lock();
+        let handles: Vec<_> = inner
+            .subscriptions
+            .iter()
+            .filter(|(_, subscription)| subscription.client == client)
+            .map(|(handle, _)| *handle)
+            .collect();
+        for handle in &handles {
+            inner.subscriptions.remove(handle);
+        }
+        handles
+    }
+
     /// Queues a frame that belongs to no registered request.
     pub(crate) fn send(&self, frame: AmsFrame) -> crate::Result<()> {
         self.lock().send(frame)
     }
 
-    /// Aborts every pending request, queues a `PortClose` for `port` and closes the registry.
+    /// Aborts every pending request, ends every subscription, queues a `PortClose` for `port` and
+    /// closes the registry.
     /// Does nothing if it is already closed.
     pub(crate) fn shutdown(&self, port: AmsPort) {
         self.lock()
             .close(Some(PortCloseRequest::new(port).into_frame()));
     }
 
-    /// Aborts every pending request and closes the registry. Does nothing if it is already
-    /// closed.
+    /// Aborts every pending request, ends every subscription and closes the registry. Does
+    /// nothing if it is already closed.
     pub(crate) fn close(&self) {
         self.lock().close(None);
     }
@@ -135,12 +269,25 @@ impl Registry {
 }
 
 impl Inner {
+    /// Returns a handle no open subscription uses. Counts up from 1, so a handle only comes back
+    /// after all others were used.
+    fn next_handle(&mut self) -> AdsNotificationHandle {
+        loop {
+            self.last_handle = self.last_handle.wrapping_add(1).max(1);
+            let handle = AdsNotificationHandle::new(self.last_handle);
+            if !self.subscriptions.contains_key(&handle) {
+                return handle;
+            }
+        }
+    }
+
     fn send(&mut self, frame: AmsFrame) -> crate::Result<()> {
         let write_tx = self.write_tx.as_ref().ok_or(crate::Error::Disconnected)?;
         if write_tx.send(frame).is_err() {
             // The writer is gone, so nothing can be sent any more.
             self.write_tx = None;
             self.pending.clear();
+            self.subscriptions.clear();
             return Err(crate::Error::Disconnected);
         }
         Ok(())
@@ -152,6 +299,9 @@ impl Inner {
         };
         for (_, request) in self.pending.drain() {
             let _ = write_tx.send(request.aborted());
+        }
+        for (handle, subscription) in self.subscriptions.drain() {
+            let _ = write_tx.send(subscription.ended(handle));
         }
         if let Some(frame) = last {
             let _ = write_tx.send(frame);

@@ -92,6 +92,12 @@ use tcads_io::blocking::{AmsReader, AmsWriter, TcpAmsStream};
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 ///
+/// # Notifications
+///
+/// Answering [`AdsRequest::AddNotification`] with `ok` returns a
+/// [`Notifier`](crate::tasks::blocking::Notifier), which sends samples to that client until either
+/// side ends the subscription. See [`Notifier`](crate::tasks::blocking::Notifier) for an example.
+///
 /// # Threads
 ///
 /// `AdsDevice` starts a reader thread and a writer thread. The reader parses incoming frames
@@ -110,7 +116,8 @@ use tcads_io::blocking::{AmsReader, AmsWriter, TcpAmsStream};
 /// still waiting to be received or their responder is held somewhere. The ones still waiting are
 /// never handed to you, so a write whose client was told it failed is not applied. Answering one
 /// you already hold returns [`Error::Disconnected`](crate::Error::Disconnected). The same happens
-/// when the connection is lost.
+/// when the connection is lost. Every subscriber gets a last sample without data, which tells it
+/// that the subscription ended.
 pub struct AdsDevice {
     source: AmsAddr,
     request_rx: Receiver<AdsRequest>,

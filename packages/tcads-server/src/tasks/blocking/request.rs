@@ -1,11 +1,16 @@
 use crate::tasks::blocking::responder::Responder;
 use tcads_core::protocol::{
-    AdsReadDeviceInfoResponse, AdsReadResponseOwned, AdsReadStateResponse,
-    AdsReadWriteResponseOwned, AdsWriteControlResponse, AdsWriteResponse, RouterState,
+    AdsAddDeviceNotificationResponse, AdsReadDeviceInfoResponse, AdsReadResponseOwned,
+    AdsReadStateResponse, AdsReadWriteResponseOwned, AdsWriteControlResponse, AdsWriteResponse,
+    RouterState,
 };
-use tcads_core::{AdsState, DeviceState, IndexGroup, IndexOffset};
+use tcads_core::{
+    AdsNotificationAttrib, AdsNotificationHandle, AdsState, AmsAddr, DeviceState, IndexGroup,
+    IndexOffset,
+};
 
-/// A request received by a server device, or a change in the router's state.
+/// A request received by a server device, or an event: a change in the router's state, or the
+/// end of a subscription.
 ///
 /// Every ADS request carries a [`Responder`] that answers it. Answer with `ok` or `err`. A
 /// responder that is dropped without an answer replies `AdsErrDeviceAborted`, so a request
@@ -102,12 +107,24 @@ pub enum AdsRequest {
         data: Vec<u8>,
         responder: Responder<AdsWriteControlResponse>,
     },
-    /// ADS Add Device Notification. Not produced yet: the reader answers it with
-    /// `AdsErrDeviceSrvNotSupp`.
-    AddNotification,
-    /// ADS Delete Device Notification. Not produced yet: the reader answers it with
-    /// `AdsErrDeviceSrvNotSupp`.
-    DeleteNotification,
+    /// ADS Add Device Notification: the client subscribes to data at an index group and offset.
+    /// Answering with `ok` returns the [`Notifier`](super::Notifier) that sends the samples.
+    AddNotification {
+        index_group: IndexGroup,
+        index_offset: IndexOffset,
+        /// How much data the client expects, and when it wants it.
+        attributes: AdsNotificationAttrib,
+        responder: Responder<AdsAddDeviceNotificationResponse>,
+    },
+    /// A subscription ended because its client unsubscribed or is gone. Not a request: the
+    /// client already has its answer.
+    ///
+    /// Drop the [`Notifier`](super::Notifier) with this handle. Subscriptions you end yourself,
+    /// and those ended by a shutdown, are not reported.
+    NotificationClosed {
+        handle: AdsNotificationHandle,
+        client: AmsAddr,
+    },
 }
 
 impl AdsRequest {
@@ -121,8 +138,9 @@ impl AdsRequest {
             Self::ReadWrite { responder, .. } => responder.is_pending(),
             Self::ReadState(responder) => responder.is_pending(),
             Self::WriteControl { responder, .. } => responder.is_pending(),
+            Self::AddNotification { responder, .. } => responder.is_pending(),
             // Nothing to answer, so nothing to abort.
-            Self::RouterState(_) | Self::AddNotification | Self::DeleteNotification => true,
+            Self::RouterState(_) | Self::NotificationClosed { .. } => true,
         }
     }
 }

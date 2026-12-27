@@ -144,6 +144,12 @@ impl AdsAddDeviceNotificationRequest {
         self.index_offset
     }
 
+    /// Returns the notification attributes: length, transmission mode, maximum delay and cycle
+    /// time.
+    pub fn attributes(&self) -> &AdsNotificationAttrib {
+        &self.notif_attr
+    }
+
     /// Returns the length of bytes which should be sent every notification.
     pub fn length(&self) -> u32 {
         self.notif_attr.length()

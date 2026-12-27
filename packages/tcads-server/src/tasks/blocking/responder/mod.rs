@@ -10,6 +10,7 @@ use tcads_core::{
     AdsCommand, AdsHeader, AdsReturnCode, AmsAddr, AmsCommand, AmsFrame, InvokeId, StateFlag,
 };
 
+mod add_notification;
 mod read;
 mod read_device_info;
 mod read_state;
@@ -34,6 +35,7 @@ mod write_control;
 /// | [`ReadWrite`](super::AdsRequest::ReadWrite)            | the data                    |
 /// | [`ReadState`](super::AdsRequest::ReadState)            | ADS state and device state  |
 /// | [`WriteControl`](super::AdsRequest::WriteControl)      | nothing                     |
+/// | [`AddNotification`](super::AdsRequest::AddNotification) | nothing, returns a [`Notifier`](super::Notifier) |
 ///
 /// # Dropping
 ///

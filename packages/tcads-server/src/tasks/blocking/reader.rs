@@ -4,25 +4,31 @@ use std::io::Read;
 use std::sync::mpsc::{self, Receiver};
 use std::thread::{self, JoinHandle};
 use tcads_core::protocol::{
-    AdsReadDeviceInfoRequest, AdsReadRequest, AdsReadStateRequest, AdsReadWriteRequest,
-    AdsWriteControlRequest, AdsWriteRequest, RouterNotification,
+    AdsAddDeviceNotificationRequest, AdsDeleteDeviceNotificationRequest, AdsReadDeviceInfoRequest,
+    AdsReadRequest, AdsReadStateRequest, AdsReadWriteRequest, AdsWriteControlRequest,
+    AdsWriteRequest, RouterNotification,
 };
 use tcads_core::{AdsCommand, AdsHeader, AdsReturnCode, AmsCommand, AmsFrame};
 use tcads_io::blocking::AmsReader;
 
 /// Spawns a dedicated reader thread that turns incoming frames into [`AdsRequest`]s.
 ///
-/// Every ADS request with a readable header gets exactly one answer: either its
-/// [`Responder`] goes to the user through the returned [`Receiver`], or the reader answers it
-/// itself with an error code:
+/// Every ADS request with a readable header gets exactly one answer. Either its [`Responder`]
+/// goes to the user through the returned [`Receiver`], or the reader answers it itself:
 ///
+/// - `Ok` for a request to end a subscription. The user receives
+///   [`AdsRequest::NotificationClosed`].
+/// - `AdsErrDeviceNotifyHndInvalid` for a request to end a subscription that does not exist or
+///   belongs to another client.
 /// - `AdsErrDeviceSrvNotSupp` for a command the server does not handle yet.
 /// - `AdsErrDeviceInvalidParm` for a request whose body does not parse, a request sent with
 ///   the response flag set, or a request that already carries an error code.
 ///
 /// Some frames are dropped without an answer, because nobody is waiting for one:
 ///
-/// - Device notifications, with or without an error code.
+/// - Device notifications. One that comes back because its client could not be reached ends every
+///   subscription of that client, and the user receives [`AdsRequest::NotificationClosed`] for
+///   each.
 /// - Responses that carry an error code. Answering these could bounce errors back and forth
 ///   forever.
 /// - Frames without a readable ADS header, because there is no address to answer.
@@ -65,6 +71,9 @@ impl AmsRequestReader {
                         // Checked before the flags: TwinCAT sends notifications without the
                         // response flag, so they would pass for requests.
                         if header.command_id() == AdsCommand::AdsDeviceNotification {
+                            for event in undeliverable(&header, registry) {
+                                tx.send(event)?;
+                            }
                             continue;
                         }
 
@@ -160,8 +169,48 @@ fn to_request(
                 responder: Responder::from_request(&req, registry.clone()),
             })
         }
+        AdsCommand::AdsAddDeviceNotification => {
+            let req = AdsAddDeviceNotificationRequest::try_from(frame).map_err(invalid)?;
+            Ok(AdsRequest::AddNotification {
+                index_group: req.index_group(),
+                index_offset: req.index_offset(),
+                attributes: req.attributes().clone(),
+                responder: Responder::from_request(&req, registry.clone()),
+            })
+        }
+        AdsCommand::AdsDeleteDeviceNotification => {
+            let req = AdsDeleteDeviceNotificationRequest::try_from(frame).map_err(invalid)?;
+            let (handle, client) = (req.handle(), *header.source());
+            if !registry.unsubscribe_client(handle, client, header.invoke_id()) {
+                return Err(AdsReturnCode::AdsErrDeviceNotifyHndInvalid);
+            }
+            Ok(AdsRequest::NotificationClosed { handle, client })
+        }
         _ => Err(AdsReturnCode::AdsErrDeviceSrvNotSupp),
     }
+}
+
+/// Handles one of our own notifications coming back because the router could not deliver it: ends
+/// every subscription of the unreachable client.
+fn undeliverable(header: &AdsHeader, registry: &Registry) -> Vec<AdsRequest> {
+    if !matches!(
+        header.error_code(),
+        AdsReturnCode::ErrTargetPortNotFound | AdsReturnCode::ErrTargetMachineNotFound
+    ) {
+        return Vec::new();
+    }
+
+    // Whether the router swaps the addresses is not documented, so try both. Ours never matches
+    // a client.
+    [*header.target(), *header.source()]
+        .into_iter()
+        .flat_map(|client| {
+            registry
+                .remove_client(client)
+                .into_iter()
+                .map(move |handle| AdsRequest::NotificationClosed { handle, client })
+        })
+        .collect()
 }
 
 /// Closes the registry when the reader thread ends, even if it panics.
