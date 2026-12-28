@@ -118,10 +118,15 @@ use tcads_io::blocking::{AmsReader, AmsWriter, TcpAmsStream};
 /// you already hold returns [`Error::Disconnected`](crate::Error::Disconnected). The same happens
 /// when the connection is lost. Every subscriber gets a last sample without data, which tells it
 /// that the subscription ended.
+///
+/// Dropping the device shuts it down as well, so an early return from your server does not leave
+/// the port registered. It does not wait for the last frames to be sent. If the program is about
+/// to exit, call [`shutdown`](Self::shutdown) and [`join`](Self::join) instead, or clients may
+/// not get them.
 pub struct AdsDevice {
     source: AmsAddr,
     request_rx: Receiver<AdsRequest>,
-    token: ShutdownToken,
+    token: ShutdownOnDrop,
     reader: JoinHandle<crate::Result<()>>,
     writer: JoinHandle<()>,
 }
@@ -332,7 +337,7 @@ impl AdsDevice {
         Self {
             request_rx,
             source,
-            token,
+            token: ShutdownOnDrop(token),
             reader,
             writer,
         }
@@ -359,7 +364,7 @@ impl AdsDevice {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn shutdown(&self) {
-        self.token.shutdown();
+        self.token.0.shutdown();
     }
 
     /// Returns a token that can shut this device down from anywhere, such as another
@@ -388,7 +393,7 @@ impl AdsDevice {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn shutdown_token(&self) -> ShutdownToken {
-        self.token.clone()
+        self.token.0.clone()
     }
 
     /// Waits for the connection to end and returns why it ended.
@@ -406,6 +411,7 @@ impl AdsDevice {
     ///
     /// If the reader or writer thread panicked, the panic is resumed here.
     pub fn join(self) -> crate::Result<()> {
+        // The other fields, and with them the shutdown on drop, live until this returns.
         let Self { reader, writer, .. } = self;
 
         let result = reader
@@ -623,6 +629,18 @@ impl fmt::Debug for ShutdownToken {
         f.debug_struct("ShutdownToken")
             .field("port", &self.port)
             .finish()
+    }
+}
+
+/// Shuts the device down when it is dropped.
+///
+/// A field instead of `impl Drop for AdsDevice`, because [`AdsDevice::join`] moves the thread
+/// handles out, which a type with its own `Drop` does not allow.
+struct ShutdownOnDrop(ShutdownToken);
+
+impl Drop for ShutdownOnDrop {
+    fn drop(&mut self) {
+        self.0.shutdown();
     }
 }
 
