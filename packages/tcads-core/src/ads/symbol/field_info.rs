@@ -76,6 +76,14 @@ impl AdsFieldInfo {
     pub fn flags(&self) -> AdsTypeFlags {
         self.flags
     }
+    /// Returns `true` if every instance of the parent type stores its own value for this field.
+    ///
+    /// TwinCAT also lists static members and properties as fields. Their values are not part of
+    /// an instance, so ignore their [`offset`](Self::offset): it is `0xFFFFFFFF` for a static
+    /// member, and `0` for a property.
+    pub fn is_stored(&self) -> bool {
+        !self.flags.is_static() && !self.flags.is_prop_item()
+    }
     /// The type or field name (e.g. `"UDINT"`, `"CycleTime"`, `"PLC.PlcTaskSystemInfo"`).
     pub fn name(&self) -> &str {
         &self.name

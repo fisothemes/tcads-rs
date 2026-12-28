@@ -16,6 +16,8 @@ without losing width or shape information.
   against raw ADS bytes: primitives, structs, tuples, tuple structs, arrays, `Option`
   (with a caveat, see below), and unit-only enums.
 - Struct fields match the PLC type by declared position, not by name.
+- Static members and properties of a function block are left out, because the PLC does not store
+  them in the function block. Leave them out of your Rust struct too.
 - Arrays of any dimension are supported, including nested (`ARRAY[*] OF ARRAY[*]`) and
   multi-dimensional (`ARRAY[*, *]`) declarations, of primitives, strings, structs, or
   enums.

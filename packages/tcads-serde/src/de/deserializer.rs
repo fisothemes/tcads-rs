@@ -367,11 +367,8 @@ impl<'de, P: TypeProvider> Deserializer<'de> for AdsDeserializer<'de, P> {
 
         match AdsTypeCategory::determine(type_info, ptr_size) {
             AdsTypeCategory::Array => {
-                let count: usize = type_info
-                    .array_infos()
-                    .iter()
-                    .map(|d| d.element_count() as usize)
-                    .product();
+                // Other dimensions are nested, and checked on their own.
+                let count = type_info.array_infos()[0].element_count() as usize;
                 if count != len {
                     return Err(crate::Error::ShapeMismatch {
                         expected: len,
@@ -400,15 +397,14 @@ impl<'de, P: TypeProvider> Deserializer<'de> for AdsDeserializer<'de, P> {
                         self.provider,
                     ));
                 }
-                let fields = type_info.field_infos();
-                if fields.len() != len {
+                let resolved: Rc<[ResolvedField<'de>]> =
+                    Rc::from(resolve_fields(type_info.field_infos(), self.provider)?);
+                if resolved.len() != len {
                     return Err(crate::Error::ShapeMismatch {
                         expected: len,
-                        got: fields.len(),
+                        got: resolved.len(),
                     });
                 }
-                let resolved: Rc<[ResolvedField<'de>]> =
-                    Rc::from(resolve_fields(fields, self.provider)?);
                 visitor.visit_seq(AdsStructAccess::new(resolved, self.input, self.provider))
             }
             _ => Err(crate::Error::TypeMismatch {
@@ -497,16 +493,15 @@ impl<'de, P: TypeProvider> Deserializer<'de> for AdsDeserializer<'de, P> {
             ));
         }
 
-        let plc_fields = type_info.field_infos();
-        if plc_fields.len() != fields.len() {
+        let resolved: Rc<[ResolvedField<'de>]> =
+            Rc::from(resolve_fields(type_info.field_infos(), self.provider)?);
+        if resolved.len() != fields.len() {
             return Err(crate::Error::ShapeMismatch {
                 expected: fields.len(),
-                got: plc_fields.len(),
+                got: resolved.len(),
             });
         }
 
-        let resolved: Rc<[ResolvedField<'de>]> =
-            Rc::from(resolve_fields(plc_fields, self.provider)?);
         visitor.visit_seq(AdsStructAccess::new(resolved, self.input, self.provider))
     }
 

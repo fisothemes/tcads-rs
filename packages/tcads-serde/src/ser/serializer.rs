@@ -374,26 +374,13 @@ impl<'ser, P: TypeProvider> Serializer for AdsSerializer<'ser, P> {
         validate_exact_size(self.output, type_info.size() as usize)?;
 
         match AdsTypeCategory::determine(type_info, ptr_size) {
-            AdsTypeCategory::Array => {
-                let count: usize = type_info
-                    .array_infos()
-                    .iter()
-                    .map(|d| d.element_count() as usize)
-                    .product();
-                if count != len {
-                    return Err(crate::Error::ShapeMismatch {
-                        expected: len,
-                        got: count,
-                    });
-                }
-                Ok(AdsTupleSerializer::Array(AdsArraySerializer::new(
-                    type_info.array_infos(),
-                    type_info.type_name(),
-                    self.output,
-                    self.provider,
-                    Some(len),
-                )?))
-            }
+            AdsTypeCategory::Array => Ok(AdsTupleSerializer::Array(AdsArraySerializer::new(
+                type_info.array_infos(),
+                type_info.type_name(),
+                self.output,
+                self.provider,
+                Some(len),
+            )?)),
             AdsTypeCategory::Struct | AdsTypeCategory::FunctionBlock | AdsTypeCategory::Union => {
                 if let Some(resolved) = &self.resolved_fields {
                     if resolved.len() != len {
@@ -408,15 +395,14 @@ impl<'ser, P: TypeProvider> Serializer for AdsSerializer<'ser, P> {
                         self.provider,
                     )));
                 }
-                let fields = type_info.field_infos();
-                if fields.len() != len {
+                let resolved: Rc<[ResolvedField<'ser>]> =
+                    Rc::from(resolve_fields(type_info.field_infos(), self.provider)?);
+                if resolved.len() != len {
                     return Err(crate::Error::ShapeMismatch {
                         expected: len,
-                        got: fields.len(),
+                        got: resolved.len(),
                     });
                 }
-                let resolved: Rc<[ResolvedField<'ser>]> =
-                    Rc::from(resolve_fields(fields, self.provider)?);
                 Ok(AdsTupleSerializer::Struct(AdsStructSerializer::new(
                     resolved,
                     self.output,
@@ -503,14 +489,6 @@ impl<'ser, P: TypeProvider> Serializer for AdsSerializer<'ser, P> {
         )?;
         validate_exact_size(self.output, type_info.size() as usize)?;
 
-        let fields = type_info.field_infos();
-        if fields.len() != len {
-            return Err(crate::Error::ShapeMismatch {
-                expected: len,
-                got: fields.len(),
-            });
-        }
-
         if let Some(resolved) = &self.resolved_fields {
             if resolved.len() != len {
                 return Err(crate::Error::ShapeMismatch {
@@ -525,7 +503,15 @@ impl<'ser, P: TypeProvider> Serializer for AdsSerializer<'ser, P> {
             ));
         }
 
-        let resolved: Rc<[ResolvedField<'ser>]> = Rc::from(resolve_fields(fields, self.provider)?);
+        let resolved: Rc<[ResolvedField<'ser>]> =
+            Rc::from(resolve_fields(type_info.field_infos(), self.provider)?);
+        if resolved.len() != len {
+            return Err(crate::Error::ShapeMismatch {
+                expected: len,
+                got: resolved.len(),
+            });
+        }
+
         Ok(AdsStructSerializer::new(
             resolved,
             self.output,

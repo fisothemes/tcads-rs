@@ -142,7 +142,7 @@ pub fn requires_read_modify_write(
                 worklist.push(current.type_name());
             }
             AdsTypeCategory::Struct | AdsTypeCategory::Union => {
-                for field in current.field_infos() {
+                for field in current.field_infos().iter().filter(|f| f.is_stored()) {
                     worklist.push(field.type_name());
                 }
             }
@@ -203,7 +203,7 @@ pub fn missing_types(type_info: &AdsTypeInfo, provider: &impl TypeProvider) -> V
         match AdsTypeCategory::determine(current, ptr_size) {
             AdsTypeCategory::Array => worklist.push(current.type_name()),
             AdsTypeCategory::Struct | AdsTypeCategory::Union | AdsTypeCategory::FunctionBlock => {
-                for field in current.field_infos() {
+                for field in current.field_infos().iter().filter(|f| f.is_stored()) {
                     worklist.push(field.type_name());
                 }
             }
@@ -284,6 +284,9 @@ impl<'a> ResolvedField<'a> {
 
 /// Resolves every field of a struct/union once, for reuse across repeated
 /// decodes of the same type.
+///
+/// Static members and properties are left out, because an instance does not store them. See
+/// [`AdsFieldInfo::is_stored`].
 pub fn resolve_fields<'a>(
     fields: &'a [AdsFieldInfo],
     provider: &'a impl TypeProvider,
@@ -291,6 +294,7 @@ pub fn resolve_fields<'a>(
     let ptr_size = provider.get_platform_ptr_size();
     fields
         .iter()
+        .filter(|field| field.is_stored())
         .map(|field| {
             let type_name = field.type_name();
             let raw = provider

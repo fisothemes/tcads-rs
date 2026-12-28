@@ -48,14 +48,14 @@ impl<'ser, P: TypeProvider> AdsArraySerializer<'ser, P> {
             .expect("array type must have at least one dimension");
         let count = dim.element_count() as usize;
 
-        if let Some(len) = len_hint {
-            let total: usize = dims.iter().map(|d| d.element_count() as usize).product();
-            if len != total {
-                return Err(crate::Error::ShapeMismatch {
-                    expected: len,
-                    got: total,
-                });
-            }
+        // Other dimensions are nested, and checked on their own.
+        if let Some(len) = len_hint
+            && len != count
+        {
+            return Err(crate::Error::ShapeMismatch {
+                expected: len,
+                got: count,
+            });
         }
 
         let inner: usize = remaining_dims

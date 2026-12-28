@@ -59,7 +59,13 @@ impl AdsTypeCategory {
         let platform_ptr_size = platform_ptr_size.into();
 
         // Pointers
-        if info.flags().is_plc_pointer_type()
+        // TwinCAT sets the pointer flag on references, and on every type that contains a pointer
+        // or reference, too. So only trust it if the type has nothing else to go by.
+        let is_opaque = info.type_name().is_empty()
+            && info.array_infos().is_empty()
+            && info.field_infos().is_empty()
+            && info.method_infos().is_empty();
+        if (info.flags().is_plc_pointer_type() && is_opaque)
             || info.name() == "PVOID"
             || info.name() == "PCCH"
             || info.name().starts_with("POINTER TO")
@@ -136,8 +142,10 @@ impl AdsTypeCategory {
             && info.type_name().is_empty()
             && info.method_infos().is_empty()
         {
-            let fields = info.field_infos();
-            if fields.len() > 1 && fields[0].offset() == fields[1].offset() {
+            let mut fields = info.field_infos().iter().filter(|f| f.is_stored());
+            if let (Some(first), Some(second)) = (fields.next(), fields.next())
+                && first.offset() == second.offset()
+            {
                 return Self::Union;
             }
         }
@@ -167,7 +175,8 @@ impl AdsTypeCategory {
             // hidden state (FB)
             if info
                 .field_infos()
-                .first()
+                .iter()
+                .find(|child| child.is_stored())
                 .is_some_and(|child| child.offset() > 0)
             {
                 return Self::FunctionBlock;
