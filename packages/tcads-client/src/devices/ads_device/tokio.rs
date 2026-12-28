@@ -603,6 +603,9 @@ impl AdsDevice {
     /// The receiver returns [`None`] after [`delete_notification`](Self::delete_notification)
     /// is called, or when the router transitions to [`RouterState::Stop`] or [`RouterState::Removed`].
     ///
+    /// A sample without data means that the device ended the subscription, for example after an
+    /// online change. The receiver yields that sample, and then [`None`].
+    ///
     /// # Note
     ///
     /// The target device may fire an initial sample immediately upon registration.
@@ -950,6 +953,8 @@ impl AdsDevice {
     ///   of [`AdsNotification`]s for that variable.
     /// * **Failure:** Yields an `AdsReturnCode`. The internal channel is automatically dropped,
     ///   preventing memory leaks.
+    ///
+    /// The receivers behave as those of [`add_notification`](Self::add_notification).
     pub async fn add_multi_notification<I, R>(
         &self,
         target: AmsAddr,
@@ -1133,6 +1138,10 @@ impl StateReceiver {
         notification: AdsNotification,
     ) -> crate::Result<AdsNotification<(AdsState, DeviceState)>> {
         notification.try_map(|data| {
+            // The device ended the subscription.
+            if data.is_empty() {
+                return Err(crate::Error::Disconnected);
+            }
             if data.len() < 4 {
                 return Err(AdsError::UnexpectedDataLength {
                     expected: 4,
@@ -1149,6 +1158,9 @@ impl StateReceiver {
     }
 
     /// Await until state changes.
+    ///
+    /// Returns [`Err(Error::Disconnected)`](crate::Error::Disconnected) when the subscription
+    /// ends or the connection is lost.
     pub async fn recv(&mut self) -> crate::Result<AdsNotification<(AdsState, DeviceState)>> {
         let notification = self.rx.recv().await.ok_or(crate::Error::Disconnected)?;
         Self::decode(notification)
@@ -1175,7 +1187,10 @@ impl Stream for StateReceiver {
     fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         let this = self.get_mut();
         match this.rx.poll_recv(cx) {
-            Poll::Ready(Some(notification)) => Poll::Ready(Some(Self::decode(notification))),
+            Poll::Ready(Some(notification)) => Poll::Ready(match Self::decode(notification) {
+                Err(crate::Error::Disconnected) => None,
+                result => Some(result),
+            }),
             Poll::Ready(None) => Poll::Ready(None),
             Poll::Pending => Poll::Pending,
         }

@@ -564,6 +564,9 @@ impl AdsDevice {
     /// The receiver yields [`Err`] after [`delete_notification`](Self::delete_notification)
     /// is called, or when the router transitions to [`RouterState::Stop`] or [`RouterState::Removed`].
     ///
+    /// A sample without data means that the device ended the subscription, for example after an
+    /// online change. The receiver yields that sample, and then [`Err`].
+    ///
     /// # Note
     ///
     /// The target device may fire an initial sample upon registration.
@@ -911,6 +914,8 @@ impl AdsDevice {
     /// A vector containing a `Result` for every request.
     /// * **Success:** Yields the assigned [`AdsNotificationHandle`] and a dedicated [`Receiver`] of [`AdsNotification`]s for that variable.
     /// * **Failure:** Yields an `AdsReturnCode`. The internal channel is automatically dropped, preventing memory leaks.
+    ///
+    /// The receivers behave as those of [`add_notification`](Self::add_notification).
     #[allow(clippy::type_complexity)]
     pub fn add_multi_notifications<I, R>(
         &self,
@@ -1083,6 +1088,10 @@ impl StateReceiver {
         notification: AdsNotification,
     ) -> crate::Result<AdsNotification<(AdsState, DeviceState)>> {
         notification.try_map(|data| {
+            // The device ended the subscription.
+            if data.is_empty() {
+                return Err(crate::Error::Disconnected);
+            }
             if data.len() < 4 {
                 return Err(AdsError::UnexpectedDataLength {
                     expected: 4,
@@ -1099,6 +1108,9 @@ impl StateReceiver {
     }
 
     /// Blocks until the state changes.
+    ///
+    /// Returns [`Err(Error::Disconnected)`](crate::Error::Disconnected) when the subscription
+    /// ends or the connection is lost.
     pub fn recv(&self) -> crate::Result<AdsNotification<(AdsState, DeviceState)>> {
         Self::decode(self.rx.recv()?)
     }

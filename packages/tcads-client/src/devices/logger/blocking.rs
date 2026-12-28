@@ -207,7 +207,13 @@ impl LogEntryReceiver {
     }
 
     fn decode(notification: AdsNotification) -> crate::Result<AdsNotification<LogEntry>> {
-        notification.try_map(|data| Ok(LogEntry::try_from(data.as_slice())?))
+        notification.try_map(|data| {
+            // The device ended the subscription.
+            if data.is_empty() {
+                return Err(crate::Error::Disconnected);
+            }
+            Ok(LogEntry::try_from(data.as_slice())?)
+        })
     }
 
     /// Blocks until the next log entry arrives.

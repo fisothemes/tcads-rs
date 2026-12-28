@@ -221,6 +221,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 Use `AdsTransMode::ServerCycle` with a `cycle_time` for values that change too fast to push on
 every edit.
 
+A device can end a subscription itself, by sending a sample without data. `ValueReceiver` returns
+`HandleInvalidated` for it, and the other receivers return `Disconnected`. A raw receiver from
+`add_notification` yields the empty sample. After that, the receiver is closed.
+
 ### Calling PLC methods
 
 Inputs and outputs follow a 0, 1, N rule: `()` for none, the bare type for one, a tuple for

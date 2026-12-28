@@ -214,7 +214,13 @@ impl LogEntryReceiver {
     }
 
     fn decode(notification: AdsNotification) -> crate::Result<AdsNotification<LogEntry>> {
-        notification.try_map(|data| Ok(LogEntry::try_from(data.as_slice())?))
+        notification.try_map(|data| {
+            // The device ended the subscription.
+            if data.is_empty() {
+                return Err(crate::Error::Disconnected);
+            }
+            Ok(LogEntry::try_from(data.as_slice())?)
+        })
     }
 
     /// Asynchronously awaits the next log entry.
@@ -260,7 +266,10 @@ impl Stream for LogEntryReceiver {
     fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         let this = self.get_mut();
         match this.rx.poll_recv(cx) {
-            Poll::Ready(Some(notification)) => Poll::Ready(Some(Self::decode(notification))),
+            Poll::Ready(Some(notification)) => Poll::Ready(match Self::decode(notification) {
+                Err(crate::Error::Disconnected) => None,
+                result => Some(result),
+            }),
             Poll::Ready(None) => Poll::Ready(None),
             Poll::Pending => Poll::Pending,
         }

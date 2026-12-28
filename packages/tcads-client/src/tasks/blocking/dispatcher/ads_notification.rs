@@ -195,6 +195,9 @@ impl AdsNotificationDispatcher {
     /// The sample's data is only copied when a subscriber is registered for
     /// `(source, handle)`. Otherwise, the sample is dropped silently. If the subscriber's
     /// receiver has been dropped, the entry is pruned.
+    ///
+    /// A sample without data is how a device says that it ended the subscription. It is passed
+    /// on, and then the entry is removed, so the subscriber's receiver closes behind it.
     pub fn dispatch(
         &self,
         source: AmsAddr,
@@ -204,12 +207,12 @@ impl AdsNotificationDispatcher {
         let key = (source, sample.handle());
         let mut map = self.subscriptions.lock()?;
 
-        let dead = map.get(&key).is_some_and(|tx| {
-            tx.send(AdsNotification::new(timestamp, sample.data().to_vec()))
-                .is_err()
+        let ended = map.get(&key).is_some_and(|tx| {
+            let notification = AdsNotification::new(timestamp, sample.data().to_vec());
+            tx.send(notification).is_err() || sample.data().is_empty()
         });
 
-        if dead {
+        if ended {
             map.remove(&key);
         }
 

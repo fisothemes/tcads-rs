@@ -1182,6 +1182,8 @@ impl SymbolVersionReceiver {
     fn decode(notification: AdsNotification) -> crate::Result<AdsNotification<u8>> {
         notification.try_map(|data| match data.as_slice() {
             [version] => Ok(*version),
+            // The device ended the subscription.
+            [] => Err(crate::Error::Disconnected),
             _ => Err(AdsError::UnexpectedDataLength {
                 expected: 1,
                 got: data.len(),

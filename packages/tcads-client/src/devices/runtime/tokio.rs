@@ -1258,6 +1258,8 @@ impl SymbolVersionReceiver {
     fn decode(notification: AdsNotification) -> crate::Result<AdsNotification<u8>> {
         notification.try_map(|data| match data.as_slice() {
             [version] => Ok(*version),
+            // The device ended the subscription.
+            [] => Err(crate::Error::Disconnected),
             _ => Err(AdsError::UnexpectedDataLength {
                 expected: 1,
                 got: data.len(),
@@ -1310,7 +1312,10 @@ impl Stream for SymbolVersionReceiver {
     fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         let this = self.get_mut();
         match this.rx.poll_recv(cx) {
-            Poll::Ready(Some(notification)) => Poll::Ready(Some(Self::decode(notification))),
+            Poll::Ready(Some(notification)) => Poll::Ready(match Self::decode(notification) {
+                Err(crate::Error::Disconnected) => None,
+                result => Some(result),
+            }),
             Poll::Ready(None) => Poll::Ready(None),
             Poll::Pending => Poll::Pending,
         }
