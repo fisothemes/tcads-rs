@@ -23,12 +23,25 @@ pub struct AdsNotificationDispatcher {
     /// Temporary storage for batch operations, where one invoke ID yields multiple handles.
     pending_batches: Mutex<HashMap<InvokeId, Vec<Sender<AdsNotification>>>>,
     /// Permanent storage keyed by [`SubscriptionKey`] once the device assigns a handle.
-    subscriptions: Mutex<HashMap<SubscriptionKey, Sender<AdsNotification>>>,
+    subscriptions: Mutex<HashMap<SubscriptionKey, Subscription>>,
     /// The address each requested target answered from, when the two differ.
     ///
     /// A request to `127.0.0.1.1.1` is answered, and its notifications sent, from the
     /// real Net ID of whichever router resolved it. See [`record_route`](Self::record_route).
     routes: Mutex<HashMap<AmsAddr, AmsAddr>>,
+}
+
+/// Where the samples of a subscription go.
+struct Subscription {
+    tx: Sender<AdsNotification>,
+    /// Whether the caller has the handle, and so can delete the subscription.
+    claimed: bool,
+}
+
+impl Subscription {
+    fn new(tx: Sender<AdsNotification>) -> Self {
+        Self { tx, claimed: false }
+    }
 }
 
 impl AdsNotificationDispatcher {
@@ -127,7 +140,10 @@ impl AdsNotificationDispatcher {
         let sender = self.pending.lock().await.remove(&invoke_id);
         match sender {
             Some(tx) => {
-                self.subscriptions.lock().await.insert((source, handle), tx);
+                self.subscriptions
+                    .lock()
+                    .await
+                    .insert((source, handle), Subscription::new(tx));
                 true
             }
             None => false,
@@ -163,7 +179,7 @@ impl AdsNotificationDispatcher {
                 for (sender, result) in senders.into_iter().zip(results.iter()) {
                     // Only insert successful registrations into the active routing table
                     if let Ok(handle) = result {
-                        subs.insert((source, *handle), sender);
+                        subs.insert((source, *handle), Subscription::new(sender));
                     }
                     // If it's an Err, `sender` falls out of scope and is dropped.
                 }
@@ -187,20 +203,46 @@ impl AdsNotificationDispatcher {
     ///
     /// A sample without data is how a device says that it ended the subscription. It is passed
     /// on, and then the entry is removed, so the subscriber's receiver closes behind it.
+    ///
+    /// Returns `true` if the caller gave up before it got the handle, for example because of a
+    /// timeout. The device still has the subscription then, and the reader must delete it.
     pub async fn dispatch(
         &self,
         source: AmsAddr,
         timestamp: WindowsFileTime,
         sample: &AdsNotificationSample<'_>,
-    ) {
+    ) -> bool {
         let key = (source, sample.handle());
         let mut map = self.subscriptions.lock().await;
-        let ended = map.get(&key).is_some_and(|tx| {
-            let notification = AdsNotification::new(timestamp, sample.data().to_vec());
-            tx.send(notification).is_err() || sample.data().is_empty()
-        });
-        if ended {
+        let Some(subscription) = map.get(&key) else {
+            return false;
+        };
+
+        let notification = AdsNotification::new(timestamp, sample.data().to_vec());
+        let gone = subscription.tx.send(notification).is_err();
+        let ended = sample.data().is_empty();
+        let abandoned = gone && !ended && !subscription.claimed;
+
+        if gone || ended {
             map.remove(&key);
+        }
+
+        abandoned
+    }
+
+    /// Records that the caller has the handles of these subscriptions.
+    ///
+    /// From then on, the caller deletes them. [`dispatch`](Self::dispatch) no longer reports them.
+    pub async fn claim(
+        &self,
+        source: AmsAddr,
+        handles: impl IntoIterator<Item = AdsNotificationHandle>,
+    ) {
+        let mut map = self.subscriptions.lock().await;
+        for handle in handles {
+            if let Some(subscription) = map.get_mut(&(source, handle)) {
+                subscription.claimed = true;
+            }
         }
     }
 

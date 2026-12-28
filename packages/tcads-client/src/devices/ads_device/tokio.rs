@@ -664,6 +664,10 @@ impl AdsDevice {
             .ads_notifs
             .record_route(target, *header.source())
             .await;
+        self.inner
+            .ads_notifs
+            .claim(*header.source(), [handle])
+            .await;
 
         Ok((rx, handle))
     }
@@ -1044,6 +1048,10 @@ impl AdsDevice {
         self.inner
             .ads_notifs
             .record_route(target, *header.source())
+            .await;
+        self.inner
+            .ads_notifs
+            .claim(*header.source(), parsed_results.iter().flatten().copied())
             .await;
 
         let final_output = receivers

@@ -6,7 +6,8 @@ use crate::tasks::sum_add_notification_results;
 use futures::StreamExt;
 use std::sync::Arc;
 use tcads_core::protocol::{
-    AdsAddDeviceNotificationResponse, AdsDeviceNotification, RouterNotification,
+    AdsAddDeviceNotificationResponse, AdsDeleteDeviceNotificationRequest, AdsDeviceNotification,
+    RouterNotification,
 };
 use tcads_core::{AdsCommand, AdsHeader, AmsCommand, RouterState};
 use tcads_io::tokio::AmsReader;
@@ -91,7 +92,18 @@ async fn handle<R: AsyncRead + Unpin>(
                         // Handles are only unique per device, so route on the sender too.
                         let source = *header.source();
                         for (timestamp, sample) in notif.iter_samples() {
-                            ads_notifs.dispatch(source, timestamp, sample).await;
+                            if ads_notifs.dispatch(source, timestamp, sample).await {
+                                // Nobody has the handle, so delete the subscription here. Nobody
+                                // waits for the answer either, so any unused invoke ID will do.
+                                let frame = AdsDeleteDeviceNotificationRequest::new(
+                                    source,
+                                    *header.target(),
+                                    0,
+                                    sample.handle(),
+                                )
+                                .into_frame();
+                                let _ = ams_requests.send_only(frame);
+                            }
                         }
                     }
                     // Promote here, before the next frame is read. TwinCAT sends the first
