@@ -74,6 +74,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 At the transport layer the same path is available as
 `tcads_io::{blocking,tokio}::UnixAmsStream` (`AmsStream<UnixStream>`).
 
+## Servers
+
+`tcads-server` follows the same rules. On Unix, `AdsDevice::bind` tries
+`/run/ams/tcsyssrv.ams.sock` first. It falls back to TCP `127.0.0.1:48898` only if the socket does
+not exist or refuses the connection. Any other error is returned, including a port that is already
+in use.
+
+`bind_uds` uses only the socket, at a path you give:
+
+```rust
+use std::time::Duration;
+use tcads::server::devices::blocking::AdsDevice;
+
+// Blocking (Unix only)
+let server = AdsDevice::bind_uds("/run/ams/tcsyssrv.ams.sock", 26777, Duration::from_secs(5))?;
+println!("Serving at {}", server.source());
+```
+
+As with the blocking `connect_uds`, connecting to the socket has no timeout. The `timeout` limits
+only the wait for the router's answer to the PortConnect handshake.
+
 ## Timeouts
 
 | API                    | Connect timeout                                                                     | Command timeout after connect                           |
@@ -90,5 +111,6 @@ drive a non-blocking `UnixStream` yourself and pass it into `AdsDevice::new`.
    `connect_uds("/run/ams/tcsyssrv.ams.sock", ...)`.
 2. Confirm the socket exists: `ls -l /run/ams/tcsyssrv.ams.sock`.
 3. Do **not** use `connect_uds` when talking to a remote router; use
-   `connect_remote` and a [static route](static-routes.md).
+   `connect_remote` and a [static route](static-routes.md). For a server, use `bind_remote`
+   instead of `bind_uds`.
 4. On Windows, ignore UDS; use TCP as usual.

@@ -33,6 +33,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 Most of what you want is in `tcads::client`. Start with its
 [README][client] for connecting, reading and writing symbols, subscriptions, and RPC.
 
+To be an ADS device yourself, so that TwinCAT and other clients can talk to your program, use
+`tcads::server`. Its [README][server] covers answering requests, notifications, and shutdown.
+
 ## Feature Flags
 
 | Flag       | Default | What it enables                             |

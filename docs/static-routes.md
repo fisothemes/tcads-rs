@@ -167,6 +167,29 @@ might forward you on to a third device. `from_local` always stops at the router 
 of a full `AmsAddr`, since their ports are fixed at 100 and 10000. `AmsNetId::local()` is the
 equivalent shortcut there.
 
+## Serving over a static route
+
+A `tcads-server` works the same way. `AdsDevice::bind_remote` is the server's `connect_remote`:
+there is no handshake, and you choose the `source` address yourself. Its Net ID must match the
+route entry, and its port is the one clients send their requests to, so it cannot be `0`.
+
+```rust
+use std::time::Duration;
+use tcads::core::AmsAddr;
+use tcads::server::devices::blocking::AdsDevice;
+
+let source: AmsAddr = "192.168.137.1.1.1:26777".parse()?;
+let server = AdsDevice::bind_remote("192.168.24.3:48898", source, Duration::from_secs(5))?;
+
+// Programs on the target can now reach this server at 192.168.137.1.1.1:26777
+```
+
+A server and a client in two different processes need two route entries with different Net IDs, even
+on the same machine. See [One route serves one client](#one-route-serves-one-client).
+
+A server connected this way never receives `AdsRequest::RouterState`, because only a local router
+reports its state.
+
 ## Troubleshooting
 
 ### The connection opens and then closes immediately. 
@@ -179,6 +202,7 @@ the System Service after editing the file.
 
 Remote routers do not implement `PortConnect` and drop the connection if they receive one. Use 
 `connect_remote`, not `connect`, `connect_tcp` or `connect_uds`, and do not call `port_connect` by hand.
+For a server, use `bind_remote`, not `bind`, `bind_tcp` or `bind_uds`.
 
 ### One route serves one client
 

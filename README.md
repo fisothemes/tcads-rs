@@ -103,7 +103,7 @@ The project is organized as a Cargo workspace with the following crates:
 - **[`tcads-core`](packages/tcads-core)**: The foundational protocol crate. Provides protocol primitives, serialization, and zero-copy parsing without any network dependencies.
 - **[`tcads-io`](packages/tcads-io)**: The network transport crate. Takes `tcads-core` frames and routes them over TCP (or custom transports) using `blocking` (`std::net`) or async (`tokio`) streams.
 - **[`tcads-client`](packages/tcads-client)**: The high-level API. Provides thread-safe, async-ready clients (like `AdsDevice`) for managing requests, symbols, and notifications.
-- **[`tcads-server`](packages/tcads-server)**: Framework for building custom ADS servers/devices in Rust.
+- **[`tcads-server`](packages/tcads-server)**: Framework for building custom ADS servers/devices in Rust. Answers reads, writes, sum commands, and notifications from any ADS client.
 - **[`tcads-serde`](packages/tcads-serde)**: The serialization crate. Offers Serde-based serialization/deserialization of PLC data types, including dynamic type resolution, alias handling, and a `Value` enum for generic inspection.
 - **[`tcads`](packages/tcads)**: The top-level facade crate that bundles everything together for easy consumption.
 - **[`examples`](examples)**: A comprehensive, step-by-step learning progression demonstrating how to use the library from raw bytes up to high-level ADS clients/servers.
@@ -126,6 +126,40 @@ Windows box), there is no local router. Connect directly to the router on the ta
 `connect_remote`; the target must already know your source AMS Net ID as a static route. See
 [Connecting without a local AMS router](docs/static-routes.md).
 
+## Serving
+
+Your program can also be an ADS device, so that TwinCAT and other ADS clients can read from it,
+write to it, and subscribe to it. `AdsDevice::bind` in [`tcads-server`](packages/tcads-server)
+registers a port on the local router, and hands you each request with a responder that answers it:
+
+```rust
+use std::time::Duration;
+use tcads::core::*;
+use tcads::server::devices::blocking::AdsDevice;
+use tcads::server::tasks::blocking::AdsRequest;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let server = AdsDevice::bind(26777, Duration::from_secs(5))?;
+
+    for request in server.incoming() {
+        match request {
+            AdsRequest::ReadDeviceInfo(resp) => {
+                resp.ok(AdsDeviceVersion::new(0, 2, 2), "Rust Server")?
+            }
+            AdsRequest::Read { length, responder, .. } => {
+                responder.ok(vec![0u8; length as usize])?
+            }
+            _ => {} // Anything else is answered with AdsErrDeviceAborted
+        }
+    }
+
+    Ok(())
+}
+```
+
+See the [`tcads-server` README](packages/tcads-server) for writes, notifications, sum commands, and
+shutdown.
+
 ## Getting Started: Examples
 
 The best way to learn how to use this library is by exploring the [`examples`](examples) directory. The examples are numbered to provide a gentle learning curve, for example:
@@ -147,7 +181,8 @@ and [more](examples/src/bin).
 
 [`tcads-core`](packages/tcads-core), [`tcads-io`](packages/tcads-io),
 [`tcads-serde`](packages/tcads-serde) and [`tcads-client`](packages/tcads-client) 
-are the most mature crates. [`tcads-server`](packages/tcads-server) is still work-in-progress.
+are the most mature crates. [`tcads-server`](packages/tcads-server) is new: its blocking server is
+complete, and its Tokio server is not written yet.
 
 ## Acknowledgments & Prior Art
 

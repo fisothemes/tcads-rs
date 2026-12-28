@@ -4,18 +4,21 @@
 //!
 //! An ADS server registers a port on an AMS router and answers the ADS requests that clients
 //! send to that port. Any ADS client can then talk to it like any other TwinCAT device: read
-//! its device info and state, read and write its index groups, or change its state.
+//! its device info and state, read and write its index groups, subscribe to changes, or change
+//! its state.
 //!
-//! > **Work in progress.** The blocking server handles every plain ADS command, sum commands and
-//! > notifications. The Tokio server is not written yet, and the API may still change.
+//! > **Work in progress.** The blocking server is complete. The Tokio server is not written yet,
+//! > and the API may still change.
 //!
 //! ## Getting Around
 //!
 //! - **[`devices`]** - the server devices. [`AdsDevice`](devices::blocking::AdsDevice) registers
 //!   a port on an AMS router and hands you each request it receives, together with the
 //!   [`Responder`](tasks::blocking::responder::Responder) that answers it.
-//! - **[`tasks`]** - the reader and writer threads underneath `AdsDevice`, the
-//!   [`AdsRequest`](tasks::blocking::AdsRequest) enum, and the responders.
+//!   [`Notifier`](devices::blocking::Notifier) and
+//!   [`NotificationBatch`](devices::blocking::NotificationBatch) send samples to subscribers.
+//! - **[`tasks`]** - the [`AdsRequest`](tasks::blocking::AdsRequest) enum, the responders, and the
+//!   reader and writer threads underneath `AdsDevice`.
 //! - **[`error`]** - [`Error`] and [`Result`], returned by every fallible call in the crate.
 //!
 //! ## Feature Flags
@@ -84,3 +87,8 @@ pub use tcads_core as core;
 pub use tcads_io as io;
 
 pub use error::{Error, Result};
+
+/// Compiles the README's examples as doctests, so they cannot drift from the API.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+pub struct ReadmeDoctests;
