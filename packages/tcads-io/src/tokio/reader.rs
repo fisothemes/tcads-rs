@@ -1,17 +1,20 @@
+use crate::partial_frame::PartialFrame;
 use futures::stream::Stream;
+use std::future::poll_fn;
 use std::net::SocketAddr;
 use std::pin::Pin;
-use std::task::{Context, Poll};
-use tcads_core::{AMS_FRAME_MAX_LEN, AmsFrame, AmsTcpHeader};
-use tokio::io::{self, AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
+use std::task::{Context, Poll, ready};
+use tcads_core::AmsFrame;
+use tokio::io::{self, AsyncRead, AsyncWriteExt, BufReader, ReadBuf};
 use tokio::net::TcpStream;
 
 /// A buffered reader specialised for parsing AMS frames from an asynchronous byte stream.
 ///
 /// This struct wraps an underlying async reader in a [`BufReader`] to minimise system calls
-/// when reading the 6-byte [AMS/TCP header](AmsTcpHeader) and the variable-length payload.
+/// when reading the 6-byte [AMS/TCP header](tcads_core::AmsTcpHeader) and the variable-length payload.
 pub struct AmsReader<R: AsyncRead + Unpin = TcpStream> {
     reader: BufReader<R>,
+    partial: PartialFrame,
 }
 
 impl<R: AsyncRead + Unpin> AmsReader<R> {
@@ -19,6 +22,7 @@ impl<R: AsyncRead + Unpin> AmsReader<R> {
     pub fn new(reader: R) -> Self {
         Self {
             reader: BufReader::new(reader),
+            partial: PartialFrame::default(),
         }
     }
 
@@ -26,6 +30,7 @@ impl<R: AsyncRead + Unpin> AmsReader<R> {
     pub fn with_capacity(reader: R, capacity: usize) -> Self {
         Self {
             reader: BufReader::with_capacity(capacity, reader),
+            partial: PartialFrame::default(),
         }
     }
 
@@ -34,39 +39,36 @@ impl<R: AsyncRead + Unpin> AmsReader<R> {
     /// This method performs the following steps:
     /// 1. Checks for EOF (returns `UnexpectedEof` if the stream is closed cleanly at the start).
     /// 2. Reads the 6-byte AMS/TCP header.
-    /// 3. Validates the payload length against [`AMS_FRAME_MAX_LEN`].
+    /// 3. Validates the payload length against [`AMS_FRAME_MAX_LEN`](tcads_core::AMS_FRAME_MAX_LEN).
     /// 4. Reads the exact payload size into a vector.
+    ///
+    /// # Cancel safety
+    ///
+    /// This method is cancel safe. If the future is dropped before it finishes, for example by a
+    /// timeout, the next call carries on with the same frame.
     pub async fn read_frame(&mut self) -> io::Result<AmsFrame> {
-        if self.reader.fill_buf().await?.is_empty() {
-            return Err(io::Error::from(io::ErrorKind::UnexpectedEof));
+        poll_fn(|cx| self.poll_frame(cx)).await
+    }
+
+    /// Reads as much of the current frame as there is. What was read so far stays in
+    /// `self.partial`.
+    fn poll_frame(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<AmsFrame>> {
+        loop {
+            let mut buf = ReadBuf::new(self.partial.unfilled());
+            ready!(Pin::new(&mut self.reader).poll_read(cx, &mut buf))?;
+            let n = buf.filled().len();
+            if let Some(frame) = self.partial.advance(n)? {
+                return Poll::Ready(Ok(frame));
+            }
         }
-
-        let mut header_buf = [0u8; AmsTcpHeader::LENGTH];
-        self.reader.read_exact(&mut header_buf).await?;
-        let header = AmsTcpHeader::from(header_buf);
-
-        let payload_len = header.length() as usize;
-        if payload_len > AMS_FRAME_MAX_LEN {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!(
-                    "Payload too large: {} bytes (max {})",
-                    payload_len, AMS_FRAME_MAX_LEN
-                ),
-            ));
-        }
-
-        let mut payload = vec![0u8; payload_len];
-        self.reader.read_exact(&mut payload).await?;
-
-        Ok(AmsFrame::from_parts(header, payload))
     }
 
     /// Consumes this AmsReader, returning the underlying reader.
     ///
     /// # Note
     ///
-    /// Any leftover data in the internal buffer is discarded.
+    /// Any leftover data in the internal buffer is discarded, and so is a frame that was only
+    /// partly read.
     pub fn into_inner(self) -> R {
         self.reader.into_inner()
     }
@@ -113,14 +115,10 @@ impl<R: AsyncRead + Unpin> Stream for AmsReader<R> {
     type Item = io::Result<AmsFrame>;
 
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        let fut = self.read_frame();
-        futures::pin_mut!(fut);
-
-        match fut.poll(cx) {
-            Poll::Ready(Ok(frame)) => Poll::Ready(Some(Ok(frame))),
-            Poll::Ready(Err(e)) if e.kind() == io::ErrorKind::UnexpectedEof => Poll::Ready(None),
-            Poll::Ready(Err(e)) => Poll::Ready(Some(Err(e))),
-            Poll::Pending => Poll::Pending,
+        match ready!(self.poll_frame(cx)) {
+            // EOF is expected when the connection is closed
+            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => Poll::Ready(None),
+            result => Poll::Ready(Some(result)),
         }
     }
 }
@@ -130,7 +128,7 @@ mod tests {
     use super::*;
     use futures::StreamExt;
     use std::time::Duration;
-    use tcads_core::AmsCommand;
+    use tcads_core::{AMS_FRAME_MAX_LEN, AmsCommand, AmsTcpHeader};
     use tokio_test::io::Builder;
 
     #[tokio::test]

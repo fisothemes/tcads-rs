@@ -70,4 +70,7 @@ pub mod tokio;
 #[cfg(feature = "futures")]
 pub mod futures;
 
+#[cfg(any(feature = "tokio", feature = "futures"))]
+mod partial_frame;
+
 pub use tcads_core as core;
