@@ -8,8 +8,8 @@ pub mod ads_device;
 #[cfg(feature = "blocking")]
 pub mod blocking {
     pub use super::ads_device::blocking::{AdsDevice, Incoming, ShutdownToken};
-    pub use crate::tasks::blocking::Notifier;
     pub use crate::tasks::blocking::responder::Responder;
+    pub use crate::tasks::blocking::{NotificationBatch, Notifier};
 }
 
 /// Tokio server devices. Not written yet.

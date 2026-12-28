@@ -4,7 +4,8 @@ use tcads_core::protocol::{
 };
 use tcads_core::{AdsNotificationHandle, AmsAddr, WindowsFileTime};
 
-/// Sends notifications for one subscription.
+/// Sends notifications for one subscription. To send the samples of many subscriptions together,
+/// use a [`NotificationBatch`](super::NotificationBatch).
 ///
 /// You get one by answering [`AdsRequest::AddNotification`](super::AdsRequest::AddNotification)
 /// with `ok`. When and how often to send is up to your server. The client's wishes are in the
@@ -97,6 +98,15 @@ impl Notifier {
     /// The client that subscribed.
     pub fn client(&self) -> AmsAddr {
         self.client
+    }
+
+    /// This server, where the samples come from.
+    pub(crate) fn source(&self) -> AmsAddr {
+        self.source
+    }
+
+    pub(crate) fn registry(&self) -> &Registry {
+        &self.registry
     }
 
     /// Whether the subscription is still open.

@@ -1,15 +1,13 @@
 //! The state every part of a connection shares: the outgoing queue, the requests that still need
 //! an answer, and the open subscriptions.
 
+use super::notification_batch::{Sample, pack};
 use super::responder::error_resp_frame;
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use tcads_core::protocol::{
-    AdsDeleteDeviceNotificationResponse, AdsDeviceNotificationOwned, AdsNotificationSampleOwned,
-    AdsStampHeaderOwned, PortCloseRequest,
-};
+use tcads_core::protocol::{AdsDeleteDeviceNotificationResponse, PortCloseRequest};
 use tcads_core::{
     AdsCommand, AdsNotificationHandle, AdsReturnCode, AmsAddr, AmsFrame, AmsPort, InvokeId,
     WindowsFileTime,
@@ -84,10 +82,8 @@ struct Subscription {
 
 impl Subscription {
     /// The sample without data that tells the client its handle is no longer valid.
-    fn ended(&self, handle: AdsNotificationHandle) -> AmsFrame {
-        let sample = AdsNotificationSampleOwned::new(handle, Vec::new());
-        let stamp = AdsStampHeaderOwned::new(WindowsFileTime::now(), vec![sample]);
-        AdsDeviceNotificationOwned::new(self.client, self.source, vec![stamp]).into_frame()
+    fn ended(&self, handle: AdsNotificationHandle, timestamp: WindowsFileTime) -> Sample {
+        Sample::new(handle, self.client, self.source, timestamp, Vec::new())
     }
 }
 
@@ -187,12 +183,32 @@ impl Registry {
         inner.send(frame)
     }
 
+    /// Queues samples for many subscriptions, leaving out those that have ended.
+    pub(crate) fn publish_batch(&self, mut samples: Vec<Sample>) -> crate::Result<()> {
+        let mut inner = self.lock();
+        if inner.write_tx.is_none() {
+            return Err(crate::Error::Disconnected);
+        }
+        samples.retain(|sample| inner.subscriptions.contains_key(&sample.handle()));
+        for frame in pack(samples) {
+            inner.send(frame)?;
+        }
+        Ok(())
+    }
+
+    /// Whether `other` refers to the same connection.
+    pub(crate) fn is_same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
     /// Ends a subscription from the server's side and tells the client. Does nothing if it has
     /// already ended.
     pub(crate) fn unsubscribe(&self, handle: AdsNotificationHandle) {
         let mut inner = self.lock();
         if let Some(subscription) = inner.subscriptions.remove(&handle) {
-            let _ = inner.send(subscription.ended(handle));
+            for frame in pack(vec![subscription.ended(handle, WindowsFileTime::now())]) {
+                let _ = inner.send(frame);
+            }
         }
     }
 
@@ -328,8 +344,14 @@ impl Inner {
         for (_, request) in self.pending.drain() {
             let _ = write_tx.send(request.aborted());
         }
-        for (handle, subscription) in self.subscriptions.drain() {
-            let _ = write_tx.send(subscription.ended(handle));
+        let now = WindowsFileTime::now();
+        let ended = self
+            .subscriptions
+            .drain()
+            .map(|(handle, subscription)| subscription.ended(handle, now))
+            .collect();
+        for frame in pack(ended) {
+            let _ = write_tx.send(frame);
         }
         if let Some(frame) = last {
             let _ = write_tx.send(frame);
