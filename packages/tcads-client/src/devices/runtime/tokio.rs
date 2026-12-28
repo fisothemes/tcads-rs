@@ -160,10 +160,11 @@ impl AdsRuntime {
     /// fired. An Online Change can still change the type of a symbol, so do not rely on this
     /// subscription to notice one. See [`read_value`](Self::read_value).
     ///
-    /// A Reactivation tears down the underlying connection, which ends this subscription:
+    /// A restart of the TwinCAT system you are connected to ends this subscription, even if the
+    /// connection to the router survives:
     /// the receiver's next call returns [`Err(Error::Disconnected)`](crate::Error::Disconnected)
     /// rather than a version byte. Treat that error as a stronger signal than any
-    /// individual notification. It means you must reconnect and unconditionally re-fetch
+    /// individual notification. It means you must subscribe again and unconditionally re-fetch
     /// the symbol version (and any [`AdsSymbolInfo`]/[`AdsTypeInfo`]/[`SymbolHandle`] you
     /// were relying on) rather than assume nothing changed just because you didn't see a
     /// notification for it.
@@ -632,7 +633,9 @@ impl AdsRuntime {
     /// Pointer-typed fields are written as the opaque integer the value supplies;
     /// preserving their contents is the caller's responsibility.
     ///
-    /// See [`read_value`](Self::read_value) for caching and invalidation behavior.
+    /// See [`read_value`](Self::read_value) for caching and invalidation behavior. If an online
+    /// change gave the symbol another type, the PLC accepts a write with the old one, and part of
+    /// the variable is overwritten.
     pub async fn write_value(
         &self,
         path: impl AsRef<str>,

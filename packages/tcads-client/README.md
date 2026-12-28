@@ -429,10 +429,34 @@ after a reconnect. Invalid handles need no release call, because the PLC has alr
 An online change does not change the symbol version, and handles and subscriptions can survive it.
 So if it changes the **type** of a variable, you may get no error at all. The client still uses the
 type it cached, and gives you a wrong value. For example, a `UDINT` that became a `REAL` with the
-value `99.0` arrives as the `u32` `1120272384`.
+value `99.0` arrives as the `u32` `1120272384`. A write is worse: the PLC accepts it, and overwrites
+part of the variable.
 
 After an online change that touches the types you use, call `invalidate_symbol_cache` and subscribe
-again.
+again. To notice one, read or subscribe to the counter that every TwinCAT 3 PLC program has:
+
+```text
+TwinCAT_SystemInfoVarList._AppInfo.OnlineChangeCnt
+```
+
+It is a `UDINT` that goes up with every online change. A download sets it back to `0`, and raises the
+symbol version. There is a short moment before you see the new count, so a read or write right after
+an online change can still use the old type.
+
+### Restarts and lost connections
+
+The client does not reconnect or subscribe again by itself. A restart of the TwinCAT system you are
+connected to ends all subscriptions, and their receivers return `Disconnected`, even if the
+connection to the router survives. Right after a restart, the PLC may not know its symbols yet, so
+try again after a moment.
+
+If the PLC is on another computer and only that one goes away, your router stays up and the client is
+not told. A subscription then goes quiet without an error. Call `AdsDevice::read_state` from
+time to time to notice this.
+
+[Example 31](../../examples/src/bin/31_app_reconnect.rs) has a small struct that handles online
+changes, downloads, restarts and lost connections. Copy it into your program and change it as you
+need.
 
 ## Errors
 
@@ -446,7 +470,7 @@ hand are `Disconnected`, `Timeout`, `HandleInvalidated`, `MethodNotFound`, and `
 
 The [`examples`](../../examples/src/bin) directory runs from raw frames up to this crate. Examples
 06 onwards use `AdsDevice`, 10 to 12 the logger, 13 to 22 the runtime, and 23 to 25 the system
-service. They need the TwinCAT project in [`examples/twincat`](../../examples/twincat) activated
-and in RUN mode.
+service. 30 and 31 are small applications. They need the TwinCAT project in
+[`examples/twincat`](../../examples/twincat) activated and in RUN mode.
 
 > This crate is a work in progress and its API will change.
