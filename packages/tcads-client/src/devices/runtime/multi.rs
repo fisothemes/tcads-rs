@@ -18,12 +18,14 @@ pub const MAX_FETCH_LEVELS: usize = 128;
 /// lets a write batch allocate one shared buffer for the whole thing instead
 /// of one per pushed value. Plain and synchronous either way: nothing about
 /// serializing a value needs `.await`.
+///
+/// It is [`Send`], so that a batch write can run in a spawned task or a web handler.
 pub type SerializerFn<'a> =
-    Box<dyn FnOnce(&AdsTypeInfo, &SymbolCache, &mut [u8]) -> crate::Result<()> + 'a>;
+    Box<dyn FnOnce(&AdsTypeInfo, &SymbolCache, &mut [u8]) -> crate::Result<()> + Send + 'a>;
 
 /// Captures `value` for later serialization; used by both runtimes'
 /// `WriteMultiValues::push`.
-pub fn make_serializer<'a, T: serde::Serialize + ?Sized>(value: &'a T) -> SerializerFn<'a> {
+pub fn make_serializer<'a, T: serde::Serialize + Sync + ?Sized>(value: &'a T) -> SerializerFn<'a> {
     Box::new(move |type_info, cache, buf| {
         tcads_serde::to_bytes(value, buf, type_info, &*cache.types()?)?;
         Ok(())

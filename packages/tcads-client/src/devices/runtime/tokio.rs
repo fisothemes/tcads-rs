@@ -1644,7 +1644,7 @@ impl<'a> WriteMultiValues<'a> {
     }
 
     /// Adds a symbol path and its value to the batch.
-    pub fn push<T: serde::Serialize + ?Sized>(
+    pub fn push<T: serde::Serialize + Sync + ?Sized>(
         mut self,
         path: impl Into<String>,
         value: &'a T,
@@ -1659,7 +1659,7 @@ impl<'a> WriteMultiValues<'a> {
     pub fn push_all<S, T>(self, items: impl IntoIterator<Item = (S, &'a T)>) -> Self
     where
         S: Into<String>,
-        T: serde::Serialize + ?Sized + 'a,
+        T: serde::Serialize + Sync + ?Sized + 'a,
     {
         items
             .into_iter()
