@@ -158,7 +158,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 See the [`tcads-server` README](packages/tcads-server) for writes, notifications, sum commands, and
-shutdown.
+shutdown. With the `tokio` feature, `tcads::server::devices::tokio::AdsDevice` is the async version.
 
 ## Getting Started: Examples
 
@@ -181,8 +181,8 @@ and [more](examples/src/bin).
 
 [`tcads-core`](packages/tcads-core), [`tcads-io`](packages/tcads-io),
 [`tcads-serde`](packages/tcads-serde) and [`tcads-client`](packages/tcads-client) 
-are the most mature crates. [`tcads-server`](packages/tcads-server) is new: its blocking server is
-complete, and its Tokio server is not written yet.
+are the most mature crates. [`tcads-server`](packages/tcads-server) is new, and its API
+is the most likely to change.
 
 ## Acknowledgments & Prior Art
 

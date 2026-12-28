@@ -13,19 +13,18 @@ version.workspace = true
 [features]
 default = ["blocking"]
 blocking = ["tcads-io/blocking"]
-tokio = ["tcads-io/tokio", "dep:tokio", "dep:futures-core", "dep:futures"]
+tokio = ["tcads-io/tokio", "dep:tokio"]
 
 
 [dependencies]
-futures = { workspace = true, optional = true, features = ["io-compat"] }
-futures-core = { workspace = true, optional = true }
 tcads-core = { workspace = true }
 tcads-io = { workspace = true }
 thiserror = { workspace = true }
-tokio = { workspace = true, features = ["io-util", "net", "macros", "sync"], optional = true }
+tokio = { workspace = true, features = ["io-util", "net", "rt", "sync", "time"], optional = true }
 
 [dev-dependencies]
 tcads-client = { workspace = true }
+tokio = { workspace = true, features = ["full"] }
 
 [package.metadata.docs.rs]
 all-features = true

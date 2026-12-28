@@ -7,8 +7,7 @@ hands you each ADS request that clients send to that port, together with a respo
 it. Any ADS client, such as TwinCAT or `tcads-client`, can then talk to your program like any other
 device: read and write its data, subscribe to changes, or change its state.
 
-> **Work in progress.** The blocking server is complete. The Tokio server is not written yet, and
-> the API may still change.
+> **Work in progress.** The API may still change.
 
 ## Features
 
@@ -23,6 +22,8 @@ device: read and write its data, subscribe to changes, or change its state.
   clients that disappear.
 - **Bad requests handled for you** - requests that do not parse are answered before they reach your
   code.
+- **Blocking and Tokio** - the two devices use the same requests, responders and notifiers, so code
+  that answers requests works with both.
 - **Clean shutdown** - by call, from another thread with a `ShutdownToken`, or by dropping the
   device. Clients are told either way.
 
@@ -31,7 +32,9 @@ device: read and write its data, subscribe to changes, or change its state.
 | Flag       | Default | What it enables                                                 |
 |------------|---------|-----------------------------------------------------------------|
 | `blocking` | Yes     | `std::net` sockets and background threads (`devices::blocking`) |
-| `tokio`    | No      | Tokio sockets and background tasks (not written yet)            |
+| `tokio`    | No      | Tokio sockets and background tasks (`devices::tokio`)           |
+
+Both can be enabled at the same time.
 
 ## Crate Layout
 
@@ -48,7 +51,8 @@ tcads-server/
   │     ├── sum.rs                 # Parses sum commands
   │     ├── dispatch.rs            # What the reader does with each frame
   │     ├── frame_sender.rs        # The queue to the writer
-  │     └── blocking/              # Reader and writer threads
+  │     ├── blocking/              # Reader and writer threads
+  │     └── tokio/                 # Reader and writer tasks
   └── error.rs
 ```
 
@@ -364,9 +368,54 @@ After a shutdown, a responder or notifier you still hold returns `Error::Disconn
 that were still queued are never handed to you, so a write whose client was told it failed is not
 applied. The same goes for a lost connection.
 
+### Tokio
+
+`devices::tokio::AdsDevice` works like the blocking one. `bind`, `recv` and `join` are async.
+Answering a request and sending a sample only put a frame in a queue, so they need no `.await`.
+
+```rust,no_run
+use std::time::Duration;
+use tcads_core::AdsState;
+use tcads_server::devices::tokio::AdsDevice;
+use tcads_server::tasks::tokio::AdsRequest;
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut server = AdsDevice::bind(26777, Duration::from_secs(5)).await?;
+
+    loop {
+        tokio::select! {
+            request = server.recv() => match request? {
+                AdsRequest::ReadState(resp) => resp.ok(AdsState::Run, 0)?,
+                AdsRequest::Read { length, responder, .. } => {
+                    // Answer from a task, so a slow request does not hold up the rest
+                    tokio::spawn(async move {
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                        let _ = responder.ok(vec![0u8; length as usize]);
+                    });
+                }
+                _ => {}
+            },
+            _ = tokio::signal::ctrl_c() => break,
+        }
+    }
+
+    server.shutdown();
+    server.join().await?;
+    Ok(())
+}
+```
+
+It has no `incoming` or `recv_timeout`. Call `recv` in a loop, and wrap it in
+`tokio::time::timeout` for a limit on the wait. `recv` is cancel safe, so no request is lost in
+`select!`.
+
+A dropped device needs the runtime to send its last frames, so call `shutdown` and `join` before
+your program exits.
+
 ## How the connection works
 
-An `AdsDevice` has one connection to the router and two threads:
+An `AdsDevice` has one connection to the router and two threads (Tokio: two tasks):
 
 - The **writer** sends frames in the order they were queued.
 - The **reader** turns incoming frames into `AdsRequest`s. It answers some of them itself:

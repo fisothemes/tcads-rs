@@ -7,8 +7,7 @@
 //! its device info and state, read and write its index groups, subscribe to changes, or change
 //! its state.
 //!
-//! > **Work in progress.** The blocking server is complete. The Tokio server is not written yet,
-//! > and the API may still change.
+//! > **Work in progress.** The API may still change.
 //!
 //! ## Getting Around
 //!
@@ -18,7 +17,7 @@
 //!   [`Notifier`](devices::blocking::Notifier) and
 //!   [`NotificationBatch`](devices::blocking::NotificationBatch) send samples to subscribers.
 //! - **[`tasks`]** - the [`AdsRequest`](tasks::blocking::AdsRequest) enum, the responders, and the
-//!   reader and writer threads underneath `AdsDevice`.
+//!   reader and writer underneath `AdsDevice`.
 //! - **[`error`]** - [`Error`] and [`Result`], returned by every fallible call in the crate.
 //!
 //! ## Feature Flags
@@ -26,7 +25,7 @@
 //! | Flag       | Default | What it enables                                                   |
 //! |------------|---------|-------------------------------------------------------------------|
 //! | `blocking` | Yes     | [`std::net`] sockets and background threads (`devices::blocking`) |
-//! | `tokio`    | No      | Tokio sockets and background tasks (not written yet)              |
+//! | `tokio`    | No      | Tokio sockets and background tasks (`devices::tokio`)             |
 //!
 //! ## Connecting
 //!
@@ -72,6 +71,8 @@
 //! }
 //! ```
 //!
+//! [`devices::tokio::AdsDevice`] works the same way, with async `bind`, `recv` and `join`.
+//!
 //! Any ADS client can now reach it, for example with `tcads-client`:
 //!
 //! ```rust,ignore
@@ -91,6 +92,6 @@ pub use tcads_io as io;
 pub use error::{Error, Result};
 
 /// Compiles the README's examples as doctests, so they cannot drift from the API.
-#[cfg(all(doctest, feature = "blocking"))]
+#[cfg(all(doctest, feature = "blocking", feature = "tokio"))]
 #[doc = include_str!("../README.md")]
 pub struct ReadmeDoctests;

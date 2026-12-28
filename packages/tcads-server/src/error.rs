@@ -50,7 +50,7 @@ pub enum Error {
     /// The source address given to `bind_remote` has port `0`, which no client can address.
     #[error("invalid source address {0}: the port must not be {port}", port = .0.port())]
     InvalidSource(AmsAddr),
-    /// The connection has ended: the reader or writer thread is gone.
+    /// The connection has ended: the reader or writer is gone.
     #[error("Disconnected")]
     Disconnected,
     /// The subscription has ended, but the connection has not: the client unsubscribed or is
