@@ -9,15 +9,18 @@
 //! Each [`SymbolEntry`] also caches RPC method handles resolved on that
 //! instance, keyed by bare method name, for reuse across repeated calls.
 //!
-//! All entries go stale together when the symbol version changes; call [`SymbolCache::clear`]
-//! when [`AdsReturnCode::AdsErrDeviceSymbolVersionInvalid`](tcads_core::AdsReturnCode)
-//! is observed or a symbol-version notification fires. Stale handles need no
-//! release call: the PLC already discarded them when it reloaded the symbol table.
+//! All entries go stale together when the PLC invalidates its handles. Whoever notices calls
+//! [`SymbolCache::retire`], and the runtime starts a new, empty cache on its next use. The old one
+//! is never emptied, so a call or a subscription that is still using it is not disturbed.
 //!
-//! An online change can change a type without either of these, so it goes unnoticed here. The user
-//! has to clear the cache.
+//! An online change can change a type without invalidating any handle, so it goes unnoticed here.
+//! The user has to flush the cache.
+//!
+//! Handles are never released. TwinCAT 3 gives every client the same handle for a symbol, and it
+//! goes on working however often it is released.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock, RwLockReadGuard};
 use tcads_core::{AdsTypeInfo, SymbolHandle};
 use tcads_serde::{AdsTypeCache, TypeProvider, resolvers};
@@ -102,10 +105,9 @@ pub struct SymbolCache {
     entries: RwLock<HashMap<Arc<str>, Arc<RwLock<SymbolEntry>>>>,
     types: RwLock<AdsTypeCache>,
     /// Types that at least one symbol was resolved with, by name.
-    ///
-    /// Only lock this while holding `types`. Otherwise a type resolved just before a
-    /// [`clear`](Self::clear) could be stored just after it, and outlive the flush.
     resolved: RwLock<HashMap<String, ResolvedType>>,
+    retired: AtomicBool,
+    ptr_size: u8,
 }
 
 impl SymbolCache {
@@ -115,6 +117,8 @@ impl SymbolCache {
             entries: RwLock::new(HashMap::new()),
             types: RwLock::new(AdsTypeCache::new(ptr_size)),
             resolved: RwLock::new(HashMap::new()),
+            retired: AtomicBool::new(false),
+            ptr_size,
         }
     }
 
@@ -136,6 +140,30 @@ impl SymbolCache {
             .entries
             .write()?
             .insert(path, Arc::new(RwLock::new(entry))))
+    }
+
+    /// Stores a resolved entry, unless there is one for `path` already, and returns the stored one.
+    ///
+    /// Several callers can resolve the same symbol at the same time. The first one wins, so an
+    /// entry never loses a handle it already has. If it has none, it takes over the one of `entry`.
+    pub fn store(&self, path: &str, entry: SymbolEntry) -> crate::Result<Arc<RwLock<SymbolEntry>>> {
+        let existing = {
+            let mut entries = self.entries.write()?;
+            match entries.get(path) {
+                Some(existing) => existing.clone(),
+                None => {
+                    let entry = Arc::new(RwLock::new(entry));
+                    entries.insert(Arc::from(path), entry.clone());
+                    return Ok(entry);
+                }
+            }
+        };
+
+        {
+            let mut existing = existing.write()?;
+            existing.handle = existing.handle.or(entry.handle);
+        }
+        Ok(existing)
     }
 
     /// Records an acquired handle on an existing entry.
@@ -161,27 +189,18 @@ impl SymbolCache {
         Ok(self.entries.write()?.remove(path))
     }
 
-    /// Flushes all entries and all cached types.
+    /// Marks this cache as out of date, so that the runtime replaces it on its next use.
     ///
-    /// Call on `AdsErrDeviceSymbolVersionInvalid`, a symbol-version notification,
-    /// or reconnect. Handles are not released: the PLC invalidated them already.
-    ///
-    /// A poisoned lock here is deliberately swallowed rather than propagated:
-    /// clearing is itself the recovery action for a wide range of failure
-    /// modes, and a caller invalidating the cache almost never wants that
-    /// specific call to fail. If a lock is poisoned, the very next [`get`](Self::get),
-    /// [`insert`](Self::insert), or [`resolve_entry`](Self::resolve_entry) call will still
-    /// surface it properly.
-    pub fn clear(&self) {
-        if let Ok(mut map) = self.entries.write() {
-            map.clear();
-        }
-        if let Ok(mut types) = self.types.write() {
-            types.clear();
-            if let Ok(mut resolved) = self.resolved.write() {
-                resolved.clear();
-            }
-        }
+    /// Call on `AdsErrDeviceSymbolVersionInvalid`, a symbol-version notification, or a reconnect.
+    /// Whoever still holds this cache can go on using it. Retiring it again does nothing, so two
+    /// calls that fail at the same time do not flush the cache twice.
+    pub fn retire(&self) {
+        self.retired.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether [`retire`](Self::retire) was called.
+    pub fn is_retired(&self) -> bool {
+        self.retired.load(Ordering::Relaxed)
     }
 
     /// Whether the type table already contains `type_name`.
@@ -220,13 +239,11 @@ impl SymbolCache {
     /// [`missing_types`](Self::missing_types) and [`insert_types`](Self::insert_types),
     /// and call this again.
     pub fn resolve_entry(&self, type_name: &str, size: u32) -> crate::Result<SymbolEntry> {
-        // Held until the end, see `resolved`.
-        let types = self.types()?;
-
         let known = self.resolved.read()?.get(type_name).cloned();
         let resolved = match known {
             Some(resolved) => resolved,
             None => {
+                let types = self.types()?;
                 let info = types
                     .get_type_info(type_name)
                     .ok_or_else(|| tcads_serde::Error::TypeNotFound(type_name.to_string()))?;
@@ -258,5 +275,34 @@ impl SymbolCache {
     /// explicitly by the caller instead.
     pub fn types(&self) -> crate::Result<RwLockReadGuard<'_, AdsTypeCache>> {
         Ok(self.types.read()?)
+    }
+}
+
+/// The [`SymbolCache`] of a runtime, shared by all of its clones.
+///
+/// Empty until the first use, because creating a cache needs the pointer size of the target.
+#[derive(Debug, Clone, Default)]
+pub(super) struct SharedSymbolCache(Arc<RwLock<Option<Arc<SymbolCache>>>>);
+
+impl SharedSymbolCache {
+    /// Returns the current cache, or `None` if there has not been one yet.
+    ///
+    /// A [retired](SymbolCache::retire) one is replaced by a new one first.
+    pub fn get(&self) -> crate::Result<Option<Arc<SymbolCache>>> {
+        let ptr_size = match &*self.0.read()? {
+            None => return Ok(None),
+            Some(cache) if !cache.is_retired() => return Ok(Some(cache.clone())),
+            Some(retired) => retired.ptr_size,
+        };
+        self.get_or_create(ptr_size).map(Some)
+    }
+
+    /// Returns the current cache, and creates one if there is none or it is retired.
+    pub fn get_or_create(&self, ptr_size: u8) -> crate::Result<Arc<SymbolCache>> {
+        let mut current = self.0.write()?;
+        match &*current {
+            Some(cache) if !cache.is_retired() => Ok(cache.clone()),
+            _ => Ok(current.insert(Arc::new(SymbolCache::new(ptr_size))).clone()),
+        }
     }
 }

@@ -403,7 +403,8 @@ next `recv`.
 
 `AdsRuntime` resolves a symbol path once and caches its type metadata, its size, whether writes
 need a read-modify-write cycle, and its handle. Type descriptions are shared, so a thousand
-instances of one function block hold one type description between them.
+instances of one function block hold one type description between them. Clones of a runtime share
+one cache.
 
 `preload` fetches the entire type dictionary and symbol table in two bulk transfers, if you would
 rather pay that cost up front than have each first access pay its own.

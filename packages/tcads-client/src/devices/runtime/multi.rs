@@ -157,7 +157,7 @@ pub fn apply_resolved(
         let info = info_map.remove(path).expect("matched zip above");
         let handle = handle_map.get(path).expect("matched zip above");
         let entry = cache.resolve_entry(info.type_name(), info.size())?;
-        cache.insert(Arc::from(*path), entry.with_handle(*handle))?;
+        cache.store(path, entry.with_handle(*handle))?;
     }
 
     for path in missing_handle_paths {

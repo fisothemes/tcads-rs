@@ -1,4 +1,4 @@
-use super::symbol_cache::{SymbolCache, SymbolEntry};
+use super::symbol_cache::{SharedSymbolCache, SymbolCache, SymbolEntry};
 use super::{multi, rpc};
 use crate::devices::blocking::{AdsDevice, AdsDeviceExt};
 use crate::notification::AdsNotification;
@@ -9,7 +9,7 @@ use std::marker::PhantomData;
 use std::net::ToSocketAddrs;
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, TryRecvError};
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::{Arc, RwLock};
 use std::time::Duration;
 use tcads_core::{
     AdsError, AdsNotificationAttrib, AdsNotificationHandle, AdsSymbolInfo,
@@ -26,11 +26,13 @@ use tcads_core::{
 /// It is bound to a single target address ([`AmsAddr`]). Common target ports include:
 /// - **851** (and **801–899**): PLC runtimes (851 is the default first TC3 PLC task).
 /// - **301–399**: FreeTasks.
+///
+/// Clones share the connection and the symbol cache.
 #[derive(Debug, Clone)]
 pub struct AdsRuntime {
     device: AdsDevice,
     target: AmsAddr,
-    symbols: OnceLock<Arc<SymbolCache>>,
+    symbols: SharedSymbolCache,
 }
 
 impl AdsRuntime {
@@ -90,11 +92,11 @@ impl AdsRuntime {
     ///
     /// Useful if you are sharing a connection with other ADS devices
     /// i.e. the [`Logger`](crate::devices::blocking::AdsLogger) ADS device.
-    pub const fn new(device: AdsDevice, target: AmsAddr) -> Self {
+    pub fn new(device: AdsDevice, target: AmsAddr) -> Self {
         Self {
             device,
             target,
-            symbols: OnceLock::new(),
+            symbols: SharedSymbolCache::default(),
         }
     }
 
@@ -243,6 +245,11 @@ impl AdsRuntime {
     }
 
     /// Releases a symbol handle.
+    ///
+    /// # Note
+    ///
+    /// TwinCAT 3 gives every client the same handle for a symbol, and the handle was seen to go on
+    /// working for all of them however often it was released.
     pub fn release_handle(&self, handle: SymbolHandle) -> crate::Result<()> {
         self.device.write(
             self.target,
@@ -846,11 +853,11 @@ impl AdsRuntime {
     /// Call after a symbol-version notification, a reconnect, or an online change that touches the
     /// types you use. Subscriptions keep the type they started with, so subscribe again as well.
     ///
-    /// Handles are not released on the PLC. It has usually discarded them already, but a handle that
-    /// survived an online change stays open there.
+    /// This affects every clone of this runtime. Calls and subscriptions that are already running
+    /// are not disturbed.
     pub fn invalidate_symbol_cache(&self) {
-        if let Some(cache) = self.symbols.get() {
-            cache.clear();
+        if let Ok(Some(cache)) = self.symbols.get() {
+            cache.retire();
         }
     }
 
@@ -881,7 +888,7 @@ impl AdsRuntime {
             }
 
             let entry = cache.resolve_entry(info.type_name(), info.size())?;
-            cache.insert(Arc::from(info.name()), entry)?;
+            cache.store(info.name(), entry)?;
         }
         Ok(())
     }
@@ -1038,14 +1045,12 @@ impl AdsRuntime {
     /// round trip). Falls back to 8 bytes if the target doesn't report one (V1/V2
     /// upload info), matching 64-bit runtimes.
     fn symbol_cache(&self) -> crate::Result<Arc<SymbolCache>> {
-        if let Some(cache) = self.symbols.get() {
-            return Ok(cache.clone());
+        if let Some(cache) = self.symbols.get()? {
+            return Ok(cache);
         }
-        let ptr_size = self.get_upload_info()?.platform_ptr_size().unwrap_or(8);
-        Ok(self
-            .symbols
-            .get_or_init(|| Arc::new(SymbolCache::new(ptr_size)))
-            .clone())
+        let info = self.get_upload_info()?;
+        self.symbols
+            .get_or_create(info.platform_ptr_size().unwrap_or(8))
     }
 
     /// Resolves a symbol path to a cached, handle-bearing [`SymbolEntry`],
@@ -1091,11 +1096,7 @@ impl AdsRuntime {
             (Err(e), Err(_)) | (Ok(_), Err(e)) => return Err(e),
         };
 
-        cache.insert(Arc::from(path), entry.with_handle(handle))?;
-
-        let entry = cache
-            .get(path)?
-            .expect("just inserted, or raced with a concurrent insert of the same path");
+        let entry = cache.store(path, entry.with_handle(handle))?;
         Ok((cache, entry))
     }
 
@@ -1188,7 +1189,7 @@ impl AdsRuntime {
                 tcads_core::AdsReturnCode::AdsErrDeviceSymbolVersionInvalid
             )
         ) {
-            cache.clear();
+            cache.retire();
             crate::Error::HandleInvalidated(Arc::from(path))
         } else {
             err
@@ -1331,7 +1332,7 @@ where
     fn decode(&self, notification: AdsNotification) -> crate::Result<AdsNotification<T>> {
         notification.try_map(|data| {
             if data.is_empty() {
-                self.cache.clear();
+                self.cache.retire();
                 return Err(crate::Error::HandleInvalidated(self.path.clone()));
             }
             tcads_serde::from_bytes(&data, &self.type_info, &*self.cache.types()?)
