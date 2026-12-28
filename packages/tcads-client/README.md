@@ -382,8 +382,8 @@ background worker for each: threads under `blocking`, tasks under `tokio`.
   requests in flight at once.
 
 A notification subscription registers before its request goes out, keyed by invoke ID, then moves
-to the notification handle when the response arrives. A PLC that fires a sample before answering
-the add request does not lose it.
+to the notification handle when the response arrives, before the reader looks at the next frame. A
+sample sent right after the response is not lost.
 
 `AdsDeviceInner` and the whole `tasks` module are public. To build your own subsystem client on an
 existing connection, reach the dispatchers directly instead of going through `AdsDevice`.

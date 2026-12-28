@@ -70,7 +70,7 @@ impl AdsNotificationDispatcher {
     /// Registers a subscription under a temporary [`InvokeId`] key.
     ///
     /// Must be called before dispatching the add notification request to the device,
-    /// since the device may send an initial sample before the response is received.
+    /// since the reader promotes it as soon as the response arrives.
     ///
     /// Returns a [`Receiver`] that will yield an [`AdsNotification`] for each incoming
     /// sample on this subscription.
@@ -83,7 +83,7 @@ impl AdsNotificationDispatcher {
     /// Registers a batch of subscriptions under a single temporary [`InvokeId`] key.
     ///
     /// Must be called before dispatching the add notification request to the device,
-    /// since the device may send an initial sample before the response is received.
+    /// since the reader promotes it as soon as the response arrives.
     ///
     /// Used by Sum Commands where a single network round-trip subscribes to multiple variables.
     ///
@@ -134,14 +134,20 @@ impl AdsNotificationDispatcher {
         }
     }
 
+    /// Whether a batch is pre-registered under `invoke_id` and waits for its handles.
+    pub async fn is_batch_pending(&self, invoke_id: InvokeId) -> bool {
+        self.pending_batches.lock().await.contains_key(&invoke_id)
+    }
+
     /// Promotes a pre-registered batch of subscriptions answered from `source`.
     ///
     /// As with [`promote`](Self::promote), `source` is the response's source address.
+    /// The reader calls this before it reads the next frame.
     ///
-    /// The `results` array must exactly match the order and length of the batch
-    /// requested in `pre_register_batch`. Senders corresponding to `Ok` results
-    /// are promoted to active subscriptions. Senders corresponding to `Err` results
-    /// are dropped, safely closing the channel for the user.
+    /// `results` must be in the order of the batch requested in `pre_register_batch`.
+    /// Senders corresponding to `Ok` results are promoted to active subscriptions. Senders
+    /// corresponding to `Err` results, or without a result, are dropped, safely closing the
+    /// channel for the user.
     pub async fn promote_batch(
         &self,
         invoke_id: InvokeId,

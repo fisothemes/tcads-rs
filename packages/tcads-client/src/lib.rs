@@ -185,8 +185,8 @@
 //! at once.
 //!
 //! A notification subscription registers before its request goes out, keyed by invoke ID, then
-//! moves to the notification handle when the response arrives. A PLC that fires a sample before
-//! answering the add request does not lose it.
+//! moves to the notification handle when the response arrives, before the reader looks at the next
+//! frame. A sample sent right after the response is not lost.
 //!
 //! Dropping the last `AdsDevice` clone drops the writer's channel, which ends the writer, which
 //! closes the socket, which ends the reader on its next read. Pending callers get

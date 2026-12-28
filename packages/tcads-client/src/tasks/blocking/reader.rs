@@ -2,6 +2,7 @@ use super::{
     AdsNotificationDispatcher, AmsRequestDispatchKey, AmsRequestDispatcher,
     RouterNotificationDispatcher,
 };
+use crate::tasks::sum_add_notification_results;
 use std::io::Read;
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
@@ -104,6 +105,18 @@ fn handle<R: Read>(
                             AmsRequestDispatchKey::AdsCommand(header.invoke_id()),
                             frame,
                         )?
+                    }
+                    // A sum add notification, for the same reason. Only the batch waiting for this
+                    // reply tells it apart from any other read/write. A failed request has no
+                    // results, which drops the batch.
+                    AdsCommand::AdsReadWrite => {
+                        let invoke_id = header.invoke_id();
+                        if ads_notifs.is_batch_pending(invoke_id)? {
+                            let results = sum_add_notification_results(&header, data);
+                            ads_notifs.promote_batch(invoke_id, *header.source(), &results)?;
+                        }
+                        ams_requests
+                            .complete(AmsRequestDispatchKey::AdsCommand(invoke_id), frame)?
                     }
                     _ => ams_requests
                         .complete(AmsRequestDispatchKey::AdsCommand(header.invoke_id()), frame)?,

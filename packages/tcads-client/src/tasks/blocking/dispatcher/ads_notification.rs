@@ -18,12 +18,13 @@ pub type SubscriptionKey = (AmsAddr, AdsNotificationHandle);
 ///
 /// 1. **Pre-registration**: Before the [`AdsAddDeviceNotificationRequest`](tcads_core::protocol::AdsAddDeviceNotificationRequest)
 ///    is sent, a [`Sender`] is registered under the request's [`InvokeId`] via [`pre_register`](Self::pre_register).
-///    This ensures no samples are lost if the PLC sends a notification before the response arrives.
+///    This way the [`Sender`] is ready when the response arrives.
 ///
 /// 2. **Promotion**: Once the [`AdsAddDeviceNotificationResponse`](tcads_core::protocol::AdsAddDeviceNotificationResponse)
 ///    is received, the entry is re-keyed from its temporary [`InvokeId`] to a
 ///    [`SubscriptionKey`] (target address plus assigned [`AdsNotificationHandle`]) via
-///    [`promote`](Self::promote).
+///    [`promote`](Self::promote). The reader does this before it reads the next frame, so a sample
+///    sent right after the response is not lost.
 ///
 /// Incoming samples are routed by [`dispatch`](Self::dispatch), which is called by the
 /// reader thread for each [`AdsNotificationSample`] in an incoming notification frame,
@@ -79,7 +80,7 @@ impl AdsNotificationDispatcher {
     /// Registers a subscription under a temporary [`InvokeId`] key.
     ///
     /// Must be called before dispatching the add notification request to the PLC,
-    /// since the PLC may send an initial sample before the response is received.
+    /// since the reader promotes it as soon as the response arrives.
     ///
     /// Returns a [`Receiver`] that will yield an [`AdsNotification`] for each incoming
     /// sample on this subscription.
@@ -92,7 +93,7 @@ impl AdsNotificationDispatcher {
     /// Registers a batch of subscriptions under a single temporary [`InvokeId`] key.
     ///
     /// Must be called before dispatching the add notification request to the PLC,
-    /// since the PLC may send an initial sample before the response is received.
+    /// since the reader promotes it as soon as the response arrives.
     ///
     /// Used by Sum Commands where a single network round-trip subscribes to multiple variables.
     ///
@@ -144,14 +145,20 @@ impl AdsNotificationDispatcher {
         }
     }
 
+    /// Whether a batch is pre-registered under `invoke_id` and waits for its handles.
+    pub fn is_batch_pending(&self, invoke_id: InvokeId) -> crate::Result<bool> {
+        Ok(self.pending_batches.lock()?.contains_key(&invoke_id))
+    }
+
     /// Promotes a pre-registered batch of subscriptions answered from `source`.
     ///
     /// As with [`promote`](Self::promote), `source` is the response's source address.
+    /// The reader calls this before it reads the next frame.
     ///
-    /// The `results` array must exactly match the order and length of the batch
-    /// requested in `pre_register_batch`. Senders corresponding to `Ok` results
-    /// are promoted to active subscriptions. Senders corresponding to `Err` results
-    /// are dropped, safely closing the channel for the user.
+    /// `results` must be in the order of the batch requested in `pre_register_batch`.
+    /// Senders corresponding to `Ok` results are promoted to active subscriptions. Senders
+    /// corresponding to `Err` results, or without a result, are dropped, safely closing the
+    /// channel for the user.
     pub fn promote_batch(
         &self,
         invoke_id: InvokeId,

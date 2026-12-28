@@ -971,13 +971,11 @@ impl AdsDevice {
         let parsed_results: Vec<Result<AdsNotificationHandle, AdsReturnCode>> =
             response.iter().collect();
 
+        // The reader has already promoted the subscriptions, before it read any further frames.
+        // Remember the address they were answered from, so a delete sent to `target` finds them.
         self.inner
             .ads_notifs
             .record_route(target, *header.source())?;
-
-        self.inner
-            .ads_notifs
-            .promote_batch(invoke_id, *header.source(), &parsed_results)?;
 
         let final_output = receivers
             .into_iter()
