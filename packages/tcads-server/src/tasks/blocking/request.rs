@@ -6,7 +6,9 @@ use tcads_core::protocol::{
 };
 use tcads_core::{
     AdsNotificationAttrib, AdsNotificationHandle, AdsState, AmsAddr, DeviceState, IndexGroup,
-    IndexOffset,
+    IndexOffset, SumAddNotificationRequest, SumAddNotificationResponse, SumReadRequest,
+    SumReadResponseOwned, SumReadWriteRequestOwned, SumReadWriteResponseOwned,
+    SumWriteRequestOwned, SumWriteResponse,
 };
 
 /// A request received by a server device, or an event: a change in the router's state, or the
@@ -59,6 +61,44 @@ use tcads_core::{
 /// }
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Sum Commands
+///
+/// A sum command packs many reads, writes or subscriptions into one request. It arrives as one
+/// variant with a list of items, and `ok` takes one result per item, so a single item can fail
+/// while the others succeed. Supporting them is optional: a server that does not can answer with
+/// `err(AdsErrDeviceSrvNotSupp)`.
+///
+/// ```no_run
+/// use tcads_core::{AdsReturnCode, IndexGroup, IndexOffset};
+/// use tcads_server::devices::blocking::AdsDevice;
+/// use tcads_server::tasks::blocking::AdsRequest;
+///
+/// fn read(group: IndexGroup, offset: IndexOffset) -> Result<Vec<u8>, AdsReturnCode> {
+///     match u32::from(group) {
+///         0x4020 => Ok(vec![0; 4]),
+///         _ => Err(AdsReturnCode::AdsErrDeviceInvalidGrp),
+///     }
+/// }
+///
+/// let server = AdsDevice::bind(26777, None)?;
+///
+/// for request in server.incoming() {
+///     match request {
+///         AdsRequest::Read { index_group, index_offset, responder, .. } => {
+///             match read(index_group, index_offset) {
+///                 Ok(data) => responder.ok(data)?,
+///                 Err(code) => responder.err(code)?,
+///             }
+///         }
+///         AdsRequest::SumRead { items, responder } => {
+///             responder.ok(items.iter().map(|i| read(i.index_group(), i.index_offset())))?;
+///         }
+///         _ => {}
+///     }
+/// }
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum AdsRequest {
@@ -84,7 +124,7 @@ pub enum AdsRequest {
         responder: Responder<AdsWriteResponse>,
     },
     /// ADS Read Write: the client sends data and asks for data back in one round trip. Used
-    /// for symbol handles (`0xF003`), Sum commands (`0xF080`–`0xF082`) and similar.
+    /// for symbol handles (`0xF003`) and similar. Sum commands arrive as their own variants.
     ReadWrite {
         index_group: IndexGroup,
         index_offset: IndexOffset,
@@ -116,6 +156,30 @@ pub enum AdsRequest {
         attributes: AdsNotificationAttrib,
         responder: Responder<AdsAddDeviceNotificationResponse>,
     },
+    /// ADS Sum Read (`0xF080`, `0xF083`, `0xF084`): many reads in one request.
+    SumRead {
+        items: Vec<SumReadRequest>,
+        responder: Responder<SumReadResponseOwned>,
+    },
+    /// ADS Sum Write (`0xF081`): many writes in one request.
+    SumWrite {
+        items: Vec<SumWriteRequestOwned>,
+        responder: Responder<SumWriteResponse>,
+    },
+    /// ADS Sum Read Write (`0xF082`): many read/writes in one request.
+    SumReadWrite {
+        items: Vec<SumReadWriteRequestOwned>,
+        responder: Responder<SumReadWriteResponseOwned>,
+    },
+    /// ADS Sum Add Device Notification (`0xF085`): many subscriptions in one request. Answering
+    /// with `ok` returns one [`Notifier`](super::Notifier) per accepted item.
+    ///
+    /// There is no variant for the matching sum delete (`0xF086`): it arrives as one
+    /// [`NotificationClosed`](Self::NotificationClosed) per subscription that ended.
+    SumAddNotification {
+        items: Vec<SumAddNotificationRequest>,
+        responder: Responder<SumAddNotificationResponse>,
+    },
     /// A subscription ended because its client unsubscribed or is gone. Not a request: the
     /// client already has its answer.
     ///
@@ -139,6 +203,10 @@ impl AdsRequest {
             Self::ReadState(responder) => responder.is_pending(),
             Self::WriteControl { responder, .. } => responder.is_pending(),
             Self::AddNotification { responder, .. } => responder.is_pending(),
+            Self::SumRead { responder, .. } => responder.is_pending(),
+            Self::SumWrite { responder, .. } => responder.is_pending(),
+            Self::SumReadWrite { responder, .. } => responder.is_pending(),
+            Self::SumAddNotification { responder, .. } => responder.is_pending(),
             // Nothing to answer, so nothing to abort.
             Self::RouterState(_) | Self::NotificationClosed { .. } => true,
         }

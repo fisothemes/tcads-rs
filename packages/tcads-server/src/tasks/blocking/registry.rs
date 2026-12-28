@@ -7,8 +7,8 @@ use std::fmt;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tcads_core::protocol::{
-    AdsAddDeviceNotificationResponse, AdsDeleteDeviceNotificationResponse,
-    AdsDeviceNotificationOwned, AdsNotificationSampleOwned, AdsStampHeaderOwned, PortCloseRequest,
+    AdsDeleteDeviceNotificationResponse, AdsDeviceNotificationOwned, AdsNotificationSampleOwned,
+    AdsStampHeaderOwned, PortCloseRequest,
 };
 use tcads_core::{
     AdsCommand, AdsNotificationHandle, AdsReturnCode, AmsAddr, AmsFrame, AmsPort, InvokeId,
@@ -137,33 +137,33 @@ impl Registry {
         }
     }
 
-    /// Answers a pending Add Device Notification request with a new handle and opens its
-    /// subscription. The answer is queued before any sample can be.
-    pub(crate) fn subscribe(&self, id: RequestId) -> crate::Result<AdsNotificationHandle> {
+    /// Opens `count` subscriptions for the client of a pending request, and answers the request
+    /// with the frame `answer` builds from their handles. The answer is queued before any sample
+    /// can be.
+    ///
+    /// `answer` runs under the lock, so it must not use the registry.
+    pub(crate) fn subscribe(
+        &self,
+        id: RequestId,
+        count: usize,
+        answer: impl FnOnce(&[AdsNotificationHandle]) -> AmsFrame,
+    ) -> crate::Result<Vec<AdsNotificationHandle>> {
         let mut inner = self.lock();
         let Some(request) = inner.pending.remove(&id) else {
             return Err(crate::Error::Disconnected);
         };
 
-        let handle = inner.next_handle();
-        inner.send(
-            AdsAddDeviceNotificationResponse::new(
-                request.target,
-                request.source,
-                request.invoke_id,
-                AdsReturnCode::Ok,
-                handle,
-            )
-            .into_frame(),
-        )?;
-        inner.subscriptions.insert(
-            handle,
-            Subscription {
-                client: request.target,
-                source: request.source,
-            },
-        );
-        Ok(handle)
+        let handles: Vec<_> = (0..count).map(|_| inner.next_handle()).collect();
+        inner.send(answer(&handles))?;
+
+        let subscription = Subscription {
+            client: request.target,
+            source: request.source,
+        };
+        inner
+            .subscriptions
+            .extend(handles.iter().map(|handle| (*handle, subscription)));
+        Ok(handles)
     }
 
     /// Whether a subscription is open.
@@ -225,6 +225,34 @@ impl Registry {
             .into_frame(),
         );
         true
+    }
+
+    /// Ends the given subscriptions of `client`, and answers it with the frame `answer` builds.
+    /// Returns, for each handle, whether `client` had that subscription.
+    ///
+    /// `answer` runs under the lock, so it must not use the registry.
+    pub(crate) fn unsubscribe_client_batch(
+        &self,
+        handles: &[AdsNotificationHandle],
+        client: AmsAddr,
+        answer: impl FnOnce(&[bool]) -> AmsFrame,
+    ) -> Vec<bool> {
+        let mut inner = self.lock();
+        let ended: Vec<bool> = handles
+            .iter()
+            .map(|handle| {
+                let owned = inner
+                    .subscriptions
+                    .get(handle)
+                    .is_some_and(|subscription| subscription.client == client);
+                if owned {
+                    inner.subscriptions.remove(handle);
+                }
+                owned
+            })
+            .collect();
+        let _ = inner.send(answer(&ended));
+        ended
     }
 
     /// Ends every subscription of a client that is gone, without sending it anything. Returns

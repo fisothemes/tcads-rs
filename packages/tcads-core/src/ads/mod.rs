@@ -65,7 +65,7 @@ pub use sum::{
     SumDeleteNotificationIter, SumDeleteNotificationResponse, SumReadRequest, SumReadResponse,
     SumReadResponseIter, SumReadResponseOwned, SumReadWriteRequest, SumReadWriteRequestOwned,
     SumReadWriteResponse, SumReadWriteResponseIter, SumReadWriteResponseOwned, SumWriteIter,
-    SumWriteRequest, SumWriteResponse,
+    SumWriteRequest, SumWriteRequestOwned, SumWriteResponse,
 };
 pub use symbol::{
     AdsArrayInfo, AdsAttribute, AdsEnumInfo, AdsFieldInfo, AdsMethodFlags, AdsMethodInfo,

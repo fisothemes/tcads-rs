@@ -1,4 +1,4 @@
-use super::{AdsRequest, Registry};
+use super::{AdsRequest, Registry, sum};
 use crate::tasks::blocking::responder::{FromRequest, Responder, error_resp_frame};
 use std::io::Read;
 use std::sync::mpsc::{self, Receiver};
@@ -17,10 +17,11 @@ use tcads_io::blocking::AmsReader;
 /// goes to the user through the returned [`Receiver`], or the reader answers it itself:
 ///
 /// - `Ok` for a request to end a subscription. The user receives
-///   [`AdsRequest::NotificationClosed`].
+///   [`AdsRequest::NotificationClosed`]. A sum delete gets one result per handle.
 /// - `AdsErrDeviceNotifyHndInvalid` for a request to end a subscription that does not exist or
 ///   belongs to another client.
 /// - `AdsErrDeviceSrvNotSupp` for a command the server does not handle yet.
+/// - `AdsErrDeviceInvalidSize` for a sum read whose answer would not fit in one frame.
 /// - `AdsErrDeviceInvalidParm` for a request whose body does not parse, a request sent with
 ///   the response flag set, or a request that already carries an error code.
 ///
@@ -92,6 +93,22 @@ impl AmsRequestReader {
                             continue;
                         }
 
+                        // A sum delete can end many subscriptions, and so become many events.
+                        if header.command_id() == AdsCommand::AdsReadWrite
+                            && let Ok(req) = AdsReadWriteRequest::try_from(&frame)
+                            && let Some(ended) = sum::delete_notifications(&req, registry)
+                        {
+                            match ended {
+                                Ok(events) => {
+                                    for event in events {
+                                        tx.send(event)?;
+                                    }
+                                }
+                                Err(code) => reject(&header, code, registry),
+                            }
+                            continue;
+                        }
+
                         match to_request(&frame, &header, registry) {
                             Ok(request) => tx.send(request)?,
                             Err(code) => reject(&header, code, registry),
@@ -145,6 +162,9 @@ fn to_request(
         }
         AdsCommand::AdsReadWrite => {
             let req = AdsReadWriteRequest::try_from(frame).map_err(invalid)?;
+            if let Some(request) = sum::to_request(&req, registry) {
+                return request;
+            }
             Ok(AdsRequest::ReadWrite {
                 index_group: req.index_group(),
                 index_offset: req.index_offset(),

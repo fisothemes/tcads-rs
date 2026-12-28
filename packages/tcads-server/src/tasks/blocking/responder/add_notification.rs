@@ -1,5 +1,6 @@
 use super::{FromRequest, Responder};
 use crate::tasks::blocking::{Notifier, Registry};
+use tcads_core::AdsReturnCode;
 use tcads_core::protocol::{AdsAddDeviceNotificationRequest, AdsAddDeviceNotificationResponse};
 
 impl Responder<AdsAddDeviceNotificationResponse> {
@@ -13,9 +14,18 @@ impl Responder<AdsAddDeviceNotificationResponse> {
     /// [`Error::Disconnected`](crate::Error::Disconnected) if the connection has ended.
     pub fn ok(mut self) -> crate::Result<Notifier> {
         self.answered = true;
-        let handle = self.registry.subscribe(self.id)?;
+        let handles = self.registry.subscribe(self.id, 1, |handles| {
+            AdsAddDeviceNotificationResponse::new(
+                self.target,
+                self.source,
+                self.invoke_id,
+                AdsReturnCode::Ok,
+                handles[0],
+            )
+            .into_frame()
+        })?;
         Ok(Notifier::new(
-            handle,
+            handles[0],
             self.target,
             self.source,
             self.registry.clone(),

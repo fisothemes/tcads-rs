@@ -11,6 +11,7 @@ pub mod reader;
 pub mod registry;
 pub mod request;
 pub mod responder;
+pub mod sum;
 pub mod writer;
 
 pub use notifier::Notifier;

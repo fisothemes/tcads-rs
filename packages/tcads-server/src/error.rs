@@ -60,6 +60,9 @@ pub enum Error {
     /// A notification without data. A client would read it as the end of the subscription.
     #[error("a notification must carry data")]
     EmptyNotification,
+    /// The answer to a sum command had more or fewer results than the request had items.
+    #[error("sum command has {expected} items, but got {got} results")]
+    SumResultCount { expected: usize, got: usize },
     /// No request arrived within the timeout given to `recv_timeout`.
     #[error("Timed out")]
     Timeout,

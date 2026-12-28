@@ -6,7 +6,7 @@
 //! send to that port. Any ADS client can then talk to it like any other TwinCAT device: read
 //! its device info and state, read and write its index groups, or change its state.
 //!
-//! > **Work in progress.** The blocking server handles every plain ADS command and
+//! > **Work in progress.** The blocking server handles every plain ADS command, sum commands and
 //! > notifications. The Tokio server is not written yet, and the API may still change.
 //!
 //! ## Getting Around

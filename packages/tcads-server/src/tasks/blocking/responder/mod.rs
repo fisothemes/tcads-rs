@@ -15,8 +15,15 @@ mod read;
 mod read_device_info;
 mod read_state;
 mod read_write;
+mod sum;
+mod sum_add_notification;
+mod sum_read;
+mod sum_read_write;
+mod sum_write;
 mod write;
 mod write_control;
+
+pub(crate) use sum::SumLayout;
 
 /// Answers one ADS request.
 ///
@@ -36,6 +43,7 @@ mod write_control;
 /// | [`ReadState`](super::AdsRequest::ReadState)            | ADS state and device state  |
 /// | [`WriteControl`](super::AdsRequest::WriteControl)      | nothing                     |
 /// | [`AddNotification`](super::AdsRequest::AddNotification) | nothing, returns a [`Notifier`](super::Notifier) |
+/// | [`SumRead`](super::AdsRequest::SumRead) and the other sum commands | one result per item |
 ///
 /// # Dropping
 ///
@@ -56,6 +64,7 @@ pub struct Responder<T> {
     answered: bool,
     id: RequestId,
     registry: Registry,
+    sum: SumLayout,
     _data: PhantomData<fn() -> T>,
 }
 
@@ -116,6 +125,7 @@ impl<T> Responder<T> {
             answered: false,
             id: registry.register(request),
             registry,
+            sum: SumLayout::default(),
             _data: PhantomData,
         }
     }

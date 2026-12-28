@@ -16,4 +16,4 @@ pub use read_write::{
     SumReadWriteRequest, SumReadWriteRequestOwned, SumReadWriteResponse, SumReadWriteResponseIter,
     SumReadWriteResponseOwned,
 };
-pub use write::{SumWriteIter, SumWriteRequest, SumWriteResponse};
+pub use write::{SumWriteIter, SumWriteRequest, SumWriteRequestOwned, SumWriteResponse};
