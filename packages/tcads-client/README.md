@@ -394,10 +394,12 @@ existing connection, reach the dispatchers directly instead of going through `Ad
 
 ### Shutdown
 
-Call `shutdown` for a clean disconnect, or drop the last clone. Dropping the last `AdsDevice` drops
-the writer's channel, which ends the writer, which closes the socket, which ends the reader on its
-next read. Pending callers get `Error::Disconnected` and notification receivers get `Err` on their
-next `recv`.
+Call `shutdown` to disconnect, or drop the last clone. Either one sends a `PortClose` to the router,
+which closes the connection. That ends the writer and the reader. Pending callers get
+`Error::Disconnected` and notification receivers get `Err` on their next `recv`.
+
+A typed receiver such as `ValueReceiver` holds a clone, so it keeps the connection open. A raw
+receiver from `add_notification` does not.
 
 ## The symbol cache
 

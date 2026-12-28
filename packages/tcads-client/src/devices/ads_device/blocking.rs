@@ -46,16 +46,24 @@ use tcads_io::blocking::{AmsReader, AmsWriter, TcpAmsStream};
 /// # Lifetime
 ///
 /// The reader and writer threads are tied to the lifetime of this struct.
-/// When the last [`AdsDevice`] clone is dropped, `AdsDeviceInner` drops,
-/// which drops [`AmsRequestDispatcher`] and its `write_tx`. The writer thread
-/// exits when `write_tx` is dropped, the TCP stream closes, and the reader
-/// thread exits on the next read returning EOF.
+/// When the last [`AdsDevice`] clone is dropped, `AdsDeviceInner` drops, which
+/// shuts the connection down as [`AdsDevice::shutdown`] does.
 pub struct AdsDeviceInner {
     pub ams_requests: Arc<AmsRequestDispatcher>,
     pub ads_notifs: Arc<AdsNotificationDispatcher>,
     pub router_notifs: Arc<RouterNotificationDispatcher>,
     pub invoke_id: AtomicU32,
     pub timeout: Option<Duration>,
+    source: AmsAddr,
+}
+
+impl Drop for AdsDeviceInner {
+    fn drop(&mut self) {
+        // The reader has a clone of the dispatcher, so without this the writer would never stop.
+        // If `shutdown` was called before, the writer is gone or about to go, and ignores this.
+        let frame = PortCloseRequest::new(self.source.port()).into_frame();
+        let _ = self.ams_requests.send_only(frame);
+    }
 }
 
 /// A blocking ADS device client.
@@ -118,15 +126,13 @@ pub struct AdsDeviceInner {
 ///
 /// # Shutdown
 ///
-/// Call [`shutdown`](AdsDevice::shutdown) for a clean disconnect. Dropping
-/// the last `AdsDevice` clone also tears down the connection automatically.
-/// The writer thread exits when its sender is dropped, the reader thread
-/// exits when the TCP stream closes, and all pending callers receive
-/// [`Error::Disconnected`](crate::Error::Disconnected).
+/// Call [`shutdown`](AdsDevice::shutdown) to disconnect. Dropping the last
+/// `AdsDevice` clone does the same. All pending callers receive
+/// [`Error::Disconnected`](crate::Error::Disconnected), and notification
+/// receivers are closed.
 #[derive(Clone)]
 pub struct AdsDevice {
     inner: Arc<AdsDeviceInner>,
-    source: AmsAddr,
 }
 
 impl AdsDevice {
@@ -196,9 +202,7 @@ impl AdsDevice {
             }
             None => TcpAmsStream::connect(addr)?.try_split()?,
         };
-        let mut device = Self::new(reader, writer, AmsAddr::default(), timeout);
-        device.source = device.port_connect()?;
-        Ok(device)
+        Self::new(reader, writer, AmsAddr::default(), timeout).register()
     }
 
     /// Connects to a local AMS router over a Unix Domain Socket.
@@ -231,9 +235,7 @@ impl AdsDevice {
         let timeout = timeout.into();
         let stream = UnixAmsStream::connect(path)?;
         let (reader, writer) = stream.try_split()?;
-        let mut device = Self::new(reader, writer, AmsAddr::default(), timeout);
-        device.source = device.port_connect()?;
-        Ok(device)
+        Self::new(reader, writer, AmsAddr::default(), timeout).register()
     }
 
     /// Connects directly to a remote AMS router without a local router.
@@ -341,9 +343,18 @@ impl AdsDevice {
                 router_notifs,
                 invoke_id: AtomicU32::new(1),
                 timeout: timeout.into(),
+                source,
             }),
-            source,
         }
+    }
+
+    /// Performs the `PortConnect` handshake of a new device, and stores the address it is given.
+    fn register(mut self) -> crate::Result<Self> {
+        let source = self.port_connect()?;
+        Arc::get_mut(&mut self.inner)
+            .expect("a new device has no clones")
+            .source = source;
+        Ok(self)
     }
 
     /// Gracefully shuts down the connection.
@@ -356,14 +367,14 @@ impl AdsDevice {
     /// If the send fails (already disconnected) this returns `Ok(())` meaning the
     /// connection is already gone.
     pub fn shutdown(&self) -> crate::Result<()> {
-        let frame = PortCloseRequest::new(self.source.port()).into_frame();
+        let frame = PortCloseRequest::new(self.source().port()).into_frame();
         let _ = self.inner.ams_requests.send_only(frame);
         Ok(())
     }
 
     /// Returns the source [`AmsAddr`] currently assigned to this connection.
     pub fn source(&self) -> AmsAddr {
-        self.source
+        self.inner.source
     }
 
     /// Queries the local AMS router's Net ID.
@@ -399,7 +410,7 @@ impl AdsDevice {
     pub fn read_device_info(&self, target: AmsAddr) -> crate::Result<(AdsDeviceVersion, String)> {
         let invoke_id = self.next_invoke_id();
 
-        let frame = AdsReadDeviceInfoRequest::new(target, self.source, invoke_id).into_frame();
+        let frame = AdsReadDeviceInfoRequest::new(target, self.source(), invoke_id).into_frame();
 
         let frame = self.send_and_wait(frame, invoke_id)?;
 
@@ -416,7 +427,7 @@ impl AdsDevice {
     pub fn read_state(&self, target: AmsAddr) -> crate::Result<(AdsState, DeviceState)> {
         let invoke_id = self.next_invoke_id();
 
-        let frame = AdsReadStateRequest::new(target, self.source, invoke_id).into_frame();
+        let frame = AdsReadStateRequest::new(target, self.source(), invoke_id).into_frame();
 
         let frame = self.send_and_wait(frame, invoke_id)?;
 
@@ -441,7 +452,7 @@ impl AdsDevice {
 
         let frame = AdsWriteControlRequestOwned::with_data(
             target,
-            self.source,
+            self.source(),
             invoke_id,
             ads_state,
             device_state,
@@ -472,7 +483,7 @@ impl AdsDevice {
 
         let frame = AdsReadRequest::new(
             target,
-            self.source,
+            self.source(),
             invoke_id,
             index_group,
             index_offset,
@@ -502,7 +513,7 @@ impl AdsDevice {
         let invoke_id = self.next_invoke_id();
         let frame = AdsWriteRequestOwned::new(
             target,
-            self.source,
+            self.source(),
             invoke_id,
             index_group,
             index_offset,
@@ -535,7 +546,7 @@ impl AdsDevice {
         let invoke_id = self.next_invoke_id();
         let frame = AdsReadWriteRequestOwned::new(
             target,
-            self.source,
+            self.source(),
             invoke_id,
             index_group,
             index_offset,
@@ -583,7 +594,7 @@ impl AdsDevice {
 
         let frame = AdsAddDeviceNotificationRequest::new(
             target,
-            self.source,
+            self.source(),
             invoke_id,
             index_group,
             index_offset,
@@ -621,8 +632,9 @@ impl AdsDevice {
     ) -> crate::Result<()> {
         let invoke_id = self.next_invoke_id();
 
-        let frame = AdsDeleteDeviceNotificationRequest::new(target, self.source, invoke_id, handle)
-            .into_frame();
+        let frame =
+            AdsDeleteDeviceNotificationRequest::new(target, self.source(), invoke_id, handle)
+                .into_frame();
 
         let frame = self.send_and_wait(frame, invoke_id)?;
 
@@ -945,7 +957,7 @@ impl AdsDevice {
         let expected_read_len = (n * 8) as u32;
         let frame = AdsReadWriteRequestOwned::new(
             target,
-            self.source,
+            self.source(),
             invoke_id,
             IndexGroup::SUM_ADD_NOTIFICATION,
             IndexOffset::new(n as u32),
@@ -1250,7 +1262,7 @@ pub trait AdsDeviceExt {
 impl fmt::Debug for AdsDevice {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("AdsDevice")
-            .field("source", &self.source)
+            .field("source", &self.source())
             .finish()
     }
 }

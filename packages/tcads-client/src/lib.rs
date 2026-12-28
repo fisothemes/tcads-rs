@@ -188,8 +188,8 @@
 //! moves to the notification handle when the response arrives, before the reader looks at the next
 //! frame. A sample sent right after the response is not lost.
 //!
-//! Dropping the last `AdsDevice` clone drops the writer's channel, which ends the writer, which
-//! closes the socket, which ends the reader on its next read. Pending callers get
+//! Dropping the last `AdsDevice` clone, or calling `shutdown`, sends a `PortClose` to the router,
+//! which closes the connection. That ends the writer and the reader. Pending callers get
 //! [`Error::Disconnected`] and notification receivers get [`Err`] on their next `recv`.
 //!
 //! ## The Symbol Cache
