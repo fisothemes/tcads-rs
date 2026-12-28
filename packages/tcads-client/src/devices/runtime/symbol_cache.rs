@@ -102,12 +102,18 @@ struct ResolvedType {
 /// [`AdsTypeCache`] for type metadata.
 #[derive(Debug)]
 pub struct SymbolCache {
-    entries: RwLock<HashMap<Arc<str>, Arc<RwLock<SymbolEntry>>>>,
+    /// Keyed by [`path_key`].
+    entries: RwLock<HashMap<String, Arc<RwLock<SymbolEntry>>>>,
     types: RwLock<AdsTypeCache>,
     /// Types that at least one symbol was resolved with, by name.
     resolved: RwLock<HashMap<String, ResolvedType>>,
     retired: AtomicBool,
     ptr_size: u8,
+}
+
+/// TwinCAT ignores case in symbol paths, so every spelling of a path shares one entry.
+fn path_key(path: &str) -> String {
+    path.to_ascii_lowercase()
 }
 
 impl SymbolCache {
@@ -127,7 +133,7 @@ impl SymbolCache {
     /// The returned `Arc` can be locked (`.read()`/`.write()`) by the caller
     /// directly, or held onto to skip the map lookup on repeat access.
     pub fn get(&self, path: &str) -> crate::Result<Option<Arc<RwLock<SymbolEntry>>>> {
-        Ok(self.entries.read()?.get(path).cloned())
+        Ok(self.entries.read()?.get(&path_key(path)).cloned())
     }
 
     /// Inserts (or replaces) the entry for `path`, returning the previous one.
@@ -139,7 +145,7 @@ impl SymbolCache {
         Ok(self
             .entries
             .write()?
-            .insert(path, Arc::new(RwLock::new(entry))))
+            .insert(path_key(&path), Arc::new(RwLock::new(entry))))
     }
 
     /// Stores a resolved entry, unless there is one for `path` already, and returns the stored one.
@@ -147,13 +153,14 @@ impl SymbolCache {
     /// Several callers can resolve the same symbol at the same time. The first one wins, so an
     /// entry never loses a handle it already has. If it has none, it takes over the one of `entry`.
     pub fn store(&self, path: &str, entry: SymbolEntry) -> crate::Result<Arc<RwLock<SymbolEntry>>> {
+        let key = path_key(path);
         let existing = {
             let mut entries = self.entries.write()?;
-            match entries.get(path) {
+            match entries.get(&key) {
                 Some(existing) => existing.clone(),
                 None => {
                     let entry = Arc::new(RwLock::new(entry));
-                    entries.insert(Arc::from(path), entry.clone());
+                    entries.insert(key, entry.clone());
                     return Ok(entry);
                 }
             }
@@ -176,7 +183,7 @@ impl SymbolCache {
     /// if a lock is poisoned: that's a different problem than "not cached
     /// yet" and re-resolving won't fix it.
     pub fn set_handle(&self, path: &str, handle: SymbolHandle) -> crate::Result<bool> {
-        let Some(entry) = self.entries.read()?.get(path).cloned() else {
+        let Some(entry) = self.entries.read()?.get(&path_key(path)).cloned() else {
             return Ok(false);
         };
         entry.write()?.handle = Some(handle);
@@ -186,7 +193,7 @@ impl SymbolCache {
     /// Removes a single entry, e.g. after a zero-length "handle invalid" advice
     /// notification for that symbol.
     pub fn remove(&self, path: &str) -> crate::Result<Option<Arc<RwLock<SymbolEntry>>>> {
-        Ok(self.entries.write()?.remove(path))
+        Ok(self.entries.write()?.remove(&path_key(path)))
     }
 
     /// Marks this cache as out of date, so that the runtime replaces it on its next use.
