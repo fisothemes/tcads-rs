@@ -403,7 +403,8 @@ impl AdsRuntime {
     /// TwinCAT pointer dereference syntax (`"MAIN.pValue^.nValue"`); reference
     /// (`REFERENCE TO`) symbols read as their base type automatically.
     ///
-    /// If the PLC has invalidated the handle, for example on a login with download, this returns
+    /// If the PLC has invalidated the handle, on a login with download or because an online change
+    /// deleted the variable, this returns
     /// [`Error::HandleInvalidated`](crate::Error::HandleInvalidated) after flushing
     /// the cache, and the caller decides whether to retry.
     ///
@@ -1258,13 +1259,18 @@ impl AdsRuntime {
         Ok((cache, entries))
     }
 
-    /// Maps a stale-symbol-version failure to [`Error::HandleInvalidated`](crate::Error::HandleInvalidated),
-    /// flushing the cache so the caller's retry re-resolves everything fresh.
+    /// Maps the error of a request by handle to [`Error::HandleInvalidated`](crate::Error::HandleInvalidated)
+    /// if the handle is stale, flushing the cache so the caller's retry re-resolves everything fresh.
+    ///
+    /// A download makes every handle fail with `AdsErrDeviceSymbolVersionInvalid`. After an online
+    /// change that deleted the variable, its handle fails with `AdsErrDeviceInvalidOffset`, because
+    /// the handle is the index offset of these requests.
     fn map_stale(&self, err: crate::Error, cache: &SymbolCache, path: &str) -> crate::Error {
         if matches!(
             err,
             crate::Error::AdsReturnCode(
                 tcads_core::AdsReturnCode::AdsErrDeviceSymbolVersionInvalid
+                    | tcads_core::AdsReturnCode::AdsErrDeviceInvalidOffset
             )
         ) {
             cache.retire();

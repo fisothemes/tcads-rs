@@ -409,7 +409,8 @@ one cache.
 `preload` fetches the entire type dictionary and symbol table in two bulk transfers, if you would
 rather pay that cost up front than have each first access pay its own.
 
-The PLC can invalidate handles, for example on a login with download. Two things happen then:
+A login with download invalidates every handle. An online change that deletes a variable invalidates
+the handle of that one. Two things happen then:
 
 - A `read_value` or `write_value` on a stale handle returns `Error::HandleInvalidated(path)` and
   flushes the cache. Call again and the symbol resolves fresh.

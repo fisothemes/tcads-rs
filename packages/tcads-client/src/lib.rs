@@ -200,7 +200,8 @@
 //! whole type dictionary and symbol table in two bulk transfers, if you would rather pay that cost
 //! up front than have each first access pay its own.
 //!
-//! The PLC can invalidate handles, for example on a login with download. A `read_value` or
+//! A login with download invalidates every handle. An online change that deletes a variable
+//! invalidates the handle of that one. A `read_value` or
 //! `write_value` on a stale handle returns [`Error::HandleInvalidated`] and flushes the cache; call
 //! again and the symbol resolves fresh. A subscription has no failing call of its own, so the PLC
 //! pushes a zero-length sample instead, which surfaces as the same error. Subscriptions are not
