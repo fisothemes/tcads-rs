@@ -1,11 +1,11 @@
 //! The state every part of a connection shares: the outgoing queue, the requests that still need
 //! an answer, and the open subscriptions.
 
+use super::FrameSender;
 use super::notification_batch::{Sample, pack};
 use super::responder::error_resp_frame;
 use std::collections::HashMap;
 use std::fmt;
-use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tcads_core::protocol::{AdsDeleteDeviceNotificationResponse, PortCloseRequest};
 use tcads_core::{
@@ -18,11 +18,11 @@ use tcads_core::{
 ///
 /// Cheap to clone: every clone refers to the same connection. The reader, each
 /// [`Responder`](super::responder::Responder), each [`Notifier`](super::Notifier) and each
-/// [`ShutdownToken`](crate::devices::blocking::ShutdownToken) hold one.
+/// [`ShutdownToken`](crate::devices::ads_device::ShutdownToken) hold one.
 ///
 /// # Closing
 ///
-/// The registry owns the only [`Sender`] to the writer thread, and drops it when it closes. The
+/// The registry owns the only [`FrameSender`] to the writer, and drops it when it closes. The
 /// writer then finishes its queue and exits, however many clones of the registry still exist.
 /// Requests without an answer get `AdsErrDeviceAborted` first, and every subscriber gets a sample
 /// without data.
@@ -37,7 +37,7 @@ pub struct Registry(Arc<Mutex<Inner>>);
 
 struct Inner {
     /// `None` once the registry is closed.
-    write_tx: Option<Sender<AmsFrame>>,
+    write_tx: Option<FrameSender>,
     /// Plain data only, here and in `subscriptions`. Storing a `Responder` or a `Notifier` would
     /// create a reference cycle, and dropping one under the lock would deadlock.
     pending: HashMap<RequestId, PendingRequest>,
@@ -89,9 +89,9 @@ impl Subscription {
 
 impl Registry {
     /// Creates a registry that queues its frames on `write_tx`.
-    pub fn new(write_tx: Sender<AmsFrame>) -> Self {
+    pub fn new(write_tx: impl Into<FrameSender>) -> Self {
         Self(Arc::new(Mutex::new(Inner {
-            write_tx: Some(write_tx),
+            write_tx: Some(write_tx.into()),
             pending: HashMap::new(),
             next_id: 0,
             subscriptions: HashMap::new(),
@@ -362,5 +362,14 @@ impl Inner {
 impl fmt::Debug for Registry {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Registry").finish_non_exhaustive()
+    }
+}
+
+/// Closes the registry when the reader ends, even if it panics.
+pub(super) struct CloseOnDrop(pub Registry);
+
+impl Drop for CloseOnDrop {
+    fn drop(&mut self) {
+        self.0.close();
     }
 }

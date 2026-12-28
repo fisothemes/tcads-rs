@@ -1,7 +1,7 @@
 //! What the responders of all sum commands share.
 
 use super::Responder;
-use crate::tasks::blocking::Registry;
+use crate::tasks::Registry;
 use tcads_core::AdsReturnCode;
 use tcads_core::protocol::{AdsReadWriteRequest, AdsReadWriteResponseOwned};
 

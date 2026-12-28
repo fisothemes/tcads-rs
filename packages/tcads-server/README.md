@@ -38,17 +38,17 @@ device: read and write its data, subscribe to changes, or change its state.
 ```text
 tcads-server/
   ├── devices/
-  │     └── ads_device/              # AdsDevice, Incoming, ShutdownToken
+  │     └── ads_device/            # AdsDevice, Incoming, ShutdownToken
   ├── tasks/
-  │     └── blocking/
-  │           ├── request.rs         # AdsRequest: everything your server can receive
-  │           ├── responder/         # Responder<T>, and the `ok` of each command
-  │           ├── notifier.rs        # Notifier: samples of one subscription
-  │           ├── notification_batch.rs  # NotificationBatch: samples of many at once
-  │           ├── registry.rs        # Unanswered requests and open subscriptions
-  │           ├── sum.rs             # Parses sum commands
-  │           ├── reader.rs          # Reader thread
-  │           └── writer.rs          # Writer thread
+  │     ├── request.rs             # AdsRequest: everything your server can receive
+  │     ├── responder/             # Responder<T>, and the `ok` of each command
+  │     ├── notifier.rs            # Notifier: samples of one subscription
+  │     ├── notification_batch.rs  # NotificationBatch: samples of many at once
+  │     ├── registry.rs            # Unanswered requests and open subscriptions
+  │     ├── sum.rs                 # Parses sum commands
+  │     ├── dispatch.rs            # What the reader does with each frame
+  │     ├── frame_sender.rs        # The queue to the writer
+  │     └── blocking/              # Reader and writer threads
   └── error.rs
 ```
 

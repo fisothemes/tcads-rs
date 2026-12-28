@@ -1,5 +1,5 @@
 use super::Responder;
-use crate::tasks::blocking::Notifier;
+use crate::tasks::Notifier;
 use tcads_core::protocol::AdsReadWriteResponseOwned;
 use tcads_core::{AdsNotificationHandle, AdsReturnCode, SumAddNotificationResponse};
 

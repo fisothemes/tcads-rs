@@ -1,5 +1,5 @@
 use super::{FromRequest, Responder};
-use crate::tasks::blocking::Registry;
+use crate::tasks::Registry;
 use tcads_core::protocol::{AdsReadStateRequest, AdsReadStateResponse};
 use tcads_core::{AdsReturnCode, AdsState, DeviceState};
 

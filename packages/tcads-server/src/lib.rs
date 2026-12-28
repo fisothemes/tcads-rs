@@ -79,8 +79,10 @@
 //! let (version, name) = client.read_device_info(AmsAddr::from_local(26777))?;
 //! ```
 
+#[cfg(any(feature = "blocking", feature = "tokio"))]
 pub mod devices;
 pub mod error;
+#[cfg(any(feature = "blocking", feature = "tokio"))]
 pub mod tasks;
 
 pub use tcads_core as core;
@@ -89,6 +91,6 @@ pub use tcads_io as io;
 pub use error::{Error, Result};
 
 /// Compiles the README's examples as doctests, so they cannot drift from the API.
-#[cfg(doctest)]
+#[cfg(all(doctest, feature = "blocking"))]
 #[doc = include_str!("../README.md")]
 pub struct ReadmeDoctests;

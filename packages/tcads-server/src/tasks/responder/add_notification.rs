@@ -1,5 +1,5 @@
 use super::{FromRequest, Responder};
-use crate::tasks::blocking::{Notifier, Registry};
+use crate::tasks::{Notifier, Registry};
 use tcads_core::AdsReturnCode;
 use tcads_core::protocol::{AdsAddDeviceNotificationRequest, AdsAddDeviceNotificationResponse};
 

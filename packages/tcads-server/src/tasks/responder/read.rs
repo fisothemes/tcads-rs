@@ -1,19 +1,20 @@
 use super::{FromRequest, Responder};
-use crate::tasks::blocking::Registry;
+use crate::tasks::Registry;
 use tcads_core::AdsReturnCode;
-use tcads_core::protocol::{AdsReadWriteRequest, AdsReadWriteResponseOwned};
+use tcads_core::protocol::{AdsReadRequest, AdsReadResponseOwned};
 
-impl Responder<AdsReadWriteResponseOwned> {
+impl Responder<AdsReadResponseOwned> {
     /// Answers with `data`.
     ///
-    /// As with Read, the read length the client asked for comes with the request, and how many
-    /// bytes you send is up to your server.
+    /// The length the client asked for comes with the request. Whether you send that many
+    /// bytes, fewer, or more is up to your server. Fewer is normal when the data is shorter
+    /// than the client's buffer.
     ///
     /// # Errors
     ///
     /// [`Error::Disconnected`](crate::Error::Disconnected) if the connection has ended.
     pub fn ok(mut self, data: impl Into<Vec<u8>>) -> crate::Result<()> {
-        let frame = AdsReadWriteResponseOwned::new(
+        let frame = AdsReadResponseOwned::new(
             self.target,
             self.source,
             self.invoke_id,
@@ -25,8 +26,8 @@ impl Responder<AdsReadWriteResponseOwned> {
     }
 }
 
-impl FromRequest<AdsReadWriteRequest<'_>> for Responder<AdsReadWriteResponseOwned> {
-    fn from_request(req: &AdsReadWriteRequest<'_>, registry: Registry) -> Self {
+impl FromRequest<AdsReadRequest> for Responder<AdsReadResponseOwned> {
+    fn from_request(req: &AdsReadRequest, registry: Registry) -> Self {
         Self::from_request_header(req.header(), registry)
     }
 }

@@ -1,4 +1,4 @@
-use crate::tasks::blocking::responder::Responder;
+use crate::tasks::responder::Responder;
 use tcads_core::protocol::{
     AdsAddDeviceNotificationResponse, AdsReadDeviceInfoResponse, AdsReadResponseOwned,
     AdsReadStateResponse, AdsReadWriteResponseOwned, AdsWriteControlResponse, AdsWriteResponse,

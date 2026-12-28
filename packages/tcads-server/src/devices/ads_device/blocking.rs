@@ -1,4 +1,6 @@
-use crate::tasks::blocking::{AdsRequest, AmsRequestReader, AmsResponseWriter, Registry};
+use super::shutdown::{ShutdownOnDrop, ShutdownToken};
+use crate::tasks::blocking::{AmsRequestReader, AmsResponseWriter};
+use crate::tasks::{AdsRequest, Registry};
 use std::fmt;
 use std::io::{Read, Write};
 use std::net::ToSocketAddrs;
@@ -328,10 +330,7 @@ impl AdsDevice {
 
         let (write_tx, writer) = AmsResponseWriter::spawn(writer);
         let registry = Registry::new(write_tx);
-        let token = ShutdownToken {
-            registry: registry.clone(),
-            port: source.port(),
-        };
+        let token = ShutdownToken::new(registry.clone(), source.port());
         let (request_rx, reader) = AmsRequestReader::spawn(registry, reader);
 
         Self {
@@ -577,70 +576,6 @@ impl fmt::Debug for AdsDevice {
         f.debug_struct("AdsDevice")
             .field("source", &self.source)
             .finish()
-    }
-}
-
-/// Shuts an [`AdsDevice`] down from anywhere. Cheap to clone.
-///
-/// Get one from [`AdsDevice::shutdown_token`]. Calling [`shutdown`](Self::shutdown) more than
-/// once, or after the connection has already ended, does nothing.
-///
-/// Keeping a token alive, for example in a Ctrl-C handler, does not keep the connection or its
-/// threads alive.
-///
-/// # Example
-///
-/// ```no_run
-/// use std::thread;
-/// use tcads_server::devices::blocking::AdsDevice;
-///
-/// let server = AdsDevice::bind(26777, None)?;
-///
-/// // Stop the server when Enter is pressed.
-/// let token = server.shutdown_token();
-/// thread::spawn(move || {
-///     let _ = std::io::stdin().read_line(&mut String::new());
-///     token.shutdown();
-/// });
-///
-/// for request in server.incoming() {
-///     // ...
-/// #   drop(request);
-/// }
-/// server.join()?;
-/// # Ok::<(), Box<dyn std::error::Error>>(())
-/// ```
-#[derive(Clone)]
-pub struct ShutdownToken {
-    registry: Registry,
-    port: AmsPort,
-}
-
-impl ShutdownToken {
-    /// Sends a `PortClose` to the router. It is queued behind any responses already given, so
-    /// those still go out first. See [`AdsDevice::shutdown`].
-    pub fn shutdown(&self) {
-        self.registry.shutdown(self.port);
-    }
-}
-
-impl fmt::Debug for ShutdownToken {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ShutdownToken")
-            .field("port", &self.port)
-            .finish()
-    }
-}
-
-/// Shuts the device down when it is dropped.
-///
-/// A field instead of `impl Drop for AdsDevice`, because [`AdsDevice::join`] moves the thread
-/// handles out, which a type with its own `Drop` does not allow.
-struct ShutdownOnDrop(ShutdownToken);
-
-impl Drop for ShutdownOnDrop {
-    fn drop(&mut self) {
-        self.0.shutdown();
     }
 }
 
