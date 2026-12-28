@@ -23,11 +23,11 @@ pub struct AmsResponseReader;
 impl AmsResponseReader {
     /// Spawns the reader task.
     ///
-    /// The task runs until the underlying stream reaches EOF, a
+    /// The task runs until the underlying stream reaches EOF or returns an error, a
     /// [`PortClose`](AmsCommand::PortClose) frame is received, or the connection
     /// is lost via [`RouterState::Removed`].
     ///
-    /// On exit, all dispatchers are cleared unconditionally — pending callers receive
+    /// On exit, all dispatchers are cleared unconditionally. Pending and later callers receive
     /// [`Error::Disconnected`](crate::Error::Disconnected) and notification subscribers
     /// receive [`None`] on their next [`recv`](tokio::sync::mpsc::UnboundedReceiver::recv) call.
     ///
@@ -49,7 +49,7 @@ impl AmsResponseReader {
         router_notifs: Arc<RouterNotificationDispatcher>,
     ) -> crate::Result<()> {
         let result = handle(reader, &ams_requests, &ads_notifs, &router_notifs).await;
-        ams_requests.clear().await;
+        ams_requests.close().await;
         ads_notifs.clear().await;
         router_notifs.clear().await;
         result
@@ -63,10 +63,8 @@ async fn handle<R: AsyncRead + Unpin>(
     router_notifs: &RouterNotificationDispatcher,
 ) -> crate::Result<()> {
     while let Some(item) = reader.next().await {
-        let frame = match item {
-            Ok(frame) => frame,
-            Err(_) => continue,
-        };
+        // The connection is broken, or the stream is out of step. Neither gets better by reading on.
+        let frame = item?;
 
         match frame.header().command() {
             AmsCommand::PortConnect => {

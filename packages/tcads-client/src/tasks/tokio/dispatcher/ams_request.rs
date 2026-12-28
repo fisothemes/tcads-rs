@@ -1,5 +1,6 @@
 use super::AmsRequestDispatchKey;
 use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
 use tcads_core::AmsFrame;
 use tcads_core::InvokeId;
 use tokio::sync::Mutex;
@@ -19,6 +20,8 @@ pub struct AmsRequestDispatcher {
     net_id: Mutex<VecDeque<Sender<AmsFrame>>>,
     /// Channel to the writer thread.
     write_tx: Sender<AmsFrame>,
+    /// Set once the reader has ended.
+    closed: AtomicBool,
 }
 
 impl AmsRequestDispatcher {
@@ -29,6 +32,7 @@ impl AmsRequestDispatcher {
             net_id: Mutex::new(VecDeque::new()),
             ads: Mutex::new(HashMap::new()),
             write_tx,
+            closed: AtomicBool::new(false),
         }
     }
 
@@ -39,7 +43,7 @@ impl AmsRequestDispatcher {
         frame: AmsFrame,
     ) -> Result<Receiver<AmsFrame>, crate::Error> {
         let (tx, rx) = mpsc::unbounded_channel();
-        self.register(key, tx).await;
+        self.register(key, tx).await?;
         self.write_tx.send(frame)?;
         Ok(rx)
     }
@@ -76,18 +80,50 @@ impl AmsRequestDispatcher {
         self.ads.lock().await.clear();
     }
 
-    async fn register(&self, key: AmsRequestDispatchKey, sender: Sender<AmsFrame>) {
+    /// Clears all pending requests like [`clear`](Self::clear), and refuses new ones.
+    ///
+    /// Called when the reader ends. After that nothing is left to complete a request, so a new one
+    /// would never be answered. [`dispatch`](Self::dispatch) returns
+    /// [`Error::Disconnected`](crate::Error::Disconnected) from then on.
+    pub async fn close(&self) {
+        // Set before clearing. A request that `register` adds at the same time is either cleared
+        // here, or sees this and is refused.
+        self.closed.store(true, Ordering::SeqCst);
+        self.clear().await;
+    }
+
+    /// Returns [`Error::Disconnected`](crate::Error::Disconnected) once closed. Must be called
+    /// with the lock held that the request is added under.
+    fn check_open(&self) -> crate::Result<()> {
+        match self.closed.load(Ordering::SeqCst) {
+            true => Err(crate::Error::Disconnected),
+            false => Ok(()),
+        }
+    }
+
+    async fn register(
+        &self,
+        key: AmsRequestDispatchKey,
+        sender: Sender<AmsFrame>,
+    ) -> crate::Result<()> {
         match key {
             AmsRequestDispatchKey::PortConnect => {
-                self.port_connect.lock().await.push_back(sender);
+                let mut port_connect = self.port_connect.lock().await;
+                self.check_open()?;
+                port_connect.push_back(sender);
             }
             AmsRequestDispatchKey::GetLocalNetId => {
-                self.net_id.lock().await.push_back(sender);
+                let mut net_id = self.net_id.lock().await;
+                self.check_open()?;
+                net_id.push_back(sender);
             }
             AmsRequestDispatchKey::AdsCommand(id) => {
-                self.ads.lock().await.insert(id, sender);
+                let mut ads = self.ads.lock().await;
+                self.check_open()?;
+                ads.insert(id, sender);
             }
         }
+        Ok(())
     }
 
     async fn take(&self, key: AmsRequestDispatchKey) -> Option<Sender<AmsFrame>> {

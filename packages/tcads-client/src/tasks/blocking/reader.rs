@@ -31,11 +31,11 @@ pub struct AmsResponseReader;
 impl AmsResponseReader {
     /// Spawns the reader thread.
     ///
-    /// The thread runs until the underlying stream reaches EOF or a
+    /// The thread runs until the underlying stream reaches EOF or returns an error, a
     /// [`PortClose`](AmsCommand::PortClose) frame is received, or the connection
     /// is lost via [`RouterState::Removed`].
     ///
-    /// On exit, all dispatchers are cleared unconditionally. Pending callers receive
+    /// On exit, all dispatchers are cleared unconditionally. Pending and later callers receive
     /// [`Error::Disconnected`](crate::Error::Disconnected) and notification subscribers
     /// receive [`Err`] on their next [`recv`](std::sync::mpsc::Receiver::recv) call.
     ///
@@ -49,7 +49,7 @@ impl AmsResponseReader {
     ) -> JoinHandle<crate::Result<()>> {
         thread::spawn(move || {
             let result = handle(reader, &ams_requests, &ads_notifs, &router_notifs);
-            ams_requests.clear()?;
+            ams_requests.close()?;
             ads_notifs.clear()?;
             router_notifs.clear()?;
             result
@@ -64,7 +64,8 @@ fn handle<R: Read>(
     router_notifs: &RouterNotificationDispatcher,
 ) -> crate::Result<()> {
     for result in reader.incoming() {
-        let Ok(frame) = result else { continue };
+        // The connection is broken, or the stream is out of step. Neither gets better by reading on.
+        let frame = result?;
 
         match frame.header().command() {
             AmsCommand::PortConnect => {

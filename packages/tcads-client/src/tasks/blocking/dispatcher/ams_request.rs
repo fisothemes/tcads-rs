@@ -1,6 +1,7 @@
 use super::AmsRequestDispatchKey;
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use tcads_core::AmsFrame;
 use tcads_core::InvokeId;
@@ -20,6 +21,8 @@ pub struct AmsRequestDispatcher {
     net_id: Mutex<VecDeque<Sender<AmsFrame>>>,
     /// Channel to the writer thread.
     write_tx: Sender<AmsFrame>,
+    /// Set once the reader has ended.
+    closed: AtomicBool,
 }
 
 impl AmsRequestDispatcher {
@@ -30,6 +33,7 @@ impl AmsRequestDispatcher {
             ads: Mutex::new(HashMap::new()),
             net_id: Mutex::new(VecDeque::new()),
             write_tx,
+            closed: AtomicBool::new(false),
         }
     }
 
@@ -79,16 +83,43 @@ impl AmsRequestDispatcher {
         Ok(())
     }
 
+    /// Clears all pending requests like [`clear`](Self::clear), and refuses new ones.
+    ///
+    /// Called when the reader ends. After that nothing is left to complete a request, so a new one
+    /// would never be answered. [`dispatch`](Self::dispatch) returns
+    /// [`Error::Disconnected`](crate::Error::Disconnected) from then on.
+    pub fn close(&self) -> crate::Result<()> {
+        // Set before clearing. A request that `register` adds at the same time is either cleared
+        // here, or sees this and is refused.
+        self.closed.store(true, Ordering::SeqCst);
+        self.clear()
+    }
+
+    /// Returns [`Error::Disconnected`](crate::Error::Disconnected) once closed. Must be called
+    /// with the lock held that the request is added under.
+    fn check_open(&self) -> crate::Result<()> {
+        match self.closed.load(Ordering::SeqCst) {
+            true => Err(crate::Error::Disconnected),
+            false => Ok(()),
+        }
+    }
+
     fn register(&self, key: AmsRequestDispatchKey, sender: Sender<AmsFrame>) -> crate::Result<()> {
         match key {
             AmsRequestDispatchKey::AdsCommand(id) => {
-                self.ads.lock()?.insert(id, sender);
+                let mut ads = self.ads.lock()?;
+                self.check_open()?;
+                ads.insert(id, sender);
             }
             AmsRequestDispatchKey::PortConnect => {
-                self.port_connect.lock()?.push_back(sender);
+                let mut port_connect = self.port_connect.lock()?;
+                self.check_open()?;
+                port_connect.push_back(sender);
             }
             AmsRequestDispatchKey::GetLocalNetId => {
-                self.net_id.lock()?.push_back(sender);
+                let mut net_id = self.net_id.lock()?;
+                self.check_open()?;
+                net_id.push_back(sender);
             }
         }
         Ok(())
