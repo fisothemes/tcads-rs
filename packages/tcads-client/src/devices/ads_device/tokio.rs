@@ -492,6 +492,8 @@ impl AdsDevice {
         device_state: DeviceState,
         data: impl Into<Vec<u8>>,
     ) -> crate::Result<()> {
+        let data = data.into();
+        super::check_data_len(data.len())?;
         let invoke_id = self.next_invoke_id();
 
         let frame = AdsWriteControlRequestOwned::with_data(
@@ -523,6 +525,7 @@ impl AdsDevice {
         index_offset: IndexOffset,
         length: u32,
     ) -> crate::Result<Vec<u8>> {
+        super::check_data_len(length as usize)?;
         let invoke_id = self.next_invoke_id();
 
         let frame = AdsReadRequest::new(
@@ -554,6 +557,8 @@ impl AdsDevice {
         index_offset: IndexOffset,
         data: impl Into<Vec<u8>>,
     ) -> crate::Result<()> {
+        let data = data.into();
+        super::check_data_len(data.len())?;
         let invoke_id = self.next_invoke_id();
 
         let frame = AdsWriteRequestOwned::new(
@@ -588,6 +593,8 @@ impl AdsDevice {
         read_length: u32,
         write_data: impl Into<Vec<u8>>,
     ) -> crate::Result<Vec<u8>> {
+        let write_data = write_data.into();
+        super::check_data_len(write_data.len())?;
         let invoke_id = self.next_invoke_id();
 
         let frame = AdsReadWriteRequestOwned::new(
@@ -841,16 +848,16 @@ impl AdsDevice {
             return Ok(SumReadResponseOwned::new(vec![], requests.len()));
         }
 
-        let mut expected_data_len = 0;
+        let mut expected_data_len = 0u64;
         let mut buf = Vec::with_capacity(n as usize * SumReadRequest::LENGTH);
 
         for req in requests {
             let req = req.borrow();
             req.write_to(&mut buf);
-            expected_data_len += req.length();
+            expected_data_len += u64::from(req.length());
         }
 
-        let read_len = (n * 8) + expected_data_len;
+        let read_len = super::sum_read_len(n as usize, expected_data_len)?;
         let resp = self
             .read_write(
                 target,
@@ -931,7 +938,7 @@ impl AdsDevice {
         }
 
         let total_header_len = n * SumReadWriteRequest::HEADER_LENGTH;
-        let mut expected_read_data_len = 0;
+        let mut expected_read_data_len = 0u64;
 
         let mut buf = vec![0u8; total_header_len];
 
@@ -942,10 +949,10 @@ impl AdsDevice {
 
             buf.extend_from_slice(req.write_data());
 
-            expected_read_data_len += req.read_length();
+            expected_read_data_len += u64::from(req.read_length());
         }
 
-        let read_len = (n as u32 * 8) + expected_read_data_len;
+        let read_len = super::sum_read_len(n, expected_read_data_len)?;
         let resp = self
             .read_write(
                 target,

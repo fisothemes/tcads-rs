@@ -3,14 +3,45 @@ use indexmap::IndexSet;
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 use tcads_core::{
-    AdsError, AdsSymbolInfo, AdsTypeInfo, IndexGroup, IndexOffset, SumReadWriteRequest,
-    SumReadWriteResponseOwned, SymbolHandle,
+    AdsError, AdsReturnCode, AdsSymbolInfo, AdsTypeInfo, IndexGroup, IndexOffset,
+    SumReadWriteRequest, SumReadWriteResponseOwned, SymbolHandle,
 };
 
 /// The maximum number of levels the type-closure batch fetch loop will run
 /// before giving up (a corrupted or pathologically deep type table). Shared
 /// so both runtimes use the same bound.
 pub const MAX_FETCH_LEVELS: usize = 128;
+
+/// How many bytes to ask for each symbol entry. Most need less than 300.
+pub const SYMBOL_INFO_LEN: u32 = 1024;
+
+/// How many bytes to ask for each type entry. Only large function blocks need more.
+pub const TYPE_INFO_LEN: u32 = 4096;
+
+/// How many bytes to ask for an entry that did not fit.
+pub const MAX_ENTRY_LEN: u32 = 1024 * 1024;
+
+/// How many bytes to ask for in one request. The PLC reserves memory for all of it, and refuses a
+/// request for about 32 MiB.
+const MAX_BATCH_LEN: u32 = 8 * 1024 * 1024;
+
+/// How many entries of `length` bytes to ask for in one request.
+pub const fn entries_per_batch(length: u32) -> usize {
+    (MAX_BATCH_LEN / length) as usize
+}
+
+/// Whether an entry did not fit in the length that was asked for.
+///
+/// The PLC answers with an error for a type, but with the first part of the entry for a symbol. An
+/// entry starts with its own length.
+pub fn is_cut_short(answer: &Result<&[u8], AdsReturnCode>) -> bool {
+    match answer {
+        Ok(entry) => entry
+            .first_chunk()
+            .is_some_and(|len| u32::from_le_bytes(*len) as usize > entry.len()),
+        Err(code) => *code == AdsReturnCode::AdsErrDeviceInvalidSize,
+    }
+}
 
 /// A type-erased closure that serializes its captured value directly into a
 /// caller-provided buffer, given the PLC type metadata and cache needed to do

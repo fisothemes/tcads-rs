@@ -1,7 +1,10 @@
 use crate::ams::{AmsCommand, AmsTcpHeader};
 
-/// Maximum allowed AMS frame/packet size (4MB) to prevent allocation attacks.
-pub const AMS_FRAME_MAX_LEN: usize = 4 * 1024 * 1024;
+/// Maximum allowed AMS frame/packet size (64 MiB) to prevent allocation attacks.
+///
+/// TwinCAT's router passes on messages of this size. A PLC may refuse a smaller one, with
+/// [`AdsErrDeviceNoMemory`](crate::AdsReturnCode::AdsErrDeviceNoMemory).
+pub const AMS_FRAME_MAX_LEN: usize = 64 * 1024 * 1024;
 
 /// A single AMS frame/packet consisting of a header and a payload.
 ///

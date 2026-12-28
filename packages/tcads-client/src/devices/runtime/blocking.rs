@@ -12,7 +12,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 use tcads_core::{
-    AdsError, AdsNotificationAttrib, AdsNotificationHandle, AdsSymbolInfo,
+    AdsError, AdsNotificationAttrib, AdsNotificationHandle, AdsReturnCode, AdsSymbolInfo,
     AdsSymbolInfoIteratorOwned, AdsSymbolUploadInfo, AdsSymbolUploadInfoV3, AdsTransMode,
     AdsTypeInfo, AdsTypeInfoIteratorOwned, AmsAddr, AmsPort, IndexGroup, IndexOffset,
     SumReadRequest, SumReadWriteRequest, SumWriteRequest, SymbolHandle,
@@ -897,6 +897,42 @@ impl AdsRuntime {
         Ok(())
     }
 
+    /// Fetches the symbol or type entries of `names`, in order.
+    ///
+    /// Asks for `length` bytes for each entry, and then for more for the ones that did not fit.
+    fn fetch_entries(
+        &self,
+        index_group: IndexGroup,
+        names: &[&str],
+        length: u32,
+    ) -> crate::Result<Vec<Result<Vec<u8>, AdsReturnCode>>> {
+        let mut entries = vec![Ok(Vec::new()); names.len()];
+        let mut remaining: Vec<usize> = (0..names.len()).collect();
+
+        for length in [length, multi::MAX_ENTRY_LEN] {
+            let mut too_long = Vec::new();
+
+            for batch in remaining.chunks(multi::entries_per_batch(length)) {
+                let requests = batch.iter().map(|&i| {
+                    let name = names[i].as_bytes();
+                    SumReadWriteRequest::new(index_group, IndexOffset::ZERO, length, name)
+                });
+                let answers = self.device.read_write_multi(self.target, requests)?;
+
+                for (&i, answer) in batch.iter().zip(answers.iter()) {
+                    if multi::is_cut_short(&answer) {
+                        too_long.push(i);
+                    }
+                    entries[i] = answer.map(<[u8]>::to_vec);
+                }
+            }
+
+            remaining = too_long;
+        }
+
+        Ok(entries)
+    }
+
     /// Fetches the metadata for a specific Symbol by its instance path (e.g. `"MAIN.nCount"`).
     pub fn get_symbol_info(&self, name: impl AsRef<str>) -> crate::Result<AdsSymbolInfo> {
         let bytes = self.device.read_write(
@@ -910,8 +946,9 @@ impl AdsRuntime {
         Ok(AdsSymbolInfo::try_from(bytes.as_ref())?)
     }
 
-    /// Fetches metadata for multiple TwinCAT symbols by their instance paths in
-    /// a single network transaction.
+    /// Fetches metadata for multiple TwinCAT symbols by their instance paths.
+    ///
+    /// This takes one network transaction, or a few if there are very many symbols.
     pub fn get_multi_symbol_infos<'a, I, S>(
         &self,
         names: I,
@@ -921,26 +958,16 @@ impl AdsRuntime {
         I::IntoIter: ExactSizeIterator,
         S: AsRef<str> + 'a + ?Sized,
     {
-        let reqs = names.into_iter().map(|name| {
-            SumReadWriteRequest::new(
-                IndexGroup::SYMBOL_INFO_BY_NAME_EX,
-                IndexOffset::ZERO,
-                1_048_576, // assumed max size of a single entry, router will return the actual size
-                name.as_ref().as_bytes(),
-            )
-        });
+        let names: Vec<&str> = names.into_iter().map(AsRef::as_ref).collect();
+        let entries = self.fetch_entries(
+            IndexGroup::SYMBOL_INFO_BY_NAME_EX,
+            &names,
+            multi::SYMBOL_INFO_LEN,
+        )?;
 
-        let resp = self.device.read_write_multi(self.target, reqs)?;
-
-        let results = resp
+        Ok(entries
             .into_iter()
-            .map(|res| match res {
-                Ok(chunk) => AdsSymbolInfo::try_from(chunk).map_err(crate::Error::from),
-                Err(err) => Err(crate::Error::from(err)),
-            })
-            .collect::<Vec<_>>();
-
-        Ok(results.into_iter())
+            .map(|entry| AdsSymbolInfo::try_from(entry?.as_slice()).map_err(crate::Error::from)))
     }
 
     /// Downloads the entire Symbol dictionary from the PLC.
@@ -978,7 +1005,9 @@ impl AdsRuntime {
         Ok(AdsTypeInfo::try_from(bytes.as_ref())?)
     }
 
-    /// Fetches multiple Data Type definitions in a single network transaction.
+    /// Fetches multiple Data Type definitions.
+    ///
+    /// This takes one network transaction, or a few if there are very many or very large types.
     pub fn get_multi_type_infos<'a, I, S>(
         &self,
         names: I,
@@ -988,26 +1017,16 @@ impl AdsRuntime {
         I::IntoIter: ExactSizeIterator,
         S: AsRef<str> + 'a + ?Sized,
     {
-        let reqs = names.into_iter().map(|name| {
-            SumReadWriteRequest::new(
-                IndexGroup::DATA_TYPE_INFO_BY_NAME_EX,
-                IndexOffset::ZERO,
-                1_048_576, // assumed max size of a single entry, router will return the actual size
-                name.as_ref().as_bytes(),
-            )
-        });
+        let names: Vec<&str> = names.into_iter().map(AsRef::as_ref).collect();
+        let entries = self.fetch_entries(
+            IndexGroup::DATA_TYPE_INFO_BY_NAME_EX,
+            &names,
+            multi::TYPE_INFO_LEN,
+        )?;
 
-        let resp = self.device.read_write_multi(self.target, reqs)?;
-
-        let results = resp
+        Ok(entries
             .into_iter()
-            .map(|res| match res {
-                Ok(chunk) => AdsTypeInfo::try_from(chunk).map_err(crate::Error::from),
-                Err(err) => Err(crate::Error::from(err)),
-            })
-            .collect::<Vec<_>>();
-
-        Ok(results.into_iter())
+            .map(|entry| AdsTypeInfo::try_from(entry?.as_slice()).map_err(crate::Error::from)))
     }
 
     /// Downloads the entire Data Type dictionary from the PLC.

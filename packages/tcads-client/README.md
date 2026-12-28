@@ -464,7 +464,12 @@ Every fallible call returns `tcads_client::Result<T>`, an alias for
 `Result<T, tcads_client::Error>`. `Error` is `Clone`, holds `io::Error` behind an `Arc`, and
 carries through the protocol errors from `tcads-core` (`AdsReturnCode`, `AmsError`,
 `ProtocolError`) and the serialization errors from `tcads-serde`. The variants worth matching on by
-hand are `Disconnected`, `Timeout`, `HandleInvalidated`, `MethodNotFound`, and `MethodNotCallable`.
+hand are `Disconnected`, `Timeout`, `HandleInvalidated`, `MethodNotFound`, `MethodNotCallable`, and
+`TooLarge`.
+
+`TooLarge` means that a request does not fit in one message of 64 MiB. Nothing was sent, and the
+connection still works. The PLC can refuse a smaller request with `AdsErrDeviceNoMemory`. In both
+cases, split the request into smaller ones.
 
 ## Examples
 

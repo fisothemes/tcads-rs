@@ -35,6 +35,9 @@ pub enum Error {
     PoisonedLock,
     #[error("Invalid payload")]
     InvalidPayload,
+    /// A request, or the answer it asks for, does not fit in one message. Nothing was sent.
+    #[error("Too much data for one request: {size} bytes (max {max})")]
+    TooLarge { size: u64, max: u64 },
     #[error(transparent)]
     Serde(#[from] tcads_serde::Error),
     #[error("Handle for symbol '{0}' is no longer valid")]
