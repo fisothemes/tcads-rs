@@ -49,9 +49,11 @@ impl AmsRequestDispatcher {
     }
 
     /// Called by the reader task to complete a pending request.
+    ///
+    /// The response is ignored if its caller is gone, for example after a timeout.
     pub async fn complete(&self, key: AmsRequestDispatchKey, frame: AmsFrame) -> crate::Result<()> {
         if let Some(tx) = self.take(key).await {
-            tx.send(frame)?;
+            let _ = tx.send(frame);
         }
         Ok(())
     }
