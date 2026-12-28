@@ -156,8 +156,8 @@ impl AdsRuntime {
     /// The Symbol Version increments on a Login with download. An Online Change does not
     /// change it, confirmed by reading [`get_symbol_version`](Self::get_symbol_version)
     /// before and after an Online Change: the value was unchanged and no notification
-    /// fired. This lines up with what Online Change is for, preserving the existing
-    /// symbol layout for already-connected clients, so nothing here needs to invalidate.
+    /// fired. An Online Change can still change the type of a symbol, so do not rely on this
+    /// subscription to notice one. See [`read_value`](Self::read_value).
     ///
     /// A Reactivation tears down the underlying connection, which ends this subscription:
     /// the receiver's next call returns [`Err(Error::Disconnected)`](crate::Error::Disconnected)
@@ -392,12 +392,19 @@ impl AdsRuntime {
     /// TwinCAT pointer dereference syntax (`"MAIN.pValue^.nValue"`); reference
     /// (`REFERENCE TO`) symbols read as their base type automatically.
     ///
-    /// Whenever a symbol version changes, the PLC invalidates all handles; this returns
+    /// If the PLC has invalidated the handle, for example on a login with download, this returns
     /// [`Error::HandleInvalidated`](crate::Error::HandleInvalidated) after flushing
     /// the cache, and the caller decides whether to retry.
     ///
     /// See [`subscribe_symbol_version`](Self::subscribe_symbol_version) for more info on version
     /// changes.
+    ///
+    /// # Online changes
+    ///
+    /// An online change can change the type of a symbol without invalidating its handle. The PLC
+    /// then reports no error, and the value is decoded with the old, cached type. After an online
+    /// change that touches the types you use, call
+    /// [`invalidate_symbol_cache`](Self::invalidate_symbol_cache).
     pub async fn read_value<T>(&self, path: impl AsRef<str>) -> crate::Result<T>
     where
         T: serde::de::DeserializeOwned,
@@ -454,16 +461,24 @@ impl AdsRuntime {
     ///
     /// Unlike `read_value`/`write_value`, this subscription has no read/write
     /// call of its own that can fail with `AdsErrDeviceSymbolVersionInvalid`
-    /// when an online change invalidates the handle backing it: it's push,
+    /// when the PLC invalidates the handle backing it: it's push,
     /// not pull. Instead, the PLC pushes a single zero-length sample on this
     /// subscription to signal exactly that. [`ValueReceiver`] treats a
     /// zero-length sample as [`Error::HandleInvalidated`](crate::Error::HandleInvalidated),
     /// flushing the symbol cache the same as a failed `read_value`/`write_value`
-    /// call would. It does **not** auto-resubscribe: the online change may have
+    /// call would. It does **not** auto-resubscribe: the PLC program may have
     /// altered the symbol's type or size, so silently reinterpreting whatever
     /// arrives next under a possibly-changed layout would be worse than
     /// surfacing the problem. Call `subscribe_value` again once you've decided
     /// that's safe.
+    ///
+    /// # Online changes
+    ///
+    /// An online change can change the type of a symbol without invalidating its handle. The PLC
+    /// then reports no error, and the value is decoded with the old, cached type. After an online
+    /// change that touches the types you use, call
+    /// [`invalidate_symbol_cache`](Self::invalidate_symbol_cache)
+    /// and subscribe again.
     pub async fn subscribe_value<T>(
         &self,
         path: impl AsRef<str>,
@@ -877,8 +892,11 @@ impl AdsRuntime {
 
     /// Flushes the symbol cache: every cached handle, symbol entry, and type.
     ///
-    /// Call after a symbol-version notification or reconnect. Stale handles are
-    /// not released on the PLC; it already discarded them.
+    /// Call after a symbol-version notification, a reconnect, or an online change that touches the
+    /// types you use. Subscriptions keep the type they started with, so subscribe again as well.
+    ///
+    /// Handles are not released on the PLC. It has usually discarded them already, but a handle that
+    /// survived an online change stays open there.
     pub fn invalidate_symbol_cache(&self) {
         if let Some(cache) = self.symbols.get() {
             cache.clear();
@@ -1385,7 +1403,7 @@ where
     ///
     /// Returns [`Err(Error::Disconnected)`](crate::Error::Disconnected) when the subscription is
     /// cancelled or the connection is lost, or
-    /// [`Err(Error::HandleInvalidated)`](crate::Error::HandleInvalidated) if an online change
+    /// [`Err(Error::HandleInvalidated)`](crate::Error::HandleInvalidated) if the PLC
     /// invalidated the handle backing this subscription (see
     /// [`subscribe_value`](AdsRuntime::subscribe_value)'s doc comment).
     pub async fn recv(&mut self) -> crate::Result<AdsNotification<T>> {

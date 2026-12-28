@@ -108,7 +108,7 @@
 //!     for result in rx.iter().take(5) {
 //!         match result {
 //!             Ok(n) => println!("MAIN.nCount = {} at {}", n.value(), n.timestamp()),
-//!             // An online change invalidated the handle behind the subscription
+//!             // The PLC invalidated the handle behind the subscription
 //!             Err(Error::HandleInvalidated(path)) => break,
 //!             Err(err) => return Err(err.into()),
 //!         }
@@ -200,14 +200,19 @@
 //! whole type dictionary and symbol table in two bulk transfers, if you would rather pay that cost
 //! up front than have each first access pay its own.
 //!
-//! An online change bumps the PLC symbol version and invalidates every handle. A `read_value` or
+//! The PLC can invalidate handles, for example on a login with download. A `read_value` or
 //! `write_value` on a stale handle returns [`Error::HandleInvalidated`] and flushes the cache; call
 //! again and the symbol resolves fresh. A subscription has no failing call of its own, so the PLC
 //! pushes a zero-length sample instead, which surfaces as the same error. Subscriptions are not
 //! renewed automatically, because the type or the size may have changed. Decide that it is safe,
 //! then subscribe again.
 //!
-//! Stale handles need no release call: the PLC discarded them when it reloaded the symbol table.
+//! Invalid handles need no release call, because the PLC has already discarded them.
+//!
+//! An online change does not change the symbol version, and handles and subscriptions can survive
+//! it. So if it changes the type of a variable, you may get no error at all, and a wrong value,
+//! because the client still uses the type it cached. After an online change that touches the types
+//! you use, call `invalidate_symbol_cache` and subscribe again.
 
 pub mod devices;
 pub mod error;

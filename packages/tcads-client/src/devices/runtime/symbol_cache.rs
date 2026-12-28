@@ -13,6 +13,9 @@
 //! when [`AdsReturnCode::AdsErrDeviceSymbolVersionInvalid`](tcads_core::AdsReturnCode)
 //! is observed or a symbol-version notification fires. Stale handles need no
 //! release call: the PLC already discarded them when it reloaded the symbol table.
+//!
+//! An online change can change a type without either of these, so it goes unnoticed here. The user
+//! has to clear the cache.
 
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock, RwLockReadGuard};

@@ -564,8 +564,8 @@ impl AdsDevice {
     /// The receiver yields [`Err`] after [`delete_notification`](Self::delete_notification)
     /// is called, or when the router transitions to [`RouterState::Stop`] or [`RouterState::Removed`].
     ///
-    /// A sample without data means that the device ended the subscription, for example after an
-    /// online change. The receiver yields that sample, and then [`Err`].
+    /// A sample without data means that the device ended the subscription, for example because
+    /// its handle became invalid. The receiver yields that sample, and then [`Err`].
     ///
     /// # Note
     ///

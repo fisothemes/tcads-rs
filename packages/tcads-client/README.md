@@ -408,8 +408,7 @@ instances of one function block hold one type description between them.
 `preload` fetches the entire type dictionary and symbol table in two bulk transfers, if you would
 rather pay that cost up front than have each first access pay its own.
 
-An online change bumps the PLC symbol version and invalidates every handle. Two things happen when
-that lands:
+The PLC can invalidate handles, for example on a login with download. Two things happen then:
 
 - A `read_value` or `write_value` on a stale handle returns `Error::HandleInvalidated(path)` and
   flushes the cache. Call again and the symbol resolves fresh.
@@ -418,9 +417,18 @@ that lands:
   not resubscribe on your behalf, because the type or the size may have changed. Decide that it is
   safe, then call `subscribe_value` again.
 
-Use `subscribe_symbol_version` to see the change coming, or `invalidate_symbol_cache` to flush by
-hand after a reconnect. Stale handles need no release call: the PLC discarded them when it reloaded
-the symbol table.
+Use `subscribe_symbol_version` to notice a download, or `invalidate_symbol_cache` to flush by hand
+after a reconnect. Invalid handles need no release call, because the PLC has already discarded them.
+
+### Online changes
+
+An online change does not change the symbol version, and handles and subscriptions can survive it.
+So if it changes the **type** of a variable, you may get no error at all. The client still uses the
+type it cached, and gives you a wrong value. For example, a `UDINT` that became a `REAL` with the
+value `99.0` arrives as the `u32` `1120272384`.
+
+After an online change that touches the types you use, call `invalidate_symbol_cache` and subscribe
+again.
 
 ## Errors
 
