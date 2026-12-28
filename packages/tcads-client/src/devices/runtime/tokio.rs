@@ -1147,8 +1147,39 @@ impl AdsRuntime {
             }
         }
 
-        let info = self.get_symbol_info(path).await?;
+        // One request for both, because a network trip costs far more than anything else here.
+        let requests = multi::info_and_handle_requests(path);
+        let reply = self.device.read_write_multi(self.target, requests).await?;
+        let (info, handle) = multi::parse_info_and_handle(&reply);
 
+        let entry = match info {
+            Ok(info) => self.resolve_types(&cache, &info).await,
+            Err(e) => Err(e),
+        };
+        let (entry, handle) = match (entry, handle) {
+            (Ok(entry), Ok(handle)) => (entry, handle),
+            (Err(e), Ok(handle)) => {
+                let _ = self.release_handle(handle).await;
+                return Err(e);
+            }
+            (Err(e), Err(_)) | (Ok(_), Err(e)) => return Err(e),
+        };
+
+        cache.insert(Arc::from(path), entry.with_handle(handle))?;
+
+        let entry = cache
+            .get(path)?
+            .expect("just inserted, or raced with a concurrent insert of the same path");
+        Ok((cache, entry))
+    }
+
+    /// Resolves the metadata of a symbol, fetching the missing part of its type closure from the
+    /// PLC.
+    async fn resolve_types(
+        &self,
+        cache: &SymbolCache,
+        info: &AdsSymbolInfo,
+    ) -> crate::Result<SymbolEntry> {
         let mut entry = None;
         for _ in 0..=multi::MAX_FETCH_LEVELS {
             let missing = cache.missing_types(info.type_name())?;
@@ -1162,22 +1193,13 @@ impl AdsRuntime {
                 .collect::<Result<_, _>>()?;
             cache.insert_types(fetched)?;
         }
-        let entry = entry.ok_or_else(|| {
+        entry.ok_or_else(|| {
             crate::Error::Serde(tcads_serde::Error::Custom(format!(
                 "type closure of '{}' did not resolve within {} fetch levels",
                 info.type_name(),
                 multi::MAX_FETCH_LEVELS
             )))
-        })?;
-
-        let handle = self.get_handle_by_name(path).await?;
-
-        cache.insert(Arc::from(path), entry.with_handle(handle))?;
-
-        let entry = cache
-            .get(path)?
-            .expect("just inserted, or raced with a concurrent insert of the same path");
-        Ok((cache, entry))
+        })
     }
 
     /// Resolves multiple symbols in a batched manner to prevent O(N) network

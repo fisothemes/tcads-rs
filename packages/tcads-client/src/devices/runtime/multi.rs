@@ -2,7 +2,10 @@ use super::symbol_cache::{SymbolCache, SymbolEntry};
 use indexmap::IndexSet;
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
-use tcads_core::{AdsSymbolInfo, AdsTypeInfo, SymbolHandle};
+use tcads_core::{
+    AdsError, AdsSymbolInfo, AdsTypeInfo, IndexGroup, IndexOffset, SumReadWriteRequest,
+    SumReadWriteResponseOwned, SymbolHandle,
+};
 
 /// The maximum number of levels the type-closure batch fetch loop will run
 /// before giving up (a corrupted or pathologically deep type table). Shared
@@ -34,6 +37,54 @@ pub struct Resolved {
     pub size: usize,
     pub type_info: Arc<AdsTypeInfo>,
     pub requires_rmw: bool,
+}
+
+/// The two halves of a sum request that fetches a symbol's info and a handle for it. See
+/// [`parse_info_and_handle`] for the reply.
+pub fn info_and_handle_requests(path: &str) -> [SumReadWriteRequest<'_>; 2] {
+    [
+        SumReadWriteRequest::new(
+            IndexGroup::SYMBOL_INFO_BY_NAME_EX,
+            IndexOffset::ZERO,
+            1_048_576, // assumed max size of a single entry, router will return the actual size
+            path.as_bytes(),
+        ),
+        SumReadWriteRequest::new(
+            IndexGroup::SYMBOL_HANDLE_BY_NAME,
+            IndexOffset::ZERO,
+            SymbolHandle::LENGTH as u32,
+            path.as_bytes(),
+        ),
+    ]
+}
+
+/// Parses the reply to [`info_and_handle_requests`].
+///
+/// The results are separate, because one can fail without the other. If only the handle arrived,
+/// the caller has to release it.
+pub fn parse_info_and_handle(
+    reply: &SumReadWriteResponseOwned,
+) -> (crate::Result<AdsSymbolInfo>, crate::Result<SymbolHandle>) {
+    let mut items = reply.iter();
+    let mut next = || match items.next() {
+        Some(item) => item.map_err(crate::Error::from),
+        None => Err(crate::Error::from(AdsError::UnexpectedDataLength {
+            expected: 2,
+            got: 0,
+        })),
+    };
+
+    let info = next().and_then(|data| Ok(AdsSymbolInfo::try_from(data)?));
+    let handle = next().and_then(|data| {
+        let bytes = data
+            .try_into()
+            .map_err(|_| AdsError::UnexpectedDataLength {
+                expected: SymbolHandle::LENGTH,
+                got: data.len(),
+            })?;
+        Ok(SymbolHandle::from_bytes(bytes))
+    });
+    (info, handle)
 }
 
 /// Splits `paths` into the set that needs fresh symbol info and a handle
