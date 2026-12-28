@@ -3,7 +3,7 @@
 //! A [`SymbolCache`] holds everything needed to read or write a symbol by its
 //! instance path: its resolved [`AdsTypeInfo`], its size, whether writes require
 //! a read-modify-write cycle, and (once acquired) its [`SymbolHandle`]. Type
-//! metadata is shared through an inner [`AdsTypeCache`] so that a thousand
+//! metadata is resolved once per type and shared, so that a thousand
 //! symbols of the same function block type reference one type description.
 //!
 //! Each [`SymbolEntry`] also caches RPC method handles resolved on that
@@ -88,12 +88,24 @@ impl SymbolEntry {
     }
 }
 
+/// The part of a [`SymbolEntry`] that is the same for every symbol of one type.
+#[derive(Debug, Clone)]
+struct ResolvedType {
+    info: Arc<AdsTypeInfo>,
+    requires_rmw: bool,
+}
+
 /// Cache mapping symbol instance paths to [`SymbolEntry`]s, backed by a shared
 /// [`AdsTypeCache`] for type metadata.
 #[derive(Debug)]
 pub struct SymbolCache {
     entries: RwLock<HashMap<Arc<str>, Arc<RwLock<SymbolEntry>>>>,
     types: RwLock<AdsTypeCache>,
+    /// Types that at least one symbol was resolved with, by name.
+    ///
+    /// Only lock this while holding `types`. Otherwise a type resolved just before a
+    /// [`clear`](Self::clear) could be stored just after it, and outlive the flush.
+    resolved: RwLock<HashMap<String, ResolvedType>>,
 }
 
 impl SymbolCache {
@@ -102,6 +114,7 @@ impl SymbolCache {
         Self {
             entries: RwLock::new(HashMap::new()),
             types: RwLock::new(AdsTypeCache::new(ptr_size)),
+            resolved: RwLock::new(HashMap::new()),
         }
     }
 
@@ -165,6 +178,9 @@ impl SymbolCache {
         }
         if let Ok(mut types) = self.types.write() {
             types.clear();
+            if let Ok(mut resolved) = self.resolved.write() {
+                resolved.clear();
+            }
         }
     }
 
@@ -192,9 +208,11 @@ impl SymbolCache {
         })
     }
 
-    /// Resolves the metadata half of an entry from the type table: clones the
-    /// type out as an [`Arc`] and computes
-    /// [`requires_read_modify_write`](resolvers::requires_read_modify_write).
+    /// Resolves the metadata half of an entry from the type table: the type description,
+    /// and whether it
+    /// [requires a read-modify-write cycle](resolvers::requires_read_modify_write).
+    ///
+    /// Both are worked out once per type. Every entry of the same type shares the result.
     ///
     /// Returns [`tcads_serde::Error::TypeNotFound`] (wrapped in
     /// [`Error::Serde`](crate::Error::Serde)) if `type_name` or any nested type
@@ -202,12 +220,30 @@ impl SymbolCache {
     /// [`missing_types`](Self::missing_types) and [`insert_types`](Self::insert_types),
     /// and call this again.
     pub fn resolve_entry(&self, type_name: &str, size: u32) -> crate::Result<SymbolEntry> {
+        // Held until the end, see `resolved`.
         let types = self.types()?;
-        let info = types
-            .get_type_info(type_name)
-            .ok_or_else(|| tcads_serde::Error::TypeNotFound(type_name.to_string()))?;
-        let requires_rmw = resolvers::requires_read_modify_write(info, &*types)?;
-        Ok(SymbolEntry::new(Arc::new(info.clone()), size, requires_rmw))
+
+        let known = self.resolved.read()?.get(type_name).cloned();
+        let resolved = match known {
+            Some(resolved) => resolved,
+            None => {
+                let info = types
+                    .get_type_info(type_name)
+                    .ok_or_else(|| tcads_serde::Error::TypeNotFound(type_name.to_string()))?;
+                let resolved = ResolvedType {
+                    info: Arc::new(info.clone()),
+                    requires_rmw: resolvers::requires_read_modify_write(info, &*types)?,
+                };
+                // If another thread was faster, use its copy.
+                self.resolved
+                    .write()?
+                    .entry(type_name.to_string())
+                    .or_insert(resolved)
+                    .clone()
+            }
+        };
+
+        Ok(SymbolEntry::new(resolved.info, size, resolved.requires_rmw))
     }
 
     /// Read guard over the shared type table.
