@@ -1,9 +1,9 @@
 use super::access::{
     AdsArrayAccess, AdsEnumAccess, AdsMapAccess, AdsRpcFieldAccess, AdsStructAccess,
 };
-use crate::resolvers::{ResolvedField, resolve_alias, resolve_fields};
+use crate::resolvers::{ResolvedField, resolve_alias, resolve_fields, resolve_number_type};
 use crate::validators::{validate_exact_size, validate_type_category, validate_type_id};
-use crate::{Integer, Number, TypeProvider};
+use crate::{Float, Integer, Number, SignedInteger, TypeProvider, UnsignedInteger};
 use serde::de::{Deserializer, Visitor};
 use std::borrow::Cow;
 use std::rc::Rc;
@@ -97,25 +97,7 @@ impl<'de, P: TypeProvider> AdsDeserializer<'de, P> {
         let ptr_size = self.provider.get_platform_ptr_size();
         let type_info = resolve_alias(self.type_info, self.provider, ptr_size)?;
 
-        let type_id = match AdsTypeCategory::determine(type_info, ptr_size) {
-            AdsTypeCategory::Pointer | AdsTypeCategory::Reference | AdsTypeCategory::Interface => {
-                match ptr_size {
-                    2 => AdsTypeId::UInt16,
-                    4 => AdsTypeId::UInt32,
-                    8 => AdsTypeId::UInt64,
-                    n => {
-                        return Err(crate::Error::TypeMismatch {
-                            expected: format!(
-                                "a 4- or 8-byte pointer, but the platform uses {n}-byte pointers"
-                            ),
-                        });
-                    }
-                }
-            }
-            _ => type_info.type_id(),
-        };
-
-        Ok(match type_id {
+        Ok(match resolve_number_type(type_info, ptr_size)? {
             AdsTypeId::Int8 => Number::from(i8::from_le_bytes(Self::read_bytes(self.input)?)),
             AdsTypeId::Int16 => Number::from(i16::from_le_bytes(Self::read_bytes(self.input)?)),
             AdsTypeId::Int32 => Number::from(i32::from_le_bytes(Self::read_bytes(self.input)?)),
@@ -135,6 +117,38 @@ impl<'de, P: TypeProvider> AdsDeserializer<'de, P> {
                 });
             }
         })
+    }
+
+    /// Passes the number on to `visitor`, in the width that the PLC stores it in.
+    fn visit_number<V>(self, visitor: V) -> Result<V::Value, crate::Error>
+    where
+        V: Visitor<'de>,
+    {
+        match self.read_number()? {
+            Number::Integer(Integer::Signed(n)) => match n {
+                SignedInteger::SInt(n) => visitor.visit_i8(n),
+                SignedInteger::Int(n) => visitor.visit_i16(n),
+                SignedInteger::DInt(n) => visitor.visit_i32(n),
+                SignedInteger::LInt(n) => visitor.visit_i64(n),
+            },
+            Number::Integer(Integer::Unsigned(n)) => match n {
+                UnsignedInteger::Byte(n) => visitor.visit_u8(n),
+                UnsignedInteger::UInt(n) => visitor.visit_u16(n),
+                UnsignedInteger::UDInt(n) => visitor.visit_u32(n),
+                UnsignedInteger::ULInt(n) => visitor.visit_u64(n),
+            },
+            Number::Float(Float::Real(n)) => visitor.visit_f32(n),
+            Number::Float(Float::LReal(n)) => visitor.visit_f64(n),
+        }
+    }
+
+    /// Returns the name of the enum variant in the input, if the enum has one for it.
+    fn enum_variant(&self, type_info: &'de AdsTypeInfo) -> Option<&'de str> {
+        type_info
+            .enum_infos()
+            .iter()
+            .find(|e| e.value() == self.input)
+            .map(|e| e.name())
     }
 }
 
@@ -163,28 +177,17 @@ impl<'de, P: TypeProvider> Deserializer<'de> for AdsDeserializer<'de, P> {
             AdsTypeCategory::Primitive | AdsTypeCategory::SubRange | AdsTypeCategory::Bitset => {
                 match type_info.type_id() {
                     AdsTypeId::Bit => self.deserialize_bool(visitor),
-                    AdsTypeId::Int8 => self.deserialize_i8(visitor),
-                    AdsTypeId::Int16 => self.deserialize_i16(visitor),
-                    AdsTypeId::Int32 => self.deserialize_i32(visitor),
-                    AdsTypeId::Int64 => self.deserialize_i64(visitor),
-                    AdsTypeId::UInt8 => self.deserialize_u8(visitor),
-                    AdsTypeId::UInt16 => self.deserialize_u16(visitor),
-                    AdsTypeId::UInt32 => self.deserialize_u32(visitor),
-                    AdsTypeId::UInt64 => self.deserialize_u64(visitor),
-                    AdsTypeId::Real32 => self.deserialize_f32(visitor),
-                    AdsTypeId::Real64 => self.deserialize_f64(visitor),
-                    other => Err(crate::Error::UnsupportedType(other)),
+                    _ => self.visit_number(visitor),
                 }
             }
             AdsTypeCategory::String => self.deserialize_string(visitor),
-            AdsTypeCategory::Enum => self.deserialize_enum("", &[], visitor),
+            AdsTypeCategory::Enum => match self.enum_variant(type_info) {
+                Some(name) => visitor.visit_enum(AdsEnumAccess::new(name)),
+                // The PLC can hold any number here, for example if it never set the variable.
+                None => self.visit_number(visitor),
+            },
             AdsTypeCategory::Pointer | AdsTypeCategory::Reference | AdsTypeCategory::Interface => {
-                match pointer_size {
-                    2 => self.deserialize_u16(visitor),
-                    4 => self.deserialize_u32(visitor),
-                    8 => self.deserialize_u64(visitor),
-                    other => Err(crate::Error::InvalidByteLength(other as usize)),
-                }
+                self.visit_number(visitor)
             }
             AdsTypeCategory::Alias => {
                 let target = resolve_alias(type_info, self.provider, pointer_size)?;
@@ -520,13 +523,7 @@ impl<'de, P: TypeProvider> Deserializer<'de> for AdsDeserializer<'de, P> {
         validate_type_category(type_info, &[AdsTypeCategory::Enum], ptr_size)?;
         validate_exact_size(self.input, type_info.size() as usize)?;
 
-        let variant_name = type_info
-            .enum_infos()
-            .iter()
-            .find(|e| e.value() == self.input)
-            .map(|e| e.name());
-
-        match variant_name {
+        match self.enum_variant(type_info) {
             Some(name) => visitor.visit_enum(AdsEnumAccess::new(name)),
             None => {
                 let discriminant =

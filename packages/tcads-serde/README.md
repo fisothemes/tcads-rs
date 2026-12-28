@@ -145,6 +145,11 @@ PLC enums carry no payload, so only unit variants are supported. `State::Idle` m
 directly to the matching PLC enum member by name. Serializing or deserializing a variant
 with data (`Faulted(String)`) returns an error rather than silently dropping the payload.
 
+A PLC variable can hold a number that has no name in its enum. This happens, for example, when the
+enum has no member for `0` and the PLC program never sets the variable. A Rust enum can't represent
+that, so reading it returns an error. `Value` gives you the plain number instead, and you can also
+read the variable as an integer, such as `i16`.
+
 > [!NOTE]
 > `Option<T>` has the same restriction in the other direction: PLC memory has no
 > representation for "no value," so `None` fails to serialize rather than being written as

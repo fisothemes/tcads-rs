@@ -4,7 +4,7 @@ use super::access::{
 };
 use crate::Number;
 use crate::TypeProvider;
-use crate::resolvers::{ResolvedField, resolve_alias, resolve_fields};
+use crate::resolvers::{ResolvedField, resolve_alias, resolve_fields, resolve_number_type};
 use crate::validators::{validate_exact_size, validate_type_category, validate_type_id};
 use serde::Serialize;
 use serde::ser::{Impossible, Serializer};
@@ -142,25 +142,7 @@ impl<'ser, P: TypeProvider> AdsSerializer<'ser, P> {
         let type_info = resolve_alias(self.type_info, self.provider, ptr_size)?;
         let number = number.into();
 
-        let type_id = match AdsTypeCategory::determine(type_info, ptr_size) {
-            AdsTypeCategory::Pointer | AdsTypeCategory::Reference | AdsTypeCategory::Interface => {
-                match ptr_size {
-                    2 => AdsTypeId::UInt16,
-                    4 => AdsTypeId::UInt32,
-                    8 => AdsTypeId::UInt64,
-                    n => {
-                        return Err(crate::Error::TypeMismatch {
-                            expected: format!(
-                                "a 4- or 8-byte pointer, but the platform uses {n}-byte pointers"
-                            ),
-                        });
-                    }
-                }
-            }
-            _ => type_info.type_id(),
-        };
-
-        match type_id {
+        match resolve_number_type(type_info, ptr_size)? {
             AdsTypeId::Int8 => Self::write_bytes(self.output, i8::try_from(number)?.to_le_bytes()),
             AdsTypeId::Int16 => {
                 Self::write_bytes(self.output, i16::try_from(number)?.to_le_bytes())

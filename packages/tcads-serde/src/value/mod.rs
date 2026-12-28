@@ -28,6 +28,8 @@ pub enum Value {
     /// to preserve the PLC's internal memory declaration order.
     Struct(IndexMap<String, Value>),
     /// A TwinCAT `ENUM` variant, represented by its string name.
+    ///
+    /// A value that has no name in the enum is a [`Number`](Self::Number) instead.
     Enum(String),
 }
 

@@ -214,6 +214,38 @@ pub fn missing_types(type_info: &AdsTypeInfo, provider: &impl TypeProvider) -> V
     missing
 }
 
+/// Returns the type a value is stored as, for a type that holds a number.
+///
+/// Usually this is the type's own [`AdsTypeId`]. Pointers, references, interfaces and the
+/// pointer-sized integers (`UXINT`, `XWORD` and `XINT`) have no number type there, so it follows
+/// from the pointer size of the platform. `type_info` must not be an alias.
+pub fn resolve_number_type(
+    type_info: &AdsTypeInfo,
+    platform_ptr_size: u8,
+) -> Result<AdsTypeId, crate::Error> {
+    let is_pointer_sized = match AdsTypeCategory::determine(type_info, platform_ptr_size) {
+        AdsTypeCategory::Pointer | AdsTypeCategory::Reference | AdsTypeCategory::Interface => true,
+        AdsTypeCategory::Primitive => type_info.type_id() == AdsTypeId::BigType,
+        _ => false,
+    };
+    if !is_pointer_sized {
+        return Ok(type_info.type_id());
+    }
+
+    let is_signed = matches!(type_info.name(), "XINT" | "__XINT");
+    match (platform_ptr_size, is_signed) {
+        (2, false) => Ok(AdsTypeId::UInt16),
+        (4, false) => Ok(AdsTypeId::UInt32),
+        (8, false) => Ok(AdsTypeId::UInt64),
+        (2, true) => Ok(AdsTypeId::Int16),
+        (4, true) => Ok(AdsTypeId::Int32),
+        (8, true) => Ok(AdsTypeId::Int64),
+        (n, _) => Err(crate::Error::TypeMismatch {
+            expected: format!("a 4- or 8-byte pointer, but the platform uses {n}-byte pointers"),
+        }),
+    }
+}
+
 /// A struct/union field whose type has already been resolved (aliases unwound)
 /// via the [`TypeProvider`], carrying its byte offset and size within the
 /// struct.
