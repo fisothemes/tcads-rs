@@ -33,9 +33,9 @@ use crate::ads::symbol::error::AdsTypeInfoError;
 pub struct AdsEnumInfo {
     name: String,
     value: Vec<u8>,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(default)]
     comment: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     attributes: Vec<AdsAttribute>,
 }
 

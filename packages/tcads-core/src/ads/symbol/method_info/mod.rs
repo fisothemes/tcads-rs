@@ -36,13 +36,13 @@ pub struct AdsMethodInfo {
     vtable_index: u32,
     flags: AdsMethodFlags,
     name: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(default)]
     comment: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     return_type: Option<AdsMethodReturnTypeInfo>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     parameters: Vec<AdsMethodParamInfo>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     attributes: Vec<AdsAttribute>,
 }
 

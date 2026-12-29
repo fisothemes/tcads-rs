@@ -30,21 +30,20 @@ pub struct AdsSymbolInfo {
     index_offset: IndexOffset,
     size: u32,
     data_type_id: AdsTypeId,
-    #[serde(skip_serializing)]
     flags: AdsSymbolFlags,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     extended_flags: Option<AdsSymbol2Flags>,
     name: String,
     type_name: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(default)]
     comment: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     guid: Option<Guid>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     attributes: Vec<AdsAttribute>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     refactor_infos: Vec<AdsRefactorInfo>,
-    #[serde(skip)]
+    #[serde(default)]
     reserved: usize,
 }
 

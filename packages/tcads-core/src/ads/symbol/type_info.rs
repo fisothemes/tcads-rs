@@ -41,28 +41,27 @@ pub struct AdsTypeInfo {
     type_hash_value: u32,
     size: u32,
     type_id: AdsTypeId,
-    #[serde(skip_serializing)]
     flags: AdsTypeFlags,
     name: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(default)]
     type_name: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(default)]
     comment: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     array_infos: Vec<AdsArrayInfo>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     field_infos: Vec<AdsFieldInfo>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     guid: Option<Guid>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     method_infos: Vec<AdsMethodInfo>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     attributes: Vec<AdsAttribute>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     enum_infos: Vec<AdsEnumInfo>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     refactor_infos: Vec<AdsRefactorInfo>,
-    #[serde(skip)]
+    #[serde(default)]
     reserved: usize,
 }
 

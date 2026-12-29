@@ -30,9 +30,9 @@ pub struct AdsMethodParamInfo {
     length_is_param: u16,
     name: String,
     type_name: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(default)]
     comment: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     attributes: Vec<AdsAttribute>,
 }
 

@@ -29,16 +29,15 @@ pub struct AdsFieldInfo {
     size: u32,
     offset: u32,
     type_id: AdsTypeId,
-    #[serde(skip_serializing)]
     flags: AdsTypeFlags,
     name: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(default)]
     type_name: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(default)]
     comment: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     guid: Option<Guid>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     attributes: Vec<AdsAttribute>,
 }
 

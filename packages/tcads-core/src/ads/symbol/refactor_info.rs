@@ -23,7 +23,7 @@ pub struct AdsRefactorInfo {
     /// Refactor version counter, extracted from bits masked by `0x01111111`.
     refactor_count: u32,
     next_refactor_info: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     name: Option<String>,
 }
 
