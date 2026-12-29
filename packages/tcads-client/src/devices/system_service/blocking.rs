@@ -361,7 +361,7 @@ impl AdsSystemService {
         path_type: AdsFilePathType,
         flags: AdsFileFlags,
     ) -> crate::Result<AdsFileHandle> {
-        let offset = IndexOffset::new(((path_type.as_u16() as u32) << 16) | flags.as_raw());
+        let offset = shared::open_offset(&[path.as_ref()], path_type, flags);
 
         let data = self.device.read_write(
             self.target,
@@ -469,7 +469,7 @@ impl AdsSystemService {
         path: impl AsRef<str>,
         path_type: AdsFilePathType,
     ) -> crate::Result<()> {
-        let offset = IndexOffset::new((path_type.as_u16() as u32) << 16);
+        let offset = shared::open_offset(&[path.as_ref()], path_type, AdsFileFlags::empty());
 
         self.device.read_write(
             self.target,
@@ -488,12 +488,14 @@ impl AdsSystemService {
         to: impl AsRef<str>,
         path_type: AdsFilePathType,
     ) -> crate::Result<()> {
-        let data = shared::build_rename_or_copy_request(from.as_ref(), to.as_ref())?;
+        let (from, to) = (from.as_ref(), to.as_ref());
+        let offset = shared::open_offset(&[from, to], path_type, AdsFileFlags::empty());
+        let data = shared::build_rename_or_copy_request(from, to)?;
 
         self.device.read_write(
             self.target,
             IndexGroup::SYSTEM_SERVICE_FRENAME,
-            IndexOffset::new(path_type.as_u16() as u32),
+            offset,
             0,
             data,
         )?;
@@ -507,12 +509,14 @@ impl AdsSystemService {
         to: impl AsRef<str>,
         path_type: AdsFilePathType,
     ) -> crate::Result<()> {
-        let data = shared::build_rename_or_copy_request(from.as_ref(), to.as_ref())?;
+        let (from, to) = (from.as_ref(), to.as_ref());
+        let offset = shared::open_offset(&[from, to], path_type, AdsFileFlags::empty());
+        let data = shared::build_rename_or_copy_request(from, to)?;
 
         self.device.read_write(
             self.target,
             IndexGroup::SYSTEM_SERVICE_FCOPY,
-            IndexOffset::new(path_type.as_u16() as u32),
+            offset,
             0,
             data,
         )?;
@@ -528,7 +532,7 @@ impl AdsSystemService {
         let data = self.device.read_write(
             self.target,
             IndexGroup::SYSTEM_SERVICE_FGETSTATUS,
-            IndexOffset::new(path_type.as_u16() as u32),
+            shared::path_offset(path.as_ref(), path_type),
             AdsFileStatus::LENGTH as u32,
             path.as_ref().as_bytes(),
         )?;
@@ -545,7 +549,7 @@ impl AdsSystemService {
         self.device.read_write(
             self.target,
             IndexGroup::SYSTEM_SERVICE_MKDIR,
-            IndexOffset::new(path_type.as_u16() as u32),
+            shared::path_offset(path.as_ref(), path_type),
             0,
             path.as_ref().as_bytes(),
         )?;
@@ -561,7 +565,7 @@ impl AdsSystemService {
         self.device.read_write(
             self.target,
             IndexGroup::SYSTEM_SERVICE_RMDIR,
-            IndexOffset::new(path_type.as_u16() as u32),
+            shared::path_offset(path.as_ref(), path_type),
             0,
             path.as_ref().as_bytes(),
         )?;

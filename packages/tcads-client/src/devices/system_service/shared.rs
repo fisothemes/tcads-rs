@@ -1,5 +1,7 @@
 use std::net::Ipv4Addr;
-use tcads_core::{AdsError, AdsFilePathType, AdsIpAddressInfo, AdsReturnCode, IndexOffset};
+use tcads_core::{
+    AdsError, AdsFileFlags, AdsFilePathType, AdsIpAddressInfo, AdsReturnCode, IndexOffset,
+};
 
 /// The buffer size for reading network information.
 pub const MAX_NETWORK_LEN: u32 = 64 * 1024;
@@ -103,7 +105,23 @@ pub fn end_of_list(
     }
 }
 
-/// The index offset of a request that takes a path: its base location, and whether it is UTF-8.
+/// The index offset of a request that opens, deletes, renames, or copies a file: the base location
+/// in the upper half, and the flags in the lower half.
+///
+/// Adds the UTF-8 flag if one of the paths needs it, like [`path_offset`].
+pub fn open_offset(paths: &[&str], path_type: AdsFilePathType, flags: AdsFileFlags) -> IndexOffset {
+    let flags = if paths.iter().all(|path| path.is_ascii()) {
+        flags
+    } else {
+        flags | AdsFileFlags::UTF8
+    };
+    IndexOffset::new(u32::from(path_type) << 16 | flags.as_raw())
+}
+
+/// The index offset of a request that finds, hashes, or reads the status of a file, or that creates
+/// or removes a directory: the base location in the lower half, and whether the path is UTF-8.
+///
+/// Other requests with a path need [`open_offset`].
 ///
 /// ASCII paths are sent without the flag, since they are the same in every encoding.
 pub fn path_offset(path: &str, path_type: AdsFilePathType) -> IndexOffset {
@@ -131,6 +149,17 @@ mod tests {
         assert_eq!(end_of_list(Ok(vec![1]), end).unwrap(), Some(vec![1]));
         assert_eq!(end_of_list(Err(end.into()), end).unwrap(), None);
         assert!(end_of_list(Err(AdsReturnCode::AdsErrDeviceBusy.into()), end).is_err());
+    }
+
+    #[test]
+    fn open_offset_has_path_type_in_upper_half() {
+        let boot = AdsFilePathType::BootPath;
+        let read = AdsFileFlags::READ;
+        let none = AdsFileFlags::empty();
+        assert_eq!(open_offset(&["a"], boot, read).as_u32(), 0x0004_0001);
+        assert_eq!(open_offset(&["ä"], boot, read).as_u32(), 0x0004_1001);
+        assert_eq!(open_offset(&["a", "b"], boot, none).as_u32(), 0x0004_0000);
+        assert_eq!(open_offset(&["a", "ä"], boot, none).as_u32(), 0x0004_1000);
     }
 
     #[test]

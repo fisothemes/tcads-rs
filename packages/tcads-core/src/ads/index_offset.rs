@@ -147,10 +147,10 @@ impl IndexOffset {
     /// requests reading the IPv4 addresses. (`6`)
     pub const SYSTEM_SERVICE_IP_HELPER_ADDRESSES: Self = Self(6);
 
-    /// Flag bit for System Service requests that take a path, except
-    /// [`SYSTEM_SERVICE_FOPEN`](super::IndexGroup::SYSTEM_SERVICE_FOPEN). Set this bit if the path is
-    /// UTF-8. Without it the path, and names in the answer, are in the target's ANSI code page.
-    /// (`0x00010000`)
+    /// Flag bit for System Service requests that find, hash, or read the status of files, and that
+    /// create or remove directories. Set this bit if the path is UTF-8. Without it the path, and
+    /// names in the answer, are in the target's ANSI code page. Requests that open, delete, rename,
+    /// or copy files use [`AdsFileFlags::UTF8`](super::AdsFileFlags::UTF8) instead. (`0x00010000`)
     pub const SYSTEM_SERVICE_FILE_UTF8: Self = Self(0x0001_0000);
 
     /// Create a new index offset instance.

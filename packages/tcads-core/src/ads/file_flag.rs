@@ -30,6 +30,8 @@ bitflags! {
         const OVERWRITE = 1 << 8;
         /// Overwrite an existing file and rename the old one.
         const OVERWRITE_RENAME = 1 << 9;
+        /// The path is UTF-8. Without it, the path is in the target's ANSI code page.
+        const UTF8 = 1 << 12;
     }
 }
 
@@ -96,6 +98,10 @@ impl AdsFileFlags {
     /// Returns `true` if the [`OVERWRITE_RENAME`](Self::OVERWRITE_RENAME) flag is set.
     pub const fn is_overwrite_rename(self) -> bool {
         self.contains(Self::OVERWRITE_RENAME)
+    }
+    /// Returns `true` if the [`UTF8`](Self::UTF8) flag is set.
+    pub const fn is_utf8(self) -> bool {
+        self.contains(Self::UTF8)
     }
 }
 
