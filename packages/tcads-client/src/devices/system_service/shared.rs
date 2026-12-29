@@ -1,5 +1,5 @@
 use std::net::Ipv4Addr;
-use tcads_core::{AdsError, AdsIpAddressInfo};
+use tcads_core::{AdsError, AdsFilePathType, AdsIpAddressInfo, AdsReturnCode, IndexOffset};
 
 /// The buffer size for reading network information.
 pub const MAX_NETWORK_LEN: u32 = 64 * 1024;
@@ -91,9 +91,54 @@ pub fn decode_ipv4(data: &[u8]) -> crate::Result<Ipv4Addr> {
     Ok(octets.into())
 }
 
+/// Turns the error that marks the end of a list into `None`.
+pub fn end_of_list(
+    result: crate::Result<Vec<u8>>,
+    end: AdsReturnCode,
+) -> crate::Result<Option<Vec<u8>>> {
+    match result {
+        Ok(data) => Ok(Some(data)),
+        Err(crate::Error::AdsReturnCode(code)) if code == end => Ok(None),
+        Err(err) => Err(err),
+    }
+}
+
+/// The index offset of a request that takes a path: its base location, and whether it is UTF-8.
+///
+/// ASCII paths are sent without the flag, since they are the same in every encoding.
+pub fn path_offset(path: &str, path_type: AdsFilePathType) -> IndexOffset {
+    let offset = IndexOffset::new(path_type.into());
+    if path.is_ascii() {
+        offset
+    } else {
+        offset | IndexOffset::SYSTEM_SERVICE_FILE_UTF8
+    }
+}
+
+/// Decodes the text before the first null, or all of `data` if there is none.
+pub fn c_string(data: &[u8]) -> String {
+    let end = data.iter().position(|&b| b == 0).unwrap_or(data.len());
+    String::from_utf8_lossy(&data[..end]).into_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_given_code_ends_a_list() {
+        let end = AdsReturnCode::AdsErrDeviceNotFound;
+        assert_eq!(end_of_list(Ok(vec![1]), end).unwrap(), Some(vec![1]));
+        assert_eq!(end_of_list(Err(end.into()), end).unwrap(), None);
+        assert!(end_of_list(Err(AdsReturnCode::AdsErrDeviceBusy.into()), end).is_err());
+    }
+
+    #[test]
+    fn flags_paths_that_need_utf8() {
+        let boot = AdsFilePathType::BootPath;
+        assert_eq!(path_offset("a.txt", boot).as_u32(), 0x0000_0004);
+        assert_eq!(path_offset("ä.txt", boot).as_u32(), 0x0001_0004);
+    }
 
     #[test]
     fn parses_ip_addresses() {

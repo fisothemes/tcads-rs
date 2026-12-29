@@ -222,6 +222,17 @@ impl IndexGroup {
     /// Read the target's network adapters and IP addresses via the System Service. (`701`)
     pub const SYSTEM_SERVICE_IP_HELPER: Self = Self(701);
 
+    /// Write buffered file data to disk via the System Service. (`112`)
+    pub const SYSTEM_SERVICE_FFLUSH: Self = Self(112);
+    /// Read a file's CRC-32 via the System Service. (`115`)
+    pub const SYSTEM_SERVICE_FGENERATE_CRC: Self = Self(115);
+    /// Read a line of a file via the System Service. (`126`)
+    pub const SYSTEM_SERVICE_FGETS: Self = Self(126);
+    /// Read an open file's size via the System Service. (`135`)
+    pub const SYSTEM_SERVICE_FGETSIZE_BY_HANDLE: Self = Self(135);
+    /// Read a file's MD5 hash via the System Service. (`137`)
+    pub const SYSTEM_SERVICE_FGETMD5HASH: Self = Self(137);
+
     /// Creates a new index group instance.
     pub const fn new(index_group: u32) -> Self {
         Self(index_group)

@@ -403,6 +403,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+`find_files` lists a directory, and `get_file_md5` and `get_file_crc32` tell if a file on the target
+is the same as a local one without copying it.
+
 ### Reading the network settings
 
 `get_network_adapters` and `get_ip_addresses` show the network settings of a target, for example to

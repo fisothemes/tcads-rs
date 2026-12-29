@@ -91,6 +91,9 @@ pub enum AdsError {
     /// Invalid network adapter or IP address format or content.
     #[error("Invalid network information: {0}")]
     InvalidAdsNetworkInfo(#[from] AdsNetworkInfoError),
+    /// Invalid file entry format or content.
+    #[error("Invalid file entry: {0}")]
+    InvalidAdsFileEntry(#[from] AdsFileEntryError),
     /// Invalid ADS data length format or content (not header or return code).
     #[error("Unexpected data length: expected {expected} bytes, got {got} bytes")]
     UnexpectedDataLength { expected: usize, got: usize },
@@ -342,4 +345,11 @@ pub enum AdsNetworkInfoError {
     InvalidPosition(usize),
     #[error("Invalid IPv4 address: '{0}'")]
     InvalidAddress(String),
+}
+
+/// Error returned when parsing an [`AdsFileEntry`](super::AdsFileEntry) fails.
+#[derive(Debug, Clone, thiserror::Error, PartialEq, Eq)]
+pub enum AdsFileEntryError {
+    #[error("Unexpected length: expected {expected} bytes, got {got}")]
+    UnexpectedLength { expected: usize, got: usize },
 }

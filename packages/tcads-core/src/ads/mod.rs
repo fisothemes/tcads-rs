@@ -5,6 +5,7 @@ pub mod device_version;
 pub mod error;
 pub mod ethercat;
 pub mod file_attributes;
+pub mod file_entry;
 pub mod file_flag;
 pub mod file_handle;
 pub mod file_path_type;
@@ -42,9 +43,9 @@ pub use command::AdsCommand;
 pub use device_state::{AdsState, DeviceState};
 pub use device_version::AdsDeviceVersion;
 pub use error::{
-    AdsCommandError, AdsDeviceVersionError, AdsError, AdsEtherCatError, AdsFileHandleError,
-    AdsFileStatusError, AdsHeaderError, AdsLicenseOnlineInfoError, AdsNetworkInfoError,
-    AdsNotificationAttribError, AdsNotificationHandleError, AdsPortInfoError,
+    AdsCommandError, AdsDeviceVersionError, AdsError, AdsEtherCatError, AdsFileEntryError,
+    AdsFileHandleError, AdsFileStatusError, AdsHeaderError, AdsLicenseOnlineInfoError,
+    AdsNetworkInfoError, AdsNotificationAttribError, AdsNotificationHandleError, AdsPortInfoError,
     AdsProductVersionError, AdsR0CpuLatencyError, AdsR0CpuSettingsError, AdsRemoteInfoError,
     AdsReturnCodeError, AdsRouterInfoError, AdsStateError, AdsStringError, AdsSymbolInfoError,
     AdsSymbolUploadInfoError, AdsSystemStateError, AdsTransModeError, AdsTypeInfoError,
@@ -56,6 +57,7 @@ pub use ethercat::{
     AdsEtherCatState,
 };
 pub use file_attributes::AdsFileAttributes;
+pub use file_entry::AdsFileEntry;
 pub use file_flag::AdsFileFlags;
 pub use file_handle::AdsFileHandle;
 pub use file_path_type::AdsFilePathType;

@@ -4,9 +4,10 @@ use chrono::{DateTime, NaiveDateTime, Utc};
 use std::net::Ipv4Addr;
 use std::time::Duration;
 use tcads_core::{
-    AdsError, AdsFileFlags, AdsFileHandle, AdsFilePathType, AdsFileSeekOrigin, AdsFileStatus,
-    AdsIpAddressInfo, AdsNetworkAdapter, AdsProductVersion, AdsState, AdsSystemState,
-    AdsTargetType, AmsAddr, AmsNetId, AmsPort, Guid, IndexGroup, IndexOffset, WindowsFileTime,
+    AdsError, AdsFileEntry, AdsFileFlags, AdsFileHandle, AdsFilePathType, AdsFileSeekOrigin,
+    AdsFileStatus, AdsIpAddressInfo, AdsNetworkAdapter, AdsProductVersion, AdsReturnCode, AdsState,
+    AdsSystemState, AdsTargetType, AmsAddr, AmsNetId, AmsPort, Guid, IndexGroup, IndexOffset,
+    WindowsFileTime,
 };
 
 /// Interacts with the TwinCAT System Service (Port 10000).
@@ -620,6 +621,147 @@ impl AdsSystemService {
         )?;
 
         shared::decode_ipv4(&data)
+    }
+
+    /// Reads the size of an open file in bytes.
+    pub fn get_file_size(&self, handle: AdsFileHandle) -> crate::Result<u32> {
+        let data = self.device.read_write(
+            self.target,
+            IndexGroup::SYSTEM_SERVICE_FGETSIZE_BY_HANDLE,
+            IndexOffset::new(handle.as_u32()),
+            4,
+            [],
+        )?;
+
+        shared::decode_u32_le(&data)
+    }
+
+    /// Reads the next line of an open file, including its line break.
+    ///
+    /// Text that is not valid UTF-8 is not kept as it is. Use [`read_file`](Self::read_file) for files
+    /// in another encoding.
+    ///
+    /// A line that does not fit in `max_len` bytes, counting a null terminator, is returned in
+    /// parts. Returns `None` at the end of the file.
+    pub fn read_file_line(
+        &self,
+        handle: AdsFileHandle,
+        max_len: u32,
+    ) -> crate::Result<Option<String>> {
+        let data = self.device.read_write(
+            self.target,
+            IndexGroup::SYSTEM_SERVICE_FGETS,
+            IndexOffset::new(handle.as_u32()),
+            max_len,
+            [],
+        )?;
+
+        Ok((!data.is_empty()).then(|| shared::c_string(&data)))
+    }
+
+    /// Writes everything still buffered for an open file to disk.
+    pub fn flush_file(&self, handle: AdsFileHandle) -> crate::Result<()> {
+        self.device.read_write(
+            self.target,
+            IndexGroup::SYSTEM_SERVICE_FFLUSH,
+            IndexOffset::new(handle.as_u32()),
+            0,
+            [],
+        )?;
+        Ok(())
+    }
+
+    /// Reads the MD5 hash of a file on the ADS device's host machine.
+    pub fn get_file_md5(
+        &self,
+        path: impl AsRef<str>,
+        path_type: AdsFilePathType,
+    ) -> crate::Result<[u8; 16]> {
+        let data = self.device.read_write(
+            self.target,
+            IndexGroup::SYSTEM_SERVICE_FGETMD5HASH,
+            shared::path_offset(path.as_ref(), path_type),
+            16,
+            path.as_ref().as_bytes(),
+        )?;
+
+        data.as_slice().try_into().map_err(|_| {
+            AdsError::UnexpectedDataLength {
+                expected: 16,
+                got: data.len(),
+            }
+            .into()
+        })
+    }
+
+    /// Reads the CRC-32 (as used by ZIP and PNG) of a file on the ADS device's host machine.
+    pub fn get_file_crc32(
+        &self,
+        path: impl AsRef<str>,
+        path_type: AdsFilePathType,
+    ) -> crate::Result<u32> {
+        let data = self.device.read_write(
+            self.target,
+            IndexGroup::SYSTEM_SERVICE_FGENERATE_CRC,
+            shared::path_offset(path.as_ref(), path_type),
+            4,
+            path.as_ref().as_bytes(),
+        )?;
+
+        shared::decode_u32_le(&data)
+    }
+
+    /// Lists the files and directories that match `pattern`, e.g. `C:/Logs/*.txt`.
+    ///
+    /// Wildcards only work in the last part of the path. One round trip for each entry.
+    /// Returns an empty `Vec` if nothing matches or the directory does not exist.
+    pub fn find_files(
+        &self,
+        pattern: impl AsRef<str>,
+        path_type: AdsFilePathType,
+    ) -> crate::Result<Vec<AdsFileEntry>> {
+        let offset = IndexOffset::new(path_type.into()) | IndexOffset::SYSTEM_SERVICE_FILE_UTF8;
+        let Some(first) = self.find_file(offset, pattern.as_ref().as_bytes())? else {
+            return Ok(Vec::new());
+        };
+
+        let handle = first.handle();
+        let mut entries = vec![first];
+
+        let result = loop {
+            match self.find_file(IndexOffset::new(handle.as_u32()), &[]) {
+                Ok(Some(entry)) => entries.push(entry),
+                Ok(None) => break Ok(entries),
+                Err(err) => break Err(err),
+            }
+        };
+
+        // The search stays open on the target until its handle is closed.
+        let closed = self.close_file(handle);
+        let entries = result?;
+        closed?;
+        Ok(entries)
+    }
+
+    fn find_file(
+        &self,
+        offset: IndexOffset,
+        pattern: &[u8],
+    ) -> crate::Result<Option<AdsFileEntry>> {
+        let result = self.device.read_write(
+            self.target,
+            IndexGroup::SYSTEM_SERVICE_FFILEFIND,
+            offset,
+            AdsFileEntry::LENGTH as u32,
+            pattern,
+        );
+
+        match shared::end_of_list(result, AdsReturnCode::AdsErrDeviceNotFound)? {
+            Some(data) => Ok(Some(
+                AdsFileEntry::try_from_slice(&data).map_err(AdsError::from)?,
+            )),
+            None => Ok(None),
+        }
     }
 }
 

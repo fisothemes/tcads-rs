@@ -27,6 +27,18 @@ pub enum AdsFilePathType {
     BootData,
     /// Shortcut to the TwinCAT boot path directory.
     BootPath,
+    /// Shortcut to the TwinCAT target directory.
+    TargetPath,
+    /// Shortcut to the TwinCAT configuration directory.
+    ConfigPath,
+    /// Shortcut to the TwinCAT 3 installation directory.
+    TwinCatPath,
+    /// Shortcut to the TwinCAT 3 repository directory.
+    RepositoryPath,
+    /// Shortcut to the TwinCAT license directory.
+    LicensePath,
+    /// Shortcut to the TwinCAT 3 data directory.
+    DataPath,
     /// A base location not defined in this library.
     Unknown(u16),
 }
@@ -52,6 +64,12 @@ impl AdsFilePathType {
             2 => Self::BootProject,
             3 => Self::BootData,
             4 => Self::BootPath,
+            5 => Self::TargetPath,
+            6 => Self::ConfigPath,
+            7 => Self::TwinCatPath,
+            8 => Self::RepositoryPath,
+            9 => Self::LicensePath,
+            10 => Self::DataPath,
             n => Self::Unknown(n),
         }
     }
@@ -63,6 +81,12 @@ impl AdsFilePathType {
             Self::BootProject => 2,
             Self::BootData => 3,
             Self::BootPath => 4,
+            Self::TargetPath => 5,
+            Self::ConfigPath => 6,
+            Self::TwinCatPath => 7,
+            Self::RepositoryPath => 8,
+            Self::LicensePath => 9,
+            Self::DataPath => 10,
             Self::Unknown(n) => n,
         }
     }
@@ -103,6 +127,12 @@ mod tests {
             (2, AdsFilePathType::BootProject),
             (3, AdsFilePathType::BootData),
             (4, AdsFilePathType::BootPath),
+            (5, AdsFilePathType::TargetPath),
+            (6, AdsFilePathType::ConfigPath),
+            (7, AdsFilePathType::TwinCatPath),
+            (8, AdsFilePathType::RepositoryPath),
+            (9, AdsFilePathType::LicensePath),
+            (10, AdsFilePathType::DataPath),
         ] {
             assert_eq!(AdsFilePathType::from(raw), variant);
             assert_eq!(variant.as_u16(), raw);

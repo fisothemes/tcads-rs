@@ -125,7 +125,7 @@ pub mod protocol;
 pub use ads::{
     AdsArrayInfo, AdsAttribute, AdsCommand, AdsDeviceVersion, AdsEnumInfo, AdsError,
     AdsEtherCatFrameCounters, AdsEtherCatIdentity, AdsEtherCatLinkFlags, AdsEtherCatSlaveState,
-    AdsEtherCatState, AdsFieldInfo, AdsFileAttributes, AdsFileFlags, AdsFileHandle,
+    AdsEtherCatState, AdsFieldInfo, AdsFileAttributes, AdsFileEntry, AdsFileFlags, AdsFileHandle,
     AdsFilePathType, AdsFileSeekOrigin, AdsFileStatus, AdsHeader, AdsIoDevice, AdsIpAddressInfo,
     AdsLicenseOnlineInfo, AdsLicenseStatus, AdsMethodFlags, AdsMethodInfo, AdsMethodParamFlags,
     AdsMethodParamInfo, AdsMethodReturnTypeInfo, AdsNetworkAdapter, AdsNotificationAttrib,
