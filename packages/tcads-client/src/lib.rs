@@ -24,6 +24,7 @@
 //!   - `AdsRealtime` reads CPU settings and latency of the real-time core on port 200.
 //!   - `AdsIo` lists the devices of the I/O configuration on port 300, and `AdsEtherCatMaster` reads
 //!     and changes EtherCAT states on port 65535. Both were only tested in simulation.
+//!   - `AdsAmsLogger` starts and stops captures of ADS traffic on port 10502.
 //!   - `AdsDeviceExt` is the trait every high-level device implements: `device` / `target`, plus
 //!     default methods such as `read_state`, `read_device_info`, `subscribe_state`,
 //!     `write_control`, `subscribe_router`, and target-free `read` / `write` / `read_write` /

@@ -118,6 +118,25 @@ impl IndexOffset {
     /// requests reading the current state. (`0x0100`)
     pub const ETHERCAT_MASTER_CURRENT_STATE: Self = Self(0x0100);
 
+    /// Offset for [`IndexGroup::AMS_LOGGER`](super::IndexGroup::AMS_LOGGER)
+    /// requests reading whether the logger is capturing, or starting and stopping it. (`1`)
+    pub const AMS_LOGGER_MODE: Self = Self(1);
+    /// Offset for [`IndexGroup::AMS_LOGGER`](super::IndexGroup::AMS_LOGGER)
+    /// requests reading the maximum size of a capture file in bytes. (`3`)
+    pub const AMS_LOGGER_FILE_SIZE: Self = Self(3);
+    /// Offset for [`IndexGroup::AMS_LOGGER`](super::IndexGroup::AMS_LOGGER)
+    /// requests reading the size of the capture buffer in bytes. (`4`)
+    pub const AMS_LOGGER_BUFFER_SIZE: Self = Self(4);
+    /// Offset for [`IndexGroup::AMS_LOGGER`](super::IndexGroup::AMS_LOGGER)
+    /// requests reading the name of the current capture file. (`12`)
+    pub const AMS_LOGGER_CAPTURE_FILE: Self = Self(12);
+    /// Offset for [`IndexGroup::AMS_LOGGER`](super::IndexGroup::AMS_LOGGER)
+    /// requests reading the name captures are saved under. (`13`)
+    pub const AMS_LOGGER_AUTO_SAVE_FILE: Self = Self(13);
+    /// Offset for [`IndexGroup::AMS_LOGGER`](super::IndexGroup::AMS_LOGGER)
+    /// requests reading whether captures are saved. (`14`)
+    pub const AMS_LOGGER_AUTO_SAVE: Self = Self(14);
+
     /// Create a new index offset instance.
     pub const fn new(index_offset: u32) -> Self {
         Self(index_offset)

@@ -20,8 +20,9 @@ the TwinCAT log, query licenses, or drive the system service on the target IPC.
 - **Blocking and Tokio** - two implementations with the same shape, chosen with feature flags.
 - **Subsystem devices** - `AdsRuntime` (PLC ports 851, 801–899, 301–399), `AdsLogger` (port 100),
   `AdsSystemService` (port 10000), `AdsLicense` (port 30), `AdsRouter` (port 1),
-  `AdsRealtime` (port 200), `AdsIo` (port 300), `AdsEtherCatMaster` (port 65535), and
-  `AdsDevice` for any port you want to drive by hand. All of them implement `AdsDeviceExt` for shared state/info/read/write helpers.
+  `AdsRealtime` (port 200), `AdsIo` (port 300), `AdsEtherCatMaster` (port 65535),
+  `AdsAmsLogger` (port 10502), and `AdsDevice` for any port you want to drive by hand.
+  All of them implement `AdsDeviceExt` for shared state/info/read/write helpers.
 
 ## Feature Flags
 
@@ -44,6 +45,7 @@ tcads-client/
   │     ├── license/         # AdsLicense: license server (port 30)
   │     ├── router/          # AdsRouter: AMS router status, ports, remotes (port 1)
   │     ├── realtime/        # AdsRealtime: CPU settings and latency (port 200)
+  │     ├── ams_logger/      # AdsAmsLogger: capture ADS traffic (port 10502)
   │     ├── io/              # AdsIo: devices of the I/O configuration (port 300)
   │     ├── ethercat_master/ # AdsEtherCatMaster: EtherCAT states and slaves (port 65535)
   │     └── system_service/  # AdsSystemService: host OS, files, processes (port 10000)

@@ -216,6 +216,9 @@ impl IndexGroup {
     /// Read the identity of the EtherCAT slave whose address is the index offset. (`0x0011`)
     pub const ETHERCAT_SLAVE_IDENTITY: Self = Self(0x0011);
 
+    /// Control the AMS logger and read its settings. (`0x1000`)
+    pub const AMS_LOGGER: Self = Self(0x1000);
+
     /// Creates a new index group instance.
     pub const fn new(index_group: u32) -> Self {
         Self(index_group)

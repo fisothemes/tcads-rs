@@ -1,3 +1,4 @@
+pub mod ams_logger_mode;
 pub mod command;
 pub mod device_state;
 pub mod device_version;
@@ -35,6 +36,7 @@ pub mod target_info;
 pub mod trans_mode;
 pub mod windows_registry;
 
+pub use ams_logger_mode::AmsLoggerMode;
 pub use command::AdsCommand;
 pub use device_state::{AdsState, DeviceState};
 pub use device_version::AdsDeviceVersion;
