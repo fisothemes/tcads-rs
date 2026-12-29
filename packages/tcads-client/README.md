@@ -559,15 +559,16 @@ value `99.0` arrives as the `u32` `1120272384`. A write is worse: the PLC accept
 part of the variable.
 
 After an online change that touches the types you use, call `invalidate_symbol_cache` and subscribe
-again. To notice one, read or subscribe to the counter that every TwinCAT 3 PLC program has:
+again. To notice one, use `get_online_change_count` or `subscribe_online_change_count`. They read the
+counter that every TwinCAT 3 PLC program has:
 
 ```text
 TwinCAT_SystemInfoVarList._AppInfo.OnlineChangeCnt
 ```
 
 It is a `UDINT` that goes up with every online change. A download sets it back to `0`, and raises the
-symbol version. There is a short moment before you see the new count, so a read or write right after
-an online change can still use the old type.
+symbol version. It also ends the subscription with `HandleInvalidated`. There is a short moment before
+you see the new count, so a read or write right after an online change can still use the old type.
 
 ### Restarts and lost connections
 

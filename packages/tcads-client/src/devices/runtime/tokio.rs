@@ -1,5 +1,5 @@
 use super::symbol_cache::{SharedSymbolCache, SymbolCache, SymbolEntry};
-use super::{multi, rpc};
+use super::{ONLINE_CHANGE_COUNT, multi, rpc};
 use crate::devices::tokio::{AdsDevice, AdsDeviceExt};
 use crate::notification::AdsNotification;
 use crate::notification::channel::tokio::NotificationReceiver;
@@ -193,6 +193,66 @@ impl AdsRuntime {
         let guard = NotificationGuard::new(notif_handle, self.target, self.device.clone());
         let rx = SymbolVersionReceiver::new(rx, guard);
         Ok((rx, notif_handle))
+    }
+
+    /// Reads how many online changes were made since the last download.
+    ///
+    /// Every online change raises the count by one, and a download sets it back to `0`. To notice a
+    /// download as well, compare the [symbol version](Self::get_symbol_version) too.
+    ///
+    /// The count is read by name, so the call does not use the symbol cache.
+    ///
+    /// # Errors
+    ///
+    /// Fails with [`AdsErrDeviceSymbolNotFound`](AdsReturnCode::AdsErrDeviceSymbolNotFound) if the
+    /// target does not have the variable
+    /// `TwinCAT_SystemInfoVarList._AppInfo.OnlineChangeCnt`. Every TwinCAT 3 PLC program has it.
+    pub async fn get_online_change_count(&self) -> crate::Result<u32> {
+        let bytes = self
+            .device
+            .read_write(
+                self.target,
+                IndexGroup::SYMBOL_VALUE_BY_NAME,
+                IndexOffset::ZERO,
+                4,
+                ONLINE_CHANGE_COUNT,
+            )
+            .await?;
+
+        let bytes = bytes
+            .as_slice()
+            .try_into()
+            .map_err(|_| AdsError::UnexpectedDataLength {
+                expected: 4,
+                got: bytes.len(),
+            })?;
+
+        Ok(u32::from_le_bytes(bytes))
+    }
+
+    /// Subscribes to the number of online changes since the last download.
+    ///
+    /// The PLC sends the current count right away, and the new one after every online change. When a
+    /// new count arrives, call [`invalidate_symbol_cache`](Self::invalidate_symbol_cache) and
+    /// subscribe again to values whose type may be different now. This subscription is not affected
+    /// by clearing the cache.
+    ///
+    /// A download ends the subscription with
+    /// [`Error::HandleInvalidated`](crate::Error::HandleInvalidated), like any other from
+    /// [`subscribe_value`](Self::subscribe_value). Subscribe again after it.
+    ///
+    /// There is a short moment before the new count arrives, in which values can still be decoded
+    /// with their old type.
+    pub async fn subscribe_online_change_count(
+        &self,
+    ) -> crate::Result<(ValueReceiver<u32>, AdsNotificationHandle)> {
+        self.subscribe_value(
+            ONLINE_CHANGE_COUNT,
+            AdsTransMode::ServerOnChange,
+            Duration::ZERO,
+            Duration::ZERO,
+        )
+        .await
     }
 
     /// Fetches a symbol handle by its instance path (e.g. `"MAIN.nCount"`)
