@@ -123,7 +123,8 @@ impl Notifier {
     /// # Samples can get lost
     ///
     /// `Ok` means that the sample is queued, not that it arrived. TwinCAT's router drops messages
-    /// without an error when too many wait to be delivered.
+    /// when too many wait to be delivered. Neither side gets an error, but TwinCAT's log has a
+    /// `MailboxFull` warning with the client's port as the target.
     ///
     /// Samples for the same client that are still waiting to be sent are merged into one message,
     /// so normal use stays well below that. In tests against a local router, samples got lost with
@@ -169,7 +170,7 @@ impl Notifier {
     /// than the connection could carry them.
     ///
     /// Only counts samples that this server dropped. TwinCAT's router can drop samples too, and
-    /// nothing tells the server about those.
+    /// nothing tells the server about those. See [`notify`](Self::notify).
     pub fn missed(&self) -> u64 {
         self.samples.missed()
     }

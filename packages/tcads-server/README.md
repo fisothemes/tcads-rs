@@ -248,8 +248,9 @@ Four things to know:
   connection can carry, the oldest ones are dropped. `Notifier::missed` counts them, and
   `Notifier::set_limit` changes how many are held.
 - `Ok` from `notify` means that the sample is queued, not that it arrived. TwinCAT's router drops
-  messages without an error when too many wait to be delivered. In tests against a local router,
-  that took a call every 20 µs or faster, or a burst of 100 MB. A very busy CPU can make it happen
+  messages when too many wait to be delivered. Neither side gets an error, but TwinCAT's log has a
+  `MailboxFull` warning with the client's port as the target. In tests against a local router, that
+  took a call every 20 µs or faster, or a burst of 100 MB. A very busy CPU can make it happen
   sooner. For fast data, collect the samples and send a `NotificationBatch` every millisecond or
   slower.
 

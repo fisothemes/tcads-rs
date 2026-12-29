@@ -27,17 +27,20 @@ impl AmsResponseWriter {
     ) -> (Sender<Outgoing>, JoinHandle<()>) {
         let (tx, rx) = mpsc::channel::<Outgoing>();
 
-        let handle = thread::spawn(move || {
-            while let Ok(first) = rx.recv() {
-                let waiting = rx.try_iter().take(MAX_WAITING - 1);
-                for frame in to_frames(iter::once(first).chain(waiting)) {
-                    let is_close = frame.header().command() == AmsCommand::PortClose;
-                    if writer.write_frame(&frame).is_err() || is_close {
-                        return;
+        let handle = thread::Builder::new()
+            .name("tcads-writer".into())
+            .spawn(move || {
+                while let Ok(first) = rx.recv() {
+                    let waiting = rx.try_iter().take(MAX_WAITING - 1);
+                    for frame in to_frames(iter::once(first).chain(waiting)) {
+                        let is_close = frame.header().command() == AmsCommand::PortClose;
+                        if writer.write_frame(&frame).is_err() || is_close {
+                            return;
+                        }
                     }
                 }
-            }
-        });
+            })
+            .expect("failed to start the writer thread");
 
         (tx, handle)
     }

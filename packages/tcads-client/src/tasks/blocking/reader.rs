@@ -48,13 +48,16 @@ impl AmsResponseReader {
         ads_notifs: Arc<AdsNotificationDispatcher>,
         router_notifs: Arc<RouterNotificationDispatcher>,
     ) -> JoinHandle<crate::Result<()>> {
-        thread::spawn(move || {
-            let result = handle(reader, &ams_requests, &ads_notifs, &router_notifs);
-            ams_requests.close()?;
-            ads_notifs.clear()?;
-            router_notifs.clear()?;
-            result
-        })
+        thread::Builder::new()
+            .name("tcads-reader".into())
+            .spawn(move || {
+                let result = handle(reader, &ams_requests, &ads_notifs, &router_notifs);
+                ams_requests.close()?;
+                ads_notifs.clear()?;
+                router_notifs.clear()?;
+                result
+            })
+            .expect("failed to start the reader thread")
     }
 }
 

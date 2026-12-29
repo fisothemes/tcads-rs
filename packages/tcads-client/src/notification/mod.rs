@@ -29,7 +29,8 @@ impl<T> AdsNotification<T> {
     /// How many samples were dropped right before this one, because you read too slowly.
     ///
     /// Only counts samples that this client dropped, so 0 does not promise that you got every
-    /// sample. TwinCAT's router can drop samples too, and nothing tells the client about those.
+    /// sample. TwinCAT's router can drop samples too, and nothing tells the client about those. Look
+    /// for `MailboxFull` warnings in TwinCAT's log.
     pub const fn missed(&self) -> u64 {
         self.missed
     }

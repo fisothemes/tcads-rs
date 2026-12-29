@@ -263,7 +263,8 @@ Every receiver has `set_limit`. Raise it when you need every sample but sometime
 it to 1 when you only want the latest value.
 
 `missed` only counts what the client dropped. TwinCAT's router can drop samples too, when it gets
-too many at once, and nothing tells the client about those.
+too many at once, and nothing tells the client about those. TwinCAT's log then has a `MailboxFull`
+warning, with your client's port as the target.
 
 ### Calling PLC methods
 

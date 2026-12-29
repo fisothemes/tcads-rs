@@ -40,30 +40,33 @@ impl AmsRequestWriter {
         mut writer: AmsWriter<W>,
         rx: Receiver<AmsFrame>,
     ) -> JoinHandle<()> {
-        thread::spawn(move || {
-            while let Ok(first) = rx.recv() {
-                let mut is_close = first.header().command() == AmsCommand::PortClose;
-                if writer.queue_frame(&first).is_err() {
-                    return;
-                }
-
-                // Take whatever else is already waiting. Nothing is sent after a `PortClose`.
-                for _ in 1..MAX_GROUPED_FRAMES {
-                    if is_close {
-                        break;
+        thread::Builder::new()
+            .name("tcads-writer".into())
+            .spawn(move || {
+                while let Ok(first) = rx.recv() {
+                    let mut is_close = first.header().command() == AmsCommand::PortClose;
+                    if writer.queue_frame(&first).is_err() {
+                        return;
                     }
-                    let Ok(next) = rx.try_recv() else { break };
-                    is_close = next.header().command() == AmsCommand::PortClose;
-                    if writer.queue_frame(&next).is_err() {
+
+                    // Take whatever else is already waiting. Nothing is sent after a `PortClose`.
+                    for _ in 1..MAX_GROUPED_FRAMES {
+                        if is_close {
+                            break;
+                        }
+                        let Ok(next) = rx.try_recv() else { break };
+                        is_close = next.header().command() == AmsCommand::PortClose;
+                        if writer.queue_frame(&next).is_err() {
+                            return;
+                        }
+                    }
+
+                    if writer.flush().is_err() || is_close {
                         return;
                     }
                 }
-
-                if writer.flush().is_err() || is_close {
-                    return;
-                }
-            }
-        })
+            })
+            .expect("failed to start the writer thread")
     }
 }
 

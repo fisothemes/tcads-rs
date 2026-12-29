@@ -28,18 +28,21 @@ impl AmsRequestReader {
         reader: AmsReader<R>,
     ) -> (Receiver<AdsRequest>, JoinHandle<crate::Result<()>>) {
         let (tx, rx) = mpsc::channel();
-        let handle = thread::spawn(move || {
-            let registry = CloseOnDrop(registry);
+        let handle = thread::Builder::new()
+            .name("tcads-reader".into())
+            .spawn(move || {
+                let registry = CloseOnDrop(registry);
 
-            for result in reader.incoming() {
-                let deliver = |request| Ok(tx.send(request)?);
-                if dispatch(&result?, &registry.0, deliver)?.is_break() {
-                    break;
+                for result in reader.incoming() {
+                    let deliver = |request| Ok(tx.send(request)?);
+                    if dispatch(&result?, &registry.0, deliver)?.is_break() {
+                        break;
+                    }
                 }
-            }
 
-            Ok(())
-        });
+                Ok(())
+            })
+            .expect("failed to start the reader thread");
 
         (rx, handle)
     }
