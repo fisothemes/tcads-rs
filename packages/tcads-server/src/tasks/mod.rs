@@ -38,6 +38,7 @@
 
 mod dispatch;
 pub mod frame_sender;
+mod merge;
 pub mod notification_batch;
 pub mod notifier;
 pub mod registry;

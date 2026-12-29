@@ -45,6 +45,7 @@ tcads-server/
   ├── tasks/
   │     ├── request.rs             # AdsRequest: everything your server can receive
   │     ├── responder/             # Responder<T>, and the `ok` of each command
+  │     ├── merge.rs               # Merges waiting notifications into fewer frames
   │     ├── notifier.rs            # Notifier: samples of one subscription
   │     ├── notification_batch.rs  # NotificationBatch: samples of many at once
   │     ├── registry.rs            # Unanswered requests and open subscriptions
@@ -199,8 +200,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-`NotificationBatch` sends each client one frame with all of its samples and a shared timestamp. For
-a single subscription, `notify` is enough.
+`NotificationBatch` sends each client one frame with all of its samples and a shared timestamp. Use
+it for values that belong together. Otherwise `notify` is enough: samples for the same client that
+are still waiting to be sent are merged into one frame, and each keeps its own timestamp.
 
 To send at an interval instead, move the `Notifier` to its own thread. The client's wishes are in
 the request's `attributes`:
