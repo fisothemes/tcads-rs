@@ -182,6 +182,8 @@ impl IndexGroup {
     pub const LICENSE_SYSTEM_INFO: Self = Self(0x0101_0004);
     /// Read the number of installed licenses as well as their info. (`0x01010006`)
     pub const LICENSE_ONLINE_INFO: Self = Self(0x0101_0006);
+    /// Check whether a license is installed and valid, by its ID. (`0x01010007`)
+    pub const LICENSE_CHECK: Self = Self(0x0101_0007);
     /// Read/write a license's display name. (`0x0101000C`)
     pub const LICENSE_NAME: Self = Self(0x0101_000C);
     /// Read a license's order number. (`0x0101000D`)

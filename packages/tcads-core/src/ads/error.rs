@@ -100,6 +100,9 @@ pub enum AdsError {
     /// Invalid registry value format or content.
     #[error("Invalid registry value: {0}")]
     InvalidWinRegistryValue(#[from] WinRegistryValueError),
+    /// Invalid license check format or content.
+    #[error("Invalid license check: {0}")]
+    InvalidAdsLicenseCheck(#[from] AdsLicenseCheckError),
     /// Invalid ADS data length format or content (not header or return code).
     #[error("Unexpected data length: expected {expected} bytes, got {got} bytes")]
     UnexpectedDataLength { expected: usize, got: usize },
@@ -374,4 +377,11 @@ pub enum WinRegistryValueError {
     TooShort { expected: usize, got: usize },
     #[error("The name has no null terminator")]
     MissingNull,
+}
+
+/// Error returned when parsing an [`AdsLicenseCheck`](super::AdsLicenseCheck) fails.
+#[derive(Debug, Clone, thiserror::Error, PartialEq, Eq)]
+pub enum AdsLicenseCheckError {
+    #[error("Unexpected length: expected {expected} bytes, got {got}")]
+    UnexpectedLength { expected: usize, got: usize },
 }

@@ -3,7 +3,8 @@ use crate::devices::tokio::{AdsDevice, AdsDeviceExt};
 use std::net::ToSocketAddrs;
 use std::time::Duration;
 use tcads_core::{
-    AdsError, AdsLicenseOnlineInfo, AmsAddr, AmsNetId, AmsPort, Guid, IndexGroup, IndexOffset,
+    AdsError, AdsLicenseCheck, AdsLicenseOnlineInfo, AdsReturnCode, AmsAddr, AmsNetId, AmsPort,
+    Guid, IndexGroup, IndexOffset,
 };
 
 /// An [`AdsDevice`] client for the TwinCAT license server ADS device on ADS port `30`.
@@ -126,6 +127,52 @@ impl AdsLicense {
             .await?;
 
         shared::parse_online_info_entries(&data)
+    }
+
+    /// Checks a single license by its ID. Returns `None` if it is not installed.
+    ///
+    /// The ID is expected in wire byte order, as returned by
+    /// [`license_id`](AdsLicenseOnlineInfo::license_id). An ID that is printed somewhere, e.g. in
+    /// XAE, has to be converted with [`Guid::swap_fields`] first. Otherwise the license is reported
+    /// as not installed.
+    ///
+    /// This only looks at the license. It does not take one of its instances.
+    ///
+    /// ```no_run
+    /// # use tcads_client::devices::tokio::AdsLicense;
+    /// # use tcads_core::Guid;
+    /// # async fn check() -> Result<(), Box<dyn std::error::Error>> {
+    /// # let license = AdsLicense::connect_local(None).await?;
+    /// let plc: Guid = "66689887-CCBD-452C-AC9A-039D997C6E66".parse()?;
+    ///
+    /// match license.check_license(&plc.swap_fields()).await? {
+    ///     Some(check) if check.is_valid() => println!("TC3 PLC: {}", check.status()),
+    ///     _ => println!("TC3 PLC cannot be used"),
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub async fn check_license(&self, license_id: &Guid) -> crate::Result<Option<AdsLicenseCheck>> {
+        let result = self
+            .device
+            .read_write(
+                self.target,
+                IndexGroup::LICENSE_CHECK,
+                IndexOffset::ZERO,
+                AdsLicenseCheck::LENGTH as u32,
+                license_id.as_bytes().as_slice(),
+            )
+            .await;
+
+        match result {
+            Ok(data) => Ok(Some(
+                AdsLicenseCheck::try_from_slice(&data).map_err(AdsError::from)?,
+            )),
+            Err(crate::Error::AdsReturnCode(AdsReturnCode::AdsErrDeviceLicenseNotFound)) => {
+                Ok(None)
+            }
+            Err(err) => Err(err),
+        }
     }
 
     /// Resolves a license's display name from its [`license_id`](AdsLicenseOnlineInfo::license_id).

@@ -6,6 +6,7 @@
 //! - Reading the target's system ID, platform ID, and volume number.
 //! - Listing every installed license with its order number, instance count,
 //!   status, expiry, and name.
+//! - Checking a single license by its ID.
 //!
 //! The license list is printed in the same layout as Beckhoff's
 //! `adstool <netid> license onlineinfo`, so the two can be compared directly.
@@ -18,6 +19,7 @@
 
 use tcads::client::Result;
 use tcads::client::devices::blocking::AdsLicense;
+use tcads::core::Guid;
 
 fn main() -> Result<()> {
     println!("Connecting to the license server...");
@@ -68,6 +70,19 @@ fn main() -> Result<()> {
             expires,
             or_na(&name),
         );
+    }
+
+    // To check one license, its ID is enough. This is TC3 PLC, as printed in XAE. The license
+    // server expects the order Windows stores GUIDs in, hence the swap.
+    let plc = "66689887-CCBD-452C-AC9A-039D997C6E66"
+        .parse::<Guid>()
+        .expect("a valid GUID")
+        .swap_fields();
+
+    match license.check_license(&plc)? {
+        Some(check) if check.is_valid() => println!("\nTC3 PLC can be used: {}", check.status()),
+        Some(check) => println!("\nTC3 PLC cannot be used: {}", check.status()),
+        None => println!("\nTC3 PLC is not installed."),
     }
 
     Ok(())

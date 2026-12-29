@@ -16,6 +16,7 @@ pub mod header;
 pub mod index_group;
 pub mod index_offset;
 pub mod io_device;
+pub mod license_check;
 pub mod license_online_info;
 pub mod log_entry;
 pub mod logger_message_type;
@@ -45,12 +46,13 @@ pub use device_state::{AdsState, DeviceState};
 pub use device_version::AdsDeviceVersion;
 pub use error::{
     AdsCommandError, AdsDeviceVersionError, AdsError, AdsEtherCatError, AdsFileEntryError,
-    AdsFileHandleError, AdsFileStatusError, AdsHeaderError, AdsLicenseOnlineInfoError,
-    AdsNetworkInfoError, AdsNotificationAttribError, AdsNotificationHandleError, AdsPortInfoError,
-    AdsProductVersionError, AdsR0CpuLatencyError, AdsR0CpuSettingsError, AdsRemoteInfoError,
-    AdsReturnCodeError, AdsRouteInfoError, AdsRouterInfoError, AdsStateError, AdsStringError,
-    AdsSymbolInfoError, AdsSymbolUploadInfoError, AdsSystemStateError, AdsTransModeError,
-    AdsTypeInfoError, GuidParseError, LogEntryError, LogMessageTypeError, StateFlagError, SumError,
+    AdsFileHandleError, AdsFileStatusError, AdsHeaderError, AdsLicenseCheckError,
+    AdsLicenseOnlineInfoError, AdsNetworkInfoError, AdsNotificationAttribError,
+    AdsNotificationHandleError, AdsPortInfoError, AdsProductVersionError, AdsR0CpuLatencyError,
+    AdsR0CpuSettingsError, AdsRemoteInfoError, AdsReturnCodeError, AdsRouteInfoError,
+    AdsRouterInfoError, AdsStateError, AdsStringError, AdsSymbolInfoError,
+    AdsSymbolUploadInfoError, AdsSystemStateError, AdsTransModeError, AdsTypeInfoError,
+    GuidParseError, LogEntryError, LogMessageTypeError, StateFlagError, SumError,
     WinRegistryValueError, WindowsFileTimeError,
 };
 pub use ethercat::{
@@ -69,6 +71,7 @@ pub use header::AdsHeader;
 pub use index_group::IndexGroup;
 pub use index_offset::IndexOffset;
 pub use io_device::AdsIoDevice;
+pub use license_check::AdsLicenseCheck;
 pub use license_online_info::{AdsLicenseOnlineInfo, AdsLicenseStatus};
 pub use log_entry::LogEntry;
 pub use logger_message_type::LogMessageType;

@@ -55,6 +55,20 @@ impl Guid {
         Guid::try_from(slice)
     }
 
+    /// Converts between the order GUIDs are usually printed in and the order Windows stores them in.
+    ///
+    /// Windows stores the first three fields (4, 2, and 2 bytes) in little-endian. A [`Guid`] keeps
+    /// its bytes as they are, so a GUID that was parsed from text has to be converted before it is
+    /// sent to a service that works with Windows GUIDs, such as the license server. Converting twice
+    /// gives the original.
+    pub const fn swap_fields(self) -> Self {
+        let b = self.0;
+        Self([
+            b[3], b[2], b[1], b[0], b[5], b[4], b[7], b[6], b[8], b[9], b[10], b[11], b[12], b[13],
+            b[14], b[15],
+        ])
+    }
+
     /// Returns `true` if the GUID is all zeros.
     pub fn is_nil(&self) -> bool {
         self.0 == [0u8; 16]
@@ -175,6 +189,20 @@ mod tests {
         let guid: Guid = TEST_BYTES.into();
         let bytes: [u8; 16] = guid.into();
         assert_eq!(bytes, TEST_BYTES);
+    }
+
+    #[test]
+    fn test_swap_fields() {
+        let guid: Guid = "01234567-89AB-CDEF-1122-334455667788".parse().unwrap();
+        let swapped = guid.clone().swap_fields();
+        assert_eq!(
+            swapped.as_bytes(),
+            &[
+                0x67, 0x45, 0x23, 0x01, 0xAB, 0x89, 0xEF, 0xCD, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66,
+                0x77, 0x88
+            ]
+        );
+        assert_eq!(swapped.swap_fields(), guid);
     }
 
     #[test]
