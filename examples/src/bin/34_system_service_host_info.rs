@@ -1,8 +1,8 @@
-//! Example 34: Host Name and Routes
+//! Example 34: Host Name, Routes, and Environment
 //! Run with: `cargo run --bin 34_system_service_host_info`
 //!
-//! This example uses the System Service (Port 10000) to print the name of the target and the routes
-//! configured on it. It only reads.
+//! This example uses the System Service (Port 10000) to print the name of the target, the routes
+//! configured on it, and the environment variables TwinCAT adds. It only reads.
 //!
 //! ## PREREQUISITE
 //!
@@ -29,6 +29,14 @@ fn main() -> Result<()> {
             route.flags()
         );
     }
+
+    println!("\nTwinCAT environment variables:");
+    for (name, value) in system.get_twincat_env_vars()? {
+        println!("{name} = {value}");
+    }
+
+    let temp = system.expand_env_vars("%TEMP%")?;
+    println!("\nTemporary files of the System Service go to {temp}");
 
     Ok(())
 }

@@ -145,9 +145,112 @@ pub fn c_string(data: &[u8]) -> String {
     String::from_utf8_lossy(&data[..end]).into_owned()
 }
 
+/// Parses the answer to a [`SYSTEM_SERVICE_ENV_VARS`](tcads_core::IndexGroup::SYSTEM_SERVICE_ENV_VARS)
+/// read.
+///
+/// # Wire Format
+///
+/// | Offset | Size | Name   | Description                                        |
+/// |--------|------|--------|----------------------------------------------------|
+/// | 0      | 4    | `len`  | Length of the answer in bytes, including `len`.    |
+/// | 4      | dyn  | `vars` | Null-terminated `NAME=value` strings in UTF-16 LE. |
+pub fn parse_env_vars(data: &[u8]) -> crate::Result<Vec<(String, String)>> {
+    let vars: Vec<u16> = after_len(data)?
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|unit| u16::from_le_bytes(*unit))
+        .collect();
+
+    Ok(vars
+        .split(|&unit| unit == 0)
+        .filter_map(|var| {
+            let var = String::from_utf16_lossy(var);
+            // Windows has hidden variables whose names start with '='.
+            let split = var.char_indices().skip(1).find(|(_, c)| *c == '=')?.0;
+            Some((var[..split].to_owned(), var[split + 1..].to_owned()))
+        })
+        .collect())
+}
+
+/// Builds the write payload for a
+/// [`SYSTEM_SERVICE_ENV_VARS_EXPAND`](tcads_core::IndexOffset::SYSTEM_SERVICE_ENV_VARS_EXPAND)
+/// request.
+///
+/// # Wire Format
+///
+/// | Offset | Size | Name   | Description                                      |
+/// |--------|------|--------|--------------------------------------------------|
+/// | 0      | 4    | `len`  | Length of the request in bytes, including `len`. |
+/// | 4      | dyn  | `text` | UTF-8 string.                                    |
+/// | dyn    | 1    | `0`    | Null terminator.                                 |
+pub fn build_expand_request(text: &str) -> crate::Result<Vec<u8>> {
+    let len = u32::try_from(4 + text.len() + 1).map_err(|_| crate::Error::InvalidPayload)?;
+
+    let mut data = Vec::with_capacity(len as usize);
+    data.extend_from_slice(&len.to_le_bytes());
+    data.extend_from_slice(text.as_bytes());
+    data.push(0);
+    Ok(data)
+}
+
+/// Parses the answer to a
+/// [`SYSTEM_SERVICE_ENV_VARS_EXPAND`](tcads_core::IndexOffset::SYSTEM_SERVICE_ENV_VARS_EXPAND)
+/// request: its length in bytes as a `u32`, followed by a null-terminated UTF-8 string.
+pub fn parse_expanded(data: &[u8]) -> crate::Result<String> {
+    Ok(c_string(after_len(data)?))
+}
+
+/// Returns what follows the leading `u32` length of the answer.
+///
+/// The length is all that is sent if the rest does not fit in the read buffer.
+fn after_len(data: &[u8]) -> crate::Result<&[u8]> {
+    let err = |expected| AdsError::UnexpectedDataLength {
+        expected,
+        got: data.len(),
+    };
+
+    let (len, rest) = data.split_first_chunk().ok_or_else(|| err(4))?;
+    let len = u32::from_le_bytes(*len) as usize;
+
+    if len > data.len() {
+        return Err(err(len).into());
+    }
+    Ok(rest)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_env_vars() {
+        let mut data = vec![0; 4];
+        for unit in "A=1\0=C:=C:\\\0B=x=y\0\0".encode_utf16() {
+            data.extend_from_slice(&unit.to_le_bytes());
+        }
+
+        let vars = parse_env_vars(&data).unwrap();
+
+        let expected = [("A", "1"), ("=C:", "C:\\"), ("B", "x=y")];
+        assert_eq!(vars, expected.map(|(n, v)| (n.into(), v.into())));
+        assert!(parse_env_vars(&[0; 3]).is_err());
+    }
+
+    #[test]
+    fn parses_expanded_string() {
+        assert_eq!(parse_expanded(b"\x07\0\0\0P%\0").unwrap(), "P%");
+    }
+
+    #[test]
+    fn rejects_answer_without_its_text() {
+        assert!(parse_expanded(b"\x07\0\0\0").is_err());
+    }
+
+    #[test]
+    fn encodes_expand_request() {
+        assert_eq!(build_expand_request("%A%").unwrap(), b"\x08\0\0\0%A%\0");
+    }
 
     #[test]
     fn only_the_given_code_ends_a_list() {

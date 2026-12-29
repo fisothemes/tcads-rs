@@ -412,6 +412,9 @@ is the same as a local one without copying it.
 find out which adapter has which address. `resolve_host_name` looks up a name from there, and
 `get_routes` lists the routes configured on it.
 
+`get_twincat_env_vars` tells where TwinCAT is installed on the target, and `expand_env_vars` turns
+paths such as `%TEMP%\log.txt` into the ones used there.
+
 ```rust
 use tcads_client::devices::blocking::AdsSystemService;
 

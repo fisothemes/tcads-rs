@@ -160,6 +160,13 @@ impl IndexOffset {
     /// requests reading the fully qualified host name. (`1`)
     pub const SYSTEM_SERVICE_IP_HOSTNAME_FQDN: Self = Self(1);
 
+    /// Offset for [`IndexGroup::SYSTEM_SERVICE_ENV_VARS`](super::IndexGroup::SYSTEM_SERVICE_ENV_VARS)
+    /// requests reading the variables TwinCAT adds. (`1`)
+    pub const SYSTEM_SERVICE_ENV_VARS_TWINCAT: Self = Self(1);
+    /// Offset for [`IndexGroup::SYSTEM_SERVICE_ENV_VARS`](super::IndexGroup::SYSTEM_SERVICE_ENV_VARS)
+    /// requests replacing the variables in a UTF-8 string. (`4`)
+    pub const SYSTEM_SERVICE_ENV_VARS_EXPAND: Self = Self(4);
+
     /// Create a new index offset instance.
     pub const fn new(index_offset: u32) -> Self {
         Self(index_offset)

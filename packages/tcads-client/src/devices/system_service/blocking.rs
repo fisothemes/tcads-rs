@@ -840,6 +840,55 @@ impl AdsSystemService {
             .into()),
         }
     }
+
+    /// Reads the environment variables of the target as name and value pairs.
+    ///
+    /// These are the variables the System Service sees, not those of the user who is logged in. It is a
+    /// 32-bit program on Windows, so `ProgramFiles` for example leads to `Program Files (x86)`.
+    ///
+    /// They can hold secrets such as access tokens, so be careful with logging them.
+    pub fn get_env_vars(&self) -> crate::Result<Vec<(String, String)>> {
+        self.read_env_vars(IndexOffset::ZERO)
+    }
+
+    /// Reads the environment variables TwinCAT adds, e.g. `TC_INSTALLPATH`, as name and value
+    /// pairs.
+    pub fn get_twincat_env_vars(&self) -> crate::Result<Vec<(String, String)>> {
+        self.read_env_vars(IndexOffset::SYSTEM_SERVICE_ENV_VARS_TWINCAT)
+    }
+
+    fn read_env_vars(&self, offset: IndexOffset) -> crate::Result<Vec<(String, String)>> {
+        let len = self
+            .device
+            .read(self.target, IndexGroup::SYSTEM_SERVICE_ENV_VARS, offset, 4)?;
+        let len = shared::decode_u32_le(&len)?;
+
+        let data = self.device.read(
+            self.target,
+            IndexGroup::SYSTEM_SERVICE_ENV_VARS,
+            offset,
+            len,
+        )?;
+
+        shared::parse_env_vars(&data)
+    }
+
+    /// Replaces variables such as `%TEMP%` in `text` with their values on the target.
+    ///
+    /// Unknown variables are left as they are.
+    pub fn expand_env_vars(&self, text: impl AsRef<str>) -> crate::Result<String> {
+        let request = shared::build_expand_request(text.as_ref())?;
+
+        let data = self.device.read_write(
+            self.target,
+            IndexGroup::SYSTEM_SERVICE_ENV_VARS,
+            IndexOffset::SYSTEM_SERVICE_ENV_VARS_EXPAND,
+            shared::MAX_ENTRY_LEN,
+            request,
+        )?;
+
+        shared::parse_expanded(&data)
+    }
 }
 
 impl AdsDeviceExt for AdsSystemService {
