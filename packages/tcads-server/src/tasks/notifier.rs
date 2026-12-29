@@ -1,7 +1,6 @@
 use super::Registry;
-use tcads_core::protocol::{
-    AdsDeviceNotificationOwned, AdsNotificationSampleOwned, AdsStampHeaderOwned,
-};
+use super::outgoing::SampleQueue;
+use std::sync::Arc;
 use tcads_core::{AdsNotificationHandle, AmsAddr, WindowsFileTime};
 
 /// Sends notifications for one subscription. To send the samples of many subscriptions together,
@@ -12,7 +11,7 @@ use tcads_core::{AdsNotificationHandle, AmsAddr, WindowsFileTime};
 /// request's [`AdsNotificationAttrib`](tcads_core::AdsNotificationAttrib).
 ///
 /// A notifier can move to another thread, and several threads can share one through a reference
-/// or an [`Arc`](std::sync::Arc).
+/// or an [`Arc`].
 ///
 /// # When a Subscription Ends
 ///
@@ -29,7 +28,10 @@ use tcads_core::{AdsNotificationHandle, AmsAddr, WindowsFileTime};
 /// # Queueing
 ///
 /// Samples are queued and `notify` never waits for the connection. If you send faster than the
-/// connection can carry, the queue keeps growing.
+/// connection can carry, a subscription holds up to 10,000 unsent samples. After that, the oldest
+/// one makes room for the new one, so the client always ends up with the latest value.
+/// [`missed`](Self::missed) counts the dropped ones, and [`set_limit`](Self::set_limit) changes
+/// how many are held.
 ///
 /// # Example
 ///
@@ -71,22 +73,22 @@ use tcads_core::{AdsNotificationHandle, AmsAddr, WindowsFileTime};
 pub struct Notifier {
     handle: AdsNotificationHandle,
     client: AmsAddr,
-    source: AmsAddr,
     registry: Registry,
+    samples: Arc<SampleQueue>,
 }
 
 impl Notifier {
     pub(crate) fn new(
         handle: AdsNotificationHandle,
         client: AmsAddr,
-        source: AmsAddr,
         registry: Registry,
+        samples: Arc<SampleQueue>,
     ) -> Self {
         Self {
             handle,
             client,
-            source,
             registry,
+            samples,
         }
     }
 
@@ -98,11 +100,6 @@ impl Notifier {
     /// The client that subscribed.
     pub fn client(&self) -> AmsAddr {
         self.client
-    }
-
-    /// This server, where the samples come from.
-    pub(crate) fn source(&self) -> AmsAddr {
-        self.source
     }
 
     pub(crate) fn registry(&self) -> &Registry {
@@ -164,11 +161,23 @@ impl Notifier {
             return Err(crate::Error::EmptyNotification);
         }
 
-        let sample = AdsNotificationSampleOwned::new(self.handle, data);
-        let stamp = AdsStampHeaderOwned::new(timestamp, vec![sample]);
-        let frame =
-            AdsDeviceNotificationOwned::new(self.client, self.source, vec![stamp]).into_frame();
-        self.registry.publish(self.handle, frame)
+        self.registry.publish(self.handle, timestamp, data.to_vec())
+    }
+
+    /// How many samples of this subscription were dropped so far, because they were queued faster
+    /// than the connection could carry them.
+    ///
+    /// Only counts samples that this server dropped. TwinCAT's router can drop samples too, and
+    /// nothing tells the server about those.
+    pub fn missed(&self) -> u64 {
+        self.samples.missed()
+    }
+
+    /// Changes how many unsent samples are held, at least 1. The default is 10,000.
+    ///
+    /// When there are more, the oldest ones are dropped, and [`missed`](Self::missed) counts them.
+    pub fn set_limit(&self, limit: usize) {
+        self.samples.set_limit(limit);
     }
 
     /// Ends the subscription and tells the client with a sample without data. Does nothing if it

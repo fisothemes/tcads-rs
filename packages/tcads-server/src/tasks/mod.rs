@@ -11,7 +11,7 @@
 //! - A [`Notifier`] sends the samples of one subscription, and a [`NotificationBatch`] those of
 //!   many at once.
 //! - The [`Registry`] connects them. It knows which requests are unanswered and which
-//!   subscriptions are open, and queues every outgoing frame on a [`FrameSender`].
+//!   subscriptions are open, and queues everything that goes out on a [`FrameSender`].
 //!
 //! # Frames the reader handles
 //!
@@ -38,9 +38,9 @@
 
 mod dispatch;
 pub mod frame_sender;
-mod merge;
 pub mod notification_batch;
 pub mod notifier;
+pub mod outgoing;
 pub mod registry;
 pub mod request;
 pub mod responder;
@@ -54,5 +54,6 @@ pub mod tokio;
 pub use frame_sender::FrameSender;
 pub use notification_batch::NotificationBatch;
 pub use notifier::Notifier;
+pub use outgoing::Outgoing;
 pub use registry::Registry;
 pub use request::AdsRequest;

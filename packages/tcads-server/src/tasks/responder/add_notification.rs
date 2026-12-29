@@ -14,7 +14,7 @@ impl Responder<AdsAddDeviceNotificationResponse> {
     /// [`Error::Disconnected`](crate::Error::Disconnected) if the connection has ended.
     pub fn ok(mut self) -> crate::Result<Notifier> {
         self.answered = true;
-        let handles = self.registry.subscribe(self.id, 1, |handles| {
+        let mut opened = self.registry.subscribe(self.id, 1, |handles| {
             AdsAddDeviceNotificationResponse::new(
                 self.target,
                 self.source,
@@ -24,12 +24,9 @@ impl Responder<AdsAddDeviceNotificationResponse> {
             )
             .into_frame()
         })?;
-        Ok(Notifier::new(
-            handles[0],
-            self.target,
-            self.source,
-            self.registry.clone(),
-        ))
+        let (handle, samples) = opened.remove(0);
+        let registry = self.registry.clone();
+        Ok(Notifier::new(handle, self.target, registry, samples))
     }
 }
 

@@ -45,9 +45,9 @@ tcads-server/
   ├── tasks/
   │     ├── request.rs             # AdsRequest: everything your server can receive
   │     ├── responder/             # Responder<T>, and the `ok` of each command
-  │     ├── merge.rs               # Merges waiting notifications into fewer frames
   │     ├── notifier.rs            # Notifier: samples of one subscription
   │     ├── notification_batch.rs  # NotificationBatch: samples of many at once
+  │     ├── outgoing.rs            # What waits to be sent, and the limit on samples
   │     ├── registry.rs            # Unanswered requests and open subscriptions
   │     ├── sum.rs                 # Parses sum commands
   │     ├── dispatch.rs            # What the reader does with each frame
@@ -244,8 +244,9 @@ Four things to know:
 - An empty sample means "this subscription has ended" to a client, so `notify` refuses empty data.
 - `notify` returns `Error::NotificationClosed` when only that subscription has ended. The server
   and its other subscriptions carry on, so do not let a `?` on it stop your main loop.
-- Samples are queued without a limit. Sending faster than the connection can carry uses more and
-  more memory.
+- A subscription holds up to 10,000 samples that are not sent yet. When you send faster than the
+  connection can carry, the oldest ones are dropped. `Notifier::missed` counts them, and
+  `Notifier::set_limit` changes how many are held.
 - `Ok` from `notify` means that the sample is queued, not that it arrived. TwinCAT's router drops
   messages without an error when too many wait to be delivered. In tests against a local router,
   that took a call every 20 µs or faster, but a very busy CPU can make it happen sooner. For data

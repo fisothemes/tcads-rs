@@ -2,7 +2,8 @@
 //! an answer, and the open subscriptions.
 
 use super::FrameSender;
-use super::notification_batch::{Sample, pack};
+use super::notification_batch::{BatchSample, Sample, check_len};
+use super::outgoing::{Outgoing, SampleQueue};
 use super::responder::error_resp_frame;
 use std::collections::HashMap;
 use std::fmt;
@@ -24,8 +25,8 @@ use tcads_core::{
 ///
 /// The registry owns the only [`FrameSender`] to the writer, and drops it when it closes. The
 /// writer then finishes its queue and exits, however many clones of the registry still exist.
-/// Requests without an answer get `AdsErrDeviceAborted` first, and every subscriber gets a sample
-/// without data.
+/// Before that, requests without an answer get `AdsErrDeviceAborted`, and every subscriber gets a
+/// sample without data after its other samples.
 ///
 /// # Locking
 ///
@@ -44,6 +45,8 @@ struct Inner {
     next_id: u64,
     subscriptions: HashMap<AdsNotificationHandle, Subscription>,
     last_handle: u32,
+    /// Counts what was sent, so samples of different subscriptions stay in order.
+    order: u64,
 }
 
 /// Identifies a pending request. Invoke IDs cannot do this, because clients choose them and may
@@ -73,17 +76,36 @@ impl PendingRequest {
     }
 }
 
-/// An open subscription.
-#[derive(Debug, Clone, Copy)]
+/// The data of the sample that tells a client its handle is no longer valid.
+const ENDED: Vec<u8> = Vec::new();
+
+/// An open subscription, and its samples that are not sent yet.
+#[derive(Debug, Clone)]
 struct Subscription {
     client: AmsAddr,
     source: AmsAddr,
+    samples: Arc<SampleQueue>,
 }
 
 impl Subscription {
-    /// The sample without data that tells the client its handle is no longer valid.
-    fn ended(&self, handle: AdsNotificationHandle, timestamp: WindowsFileTime) -> Sample {
-        Sample::new(handle, self.client, self.source, timestamp, Vec::new())
+    /// Queues a sample. Returns what to send to the writer, if it does not know yet that this
+    /// subscription has samples.
+    fn queue(
+        &self,
+        handle: AdsNotificationHandle,
+        timestamp: WindowsFileTime,
+        order: u64,
+        data: Vec<u8>,
+    ) -> Option<Outgoing> {
+        let was_empty = self.samples.push(Sample {
+            handle,
+            client: self.client,
+            source: self.source,
+            timestamp,
+            order,
+            data,
+        });
+        was_empty.then(|| Outgoing::Samples(Arc::clone(&self.samples)))
     }
 }
 
@@ -96,6 +118,7 @@ impl Registry {
             next_id: 0,
             subscriptions: HashMap::new(),
             last_handle: 0,
+            order: 0,
         })))
     }
 
@@ -143,7 +166,7 @@ impl Registry {
         id: RequestId,
         count: usize,
         answer: impl FnOnce(&[AdsNotificationHandle]) -> AmsFrame,
-    ) -> crate::Result<Vec<AdsNotificationHandle>> {
+    ) -> crate::Result<Vec<(AdsNotificationHandle, Arc<SampleQueue>)>> {
         let mut inner = self.lock();
         let Some(request) = inner.pending.remove(&id) else {
             return Err(crate::Error::Disconnected);
@@ -152,14 +175,18 @@ impl Registry {
         let handles: Vec<_> = (0..count).map(|_| inner.next_handle()).collect();
         inner.send(answer(&handles))?;
 
-        let subscription = Subscription {
-            client: request.target,
-            source: request.source,
-        };
-        inner
-            .subscriptions
-            .extend(handles.iter().map(|handle| (*handle, subscription)));
-        Ok(handles)
+        let mut opened = Vec::with_capacity(count);
+        for handle in handles {
+            let samples = Arc::new(SampleQueue::new());
+            let subscription = Subscription {
+                client: request.target,
+                source: request.source,
+                samples: Arc::clone(&samples),
+            };
+            inner.subscriptions.insert(handle, subscription);
+            opened.push((handle, samples));
+        }
+        Ok(opened)
     }
 
     /// Whether a subscription is open.
@@ -171,27 +198,43 @@ impl Registry {
     pub(crate) fn publish(
         &self,
         handle: AdsNotificationHandle,
-        frame: AmsFrame,
+        timestamp: WindowsFileTime,
+        data: Vec<u8>,
     ) -> crate::Result<()> {
+        check_len(&data);
         let mut inner = self.lock();
         if inner.write_tx.is_none() {
             return Err(crate::Error::Disconnected);
         }
-        if !inner.subscriptions.contains_key(&handle) {
+        inner.order += 1;
+        let order = inner.order;
+        let Some(subscription) = inner.subscriptions.get(&handle) else {
             return Err(crate::Error::NotificationClosed);
+        };
+        match subscription.queue(handle, timestamp, order, data) {
+            Some(samples) => inner.send(samples),
+            None => Ok(()),
         }
-        inner.send(frame)
     }
 
     /// Queues samples for many subscriptions, leaving out those that have ended.
-    pub(crate) fn publish_batch(&self, mut samples: Vec<Sample>) -> crate::Result<()> {
+    pub(crate) fn publish_batch(&self, mut samples: Vec<BatchSample>) -> crate::Result<()> {
+        samples.iter().for_each(|(_, _, data)| check_len(data));
+        samples.sort_by_key(|(_, timestamp, _)| *timestamp);
+
         let mut inner = self.lock();
         if inner.write_tx.is_none() {
             return Err(crate::Error::Disconnected);
         }
-        samples.retain(|sample| inner.subscriptions.contains_key(&sample.handle()));
-        for frame in pack(samples) {
-            inner.send(frame)?;
+        inner.order += 1;
+        let order = inner.order;
+        for (handle, timestamp, data) in samples {
+            let subscription = inner.subscriptions.get(&handle);
+            if let Some(samples) =
+                subscription.and_then(|s| s.queue(handle, timestamp, order, data))
+            {
+                inner.send(samples)?;
+            }
         }
         Ok(())
     }
@@ -206,8 +249,11 @@ impl Registry {
     pub(crate) fn unsubscribe(&self, handle: AdsNotificationHandle) {
         let mut inner = self.lock();
         if let Some(subscription) = inner.subscriptions.remove(&handle) {
-            for frame in pack(vec![subscription.ended(handle, WindowsFileTime::now())]) {
-                let _ = inner.send(frame);
+            inner.order += 1;
+            let order = inner.order;
+            if let Some(samples) = subscription.queue(handle, WindowsFileTime::now(), order, ENDED)
+            {
+                let _ = inner.send(samples);
             }
         }
     }
@@ -224,7 +270,7 @@ impl Registry {
         let Some(subscription) = inner
             .subscriptions
             .get(&handle)
-            .copied()
+            .cloned()
             .filter(|subscription| subscription.client == client)
         else {
             return false;
@@ -325,9 +371,9 @@ impl Inner {
         }
     }
 
-    fn send(&mut self, frame: AmsFrame) -> crate::Result<()> {
+    fn send(&mut self, outgoing: impl Into<Outgoing>) -> crate::Result<()> {
         let write_tx = self.write_tx.as_ref().ok_or(crate::Error::Disconnected)?;
-        if write_tx.send(frame).is_err() {
+        if write_tx.send(outgoing).is_err() {
             // The writer is gone, so nothing can be sent any more.
             self.write_tx = None;
             self.pending.clear();
@@ -338,24 +384,20 @@ impl Inner {
     }
 
     fn close(&mut self, last: Option<AmsFrame>) {
-        let Some(write_tx) = self.write_tx.take() else {
-            return;
-        };
-        for (_, request) in self.pending.drain() {
-            let _ = write_tx.send(request.aborted());
+        for (_, request) in std::mem::take(&mut self.pending) {
+            let _ = self.send(request.aborted());
         }
         let now = WindowsFileTime::now();
-        let ended = self
-            .subscriptions
-            .drain()
-            .map(|(handle, subscription)| subscription.ended(handle, now))
-            .collect();
-        for frame in pack(ended) {
-            let _ = write_tx.send(frame);
+        self.order += 1;
+        for (handle, subscription) in std::mem::take(&mut self.subscriptions) {
+            if let Some(samples) = subscription.queue(handle, now, self.order, ENDED) {
+                let _ = self.send(samples);
+            }
         }
         if let Some(frame) = last {
-            let _ = write_tx.send(frame);
+            let _ = self.send(frame);
         }
+        self.write_tx = None;
     }
 }
 

@@ -638,7 +638,7 @@ impl AdsDevice {
     /// A sample without data means that the device ended the subscription, for example because
     /// its handle became invalid. The receiver yields that sample, and then [`None`].
     ///
-    /// The receiver holds up to 2000 unread samples. If you read more slowly than they arrive, the
+    /// The receiver holds up to 10,000 unread samples. If you read more slowly than they arrive, the
     /// oldest ones are dropped, see [`NotificationReceiver`].
     ///
     /// # Note

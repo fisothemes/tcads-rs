@@ -25,7 +25,7 @@ impl Responder<SumAddNotificationResponse> {
 
         let (target, source, invoke_id) = (self.target, self.source, self.invoke_id);
         self.answered = true;
-        let handles = self.registry.subscribe(self.id, accepted, |handles| {
+        let opened = self.registry.subscribe(self.id, accepted, |handles| {
             let mut handles = handles.iter();
             let mut answer = Vec::with_capacity(results.len() * 8);
             for result in &results {
@@ -42,9 +42,9 @@ impl Responder<SumAddNotificationResponse> {
         })?;
 
         // There is exactly one handle per accepted item.
-        let mut notifiers = handles
+        let mut notifiers = opened
             .into_iter()
-            .map(|handle| Notifier::new(handle, target, source, self.registry.clone()));
+            .map(|(handle, samples)| Notifier::new(handle, target, self.registry.clone(), samples));
         Ok(results
             .into_iter()
             .filter_map(|result| match result {

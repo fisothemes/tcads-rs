@@ -39,7 +39,7 @@ use tcads_core::{AMS_FRAME_MAX_LEN, AdsNotificationHandle, AmsAddr, AmsFrame, Wi
 pub struct NotificationBatch {
     timestamp: WindowsFileTime,
     /// The samples for each server device the notifiers belong to. Nearly always just one.
-    devices: Vec<(Registry, Vec<Sample>)>,
+    devices: Vec<(Registry, Vec<BatchSample>)>,
 }
 
 impl NotificationBatch {
@@ -76,13 +76,7 @@ impl NotificationBatch {
         }
 
         let registry = notifier.registry();
-        let sample = Sample::new(
-            notifier.handle(),
-            notifier.client(),
-            notifier.source(),
-            timestamp,
-            data,
-        );
+        let sample = (notifier.handle(), timestamp, data.to_vec());
         match self.devices.iter_mut().find(|(r, _)| r.is_same(registry)) {
             Some((_, samples)) => samples.push(sample),
             None => self.devices.push((registry.clone(), vec![sample])),
@@ -91,6 +85,9 @@ impl NotificationBatch {
     }
 
     /// Queues the samples for sending. An empty batch sends nothing.
+    ///
+    /// The limit of [`Notifier::set_limit`] also applies here. If a batch holds more samples than
+    /// that for one subscription, the oldest ones are dropped.
     ///
     /// Samples of subscriptions that have ended are left out, and the others are still sent. You
     /// learn about ended subscriptions through
@@ -121,42 +118,31 @@ impl Default for NotificationBatch {
     }
 }
 
+/// A sample in a batch: its subscription, when it was taken, and its data.
+pub(crate) type BatchSample = (AdsNotificationHandle, WindowsFileTime, Vec<u8>);
+
+/// A frame does not grow past this size (1 MiB), unless the samples in it belong together.
+const MAX_PACKED_LEN: usize = 1024 * 1024;
+
 /// One sample and where it goes.
 #[derive(Debug)]
 pub(crate) struct Sample {
-    handle: AdsNotificationHandle,
-    client: AmsAddr,
-    source: AmsAddr,
-    timestamp: WindowsFileTime,
-    data: Vec<u8>,
-}
-
-impl Sample {
-    pub(crate) fn new(
-        handle: AdsNotificationHandle,
-        client: AmsAddr,
-        source: AmsAddr,
-        timestamp: WindowsFileTime,
-        data: impl Into<Vec<u8>>,
-    ) -> Self {
-        Self {
-            handle,
-            client,
-            source,
-            timestamp,
-            data: data.into(),
-        }
-    }
-
-    pub(crate) fn handle(&self) -> AdsNotificationHandle {
-        self.handle
-    }
+    pub handle: AdsNotificationHandle,
+    pub client: AmsAddr,
+    pub source: AmsAddr,
+    pub timestamp: WindowsFileTime,
+    /// Later samples have a higher number. Those of one batch have the same.
+    pub order: u64,
+    pub data: Vec<u8>,
 }
 
 /// Packs samples into as few frames as possible: one per client, unless they do not fit.
+///
+/// Samples are in the order they were sent, and those of one batch in the order of their
+/// timestamps.
 pub(crate) fn pack(mut samples: Vec<Sample>) -> Vec<AmsFrame> {
     // A stable sort, so samples with equal timestamps stay in the order they were added.
-    samples.sort_by_key(|sample| (sample.client, sample.source, sample.timestamp));
+    samples.sort_by_key(|sample| (sample.client, sample.source, sample.order, sample.timestamp));
 
     let mut frames: Vec<FrameBuilder> = Vec::new();
     for sample in samples {
@@ -172,12 +158,28 @@ pub(crate) fn pack(mut samples: Vec<Sample>) -> Vec<AmsFrame> {
     frames.into_iter().map(FrameBuilder::build).collect()
 }
 
+/// Panics if a sample with `data` does not fit in a frame. The writer must not find out, because
+/// that would end the connection.
+pub(crate) fn check_len(data: &[u8]) {
+    const MAX: usize = AMS_FRAME_MAX_LEN
+        - FrameBuilder::HEADER_SIZE
+        - FrameBuilder::STAMP_SIZE
+        - FrameBuilder::SAMPLE_SIZE;
+    assert!(
+        data.len() <= MAX,
+        "Sample too large: {} bytes (max {MAX})",
+        data.len()
+    );
+}
+
 /// A notification frame for one client: stamps, each with its samples.
 struct FrameBuilder {
     client: AmsAddr,
     source: AmsAddr,
     stamps: Vec<(WindowsFileTime, Vec<AdsNotificationSampleOwned>)>,
     size: usize,
+    /// The order of the last sample.
+    order: u64,
 }
 
 impl FrameBuilder {
@@ -194,12 +196,17 @@ impl FrameBuilder {
             source,
             stamps: Vec::new(),
             size: Self::HEADER_SIZE,
+            order: 0,
         }
     }
 
     fn has_room_for(&self, sample: &Sample) -> bool {
+        let limit = match self.order == sample.order {
+            true => AMS_FRAME_MAX_LEN,
+            false => MAX_PACKED_LEN,
+        };
         (self.client, self.source) == (sample.client, sample.source)
-            && self.size + self.cost(sample) <= AMS_FRAME_MAX_LEN
+            && self.size + self.cost(sample) <= limit
     }
 
     /// The bytes `sample` would add.
@@ -213,6 +220,7 @@ impl FrameBuilder {
 
     fn push(&mut self, sample: Sample) {
         self.size += self.cost(&sample);
+        self.order = sample.order;
         let owned = AdsNotificationSampleOwned::new(sample.handle, sample.data);
         match self.stamps.last_mut() {
             Some((timestamp, samples)) if *timestamp == sample.timestamp => samples.push(owned),

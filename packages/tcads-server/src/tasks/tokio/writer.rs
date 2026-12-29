@@ -1,16 +1,16 @@
-use crate::tasks::merge::{MAX_WAITING_FRAMES, merge};
-use tcads_core::{AmsCommand, AmsFrame};
+use crate::tasks::outgoing::{MAX_WAITING, Outgoing, to_frames};
+use tcads_core::AmsCommand;
 use tcads_io::tokio::AmsWriter;
 use tokio::io::AsyncWrite;
 use tokio::sync::mpsc::{self, UnboundedReceiver as Receiver, UnboundedSender as Sender};
 use tokio::task::JoinHandle;
 
-/// Spawns a dedicated writer task for serializing [AMS frames](AmsFrame) onto an async byte stream.
+/// Spawns a dedicated writer task for serializing [AMS frames](tcads_core::AmsFrame) onto an async byte stream.
 ///
 /// Frames are written in the order they are sent, so a `PortClose` queued after a response
 /// goes out after it.
 ///
-/// Notifications for the same client that are already waiting are merged into one frame, because
+/// Samples for the same client that are already waiting are packed into one frame, because
 /// TwinCAT's router drops messages when too many arrive together. A sample never waits for another
 /// one to arrive.
 ///
@@ -27,16 +27,16 @@ impl AmsResponseWriter {
     /// If called outside a Tokio runtime.
     pub fn spawn<W: AsyncWrite + Unpin + Send + 'static>(
         writer: AmsWriter<W>,
-    ) -> (Sender<AmsFrame>, JoinHandle<()>) {
+    ) -> (Sender<Outgoing>, JoinHandle<()>) {
         let (tx, rx) = mpsc::unbounded_channel();
         let handle = tokio::spawn(Self::proc(writer, rx));
         (tx, handle)
     }
 
-    async fn proc<W: AsyncWrite + Unpin>(mut writer: AmsWriter<W>, mut rx: Receiver<AmsFrame>) {
+    async fn proc<W: AsyncWrite + Unpin>(mut writer: AmsWriter<W>, mut rx: Receiver<Outgoing>) {
         let mut waiting = Vec::new();
-        while rx.recv_many(&mut waiting, MAX_WAITING_FRAMES).await > 0 {
-            for frame in merge(waiting.drain(..)) {
+        while rx.recv_many(&mut waiting, MAX_WAITING).await > 0 {
+            for frame in to_frames(waiting.drain(..)) {
                 let is_close = frame.header().command() == AmsCommand::PortClose;
                 if writer.write_frame(&frame).await.is_err() || is_close {
                     return;

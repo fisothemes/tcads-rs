@@ -13,7 +13,7 @@ use std::collections::VecDeque;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// How many unread samples a subscription holds, unless you change it with `set_limit`.
-pub const DEFAULT_LIMIT: usize = 2000;
+pub const DEFAULT_LIMIT: usize = 10_000;
 
 /// What the two ends of a channel share. `W` is what wakes the receiver.
 struct Shared<W> {
@@ -26,11 +26,19 @@ struct Queue {
     limit: usize,
     sender_gone: bool,
     receiver_gone: bool,
+    /// How many threads wait for a sample. Waking nobody still costs a system call, so the blocking
+    /// sender checks this first.
+    #[cfg(feature = "blocking")]
+    waiting: usize,
 }
 
 impl Queue {
-    /// Adds a sample, and drops the oldest ones if there are too many.
-    fn push(&mut self, sample: AdsNotification) {
+    /// Adds a sample, and drops the oldest ones if there are too many. Does nothing, and returns
+    /// `false`, if the receiver is gone.
+    fn push(&mut self, sample: AdsNotification) -> bool {
+        if self.receiver_gone {
+            return false;
+        }
         self.samples.push_back(sample);
         while self.samples.len() > self.limit
             && let Some(dropped) = self.samples.pop_front()
@@ -38,6 +46,7 @@ impl Queue {
         {
             oldest.missed += dropped.missed + 1;
         }
+        true
     }
 }
 
@@ -49,6 +58,8 @@ impl<W> Shared<W> {
                 limit: DEFAULT_LIMIT,
                 sender_gone: false,
                 receiver_gone: false,
+                #[cfg(feature = "blocking")]
+                waiting: 0,
             }),
             receiver,
         }
@@ -57,15 +68,6 @@ impl<W> Shared<W> {
     /// Ignores poisoning. No code that can panic runs under the lock.
     fn lock(&self) -> MutexGuard<'_, Queue> {
         self.queue.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Adds a sample, unless the receiver is gone. Returns whether it was added.
-    fn push(&self, sample: AdsNotification) -> bool {
-        let mut queue = self.lock();
-        if !queue.receiver_gone {
-            queue.push(sample);
-        }
-        !queue.receiver_gone
     }
 
     fn set_limit(&self, limit: usize) {
@@ -106,8 +108,13 @@ pub mod blocking {
         ///
         /// Returns `false` if the receiver is gone.
         pub fn send(&self, sample: AdsNotification) -> bool {
-            let sent = self.0.push(sample);
-            self.0.receiver.notify_one();
+            let mut queue = self.0.lock();
+            let sent = queue.push(sample);
+            let is_waiting = queue.waiting > 0;
+            drop(queue);
+            if is_waiting {
+                self.0.receiver.notify_one();
+            }
             sent
         }
     }
@@ -139,23 +146,27 @@ pub mod blocking {
         ///
         /// Returns [`Err`] once the subscription has ended and every sample was read.
         pub fn recv(&self) -> Result<AdsNotification, RecvError> {
-            let queue = self.0.lock();
+            let mut queue = self.0.lock();
+            queue.waiting += 1;
             let mut queue = self
                 .0
                 .receiver
                 .wait_while(queue, |q| q.samples.is_empty() && !q.sender_gone)
                 .unwrap_or_else(PoisonError::into_inner);
+            queue.waiting -= 1;
             queue.samples.pop_front().ok_or(RecvError)
         }
 
         /// Blocks until a sample arrives or `timeout` elapses.
         pub fn recv_timeout(&self, timeout: Duration) -> Result<AdsNotification, RecvTimeoutError> {
-            let queue = self.0.lock();
+            let mut queue = self.0.lock();
+            queue.waiting += 1;
             let (mut queue, _) = self
                 .0
                 .receiver
                 .wait_timeout_while(queue, timeout, |q| q.samples.is_empty() && !q.sender_gone)
                 .unwrap_or_else(PoisonError::into_inner);
+            queue.waiting -= 1;
             match queue.samples.pop_front() {
                 Some(sample) => Ok(sample),
                 None if queue.sender_gone => Err(RecvTimeoutError::Disconnected),
@@ -244,7 +255,7 @@ pub mod tokio {
         ///
         /// Returns `false` if the receiver is gone.
         pub fn send(&self, sample: AdsNotification) -> bool {
-            let sent = self.0.push(sample);
+            let sent = self.0.lock().push(sample);
             self.0.receiver.wake();
             sent
         }

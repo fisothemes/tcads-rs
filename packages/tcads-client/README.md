@@ -227,7 +227,7 @@ A device can end a subscription itself, by sending a sample without data. `Value
 
 #### When you read too slowly
 
-A subscription holds up to 2000 unread samples. When it is full, the oldest one makes room for the
+A subscription holds up to 10,000 unread samples. When it is full, the oldest one makes room for the
 new one. So a slow reader never holds up the rest of the connection, and always ends up with the
 latest value. `missed` says how many samples were dropped right before the one you got:
 
@@ -245,7 +245,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Duration::ZERO,
         Duration::ZERO,
     )?;
-    rx.set_limit(10_000);
+    rx.set_limit(50_000);
 
     while let Ok(n) = rx.recv() {
         if n.missed() > 0 {
