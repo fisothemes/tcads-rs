@@ -1,5 +1,6 @@
 pub mod ads_device;
 pub mod ams_logger;
+pub mod coe;
 pub mod ethercat_master;
 pub mod event_logger;
 pub mod io;
@@ -15,6 +16,7 @@ pub mod task;
 pub mod blocking {
     pub use super::ads_device::blocking::{AdsDevice, AdsDeviceExt, StateReceiver};
     pub use super::ams_logger::blocking::AdsAmsLogger;
+    pub use super::coe::blocking::AdsCoe;
     pub use super::ethercat_master::blocking::AdsEtherCatMaster;
     pub use super::event_logger::blocking::{AdsEventLogger, AdsEventReceiver};
     pub use super::io::blocking::AdsIo;
@@ -36,6 +38,7 @@ pub mod blocking {
 pub mod tokio {
     pub use super::ads_device::tokio::{AdsDevice, AdsDeviceExt, StateReceiver};
     pub use super::ams_logger::tokio::AdsAmsLogger;
+    pub use super::coe::tokio::AdsCoe;
     pub use super::ethercat_master::tokio::AdsEtherCatMaster;
     pub use super::event_logger::tokio::{AdsEventLogger, AdsEventReceiver};
     pub use super::io::tokio::AdsIo;

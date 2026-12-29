@@ -123,7 +123,8 @@ pub mod frame;
 pub mod protocol;
 
 pub use ads::{
-    AdsArrayInfo, AdsAttribute, AdsCommand, AdsDeviceVersion, AdsEnumInfo, AdsError,
+    AdsArrayInfo, AdsAttribute, AdsCoeAccess, AdsCoeEntryInfo, AdsCoeObjectInfo, AdsCoeObjectKind,
+    AdsCoeObjectList, AdsCommand, AdsDeviceVersion, AdsEnumInfo, AdsError,
     AdsEtherCatFrameCounters, AdsEtherCatIdentity, AdsEtherCatLinkFlags, AdsEtherCatSlaveState,
     AdsEtherCatState, AdsEvent, AdsEventArgument, AdsEventChange, AdsEventChangeKind,
     AdsEventConfirmation, AdsEventSeverity, AdsEventType, AdsFieldInfo, AdsFileAttributes,

@@ -223,6 +223,15 @@ impl IndexGroup {
     /// Read the identity of the EtherCAT slave whose address is the index offset. (`0x0011`)
     pub const ETHERCAT_SLAVE_IDENTITY: Self = Self(0x0011);
 
+    /// Read and write the entries of a CoE object dictionary. (`0xF302`)
+    pub const COE_SDO: Self = Self(0xF302);
+    /// List the objects of a CoE object dictionary. (`0xF3FC`)
+    pub const COE_SDO_INFO_LIST: Self = Self(0xF3FC);
+    /// Read the description of an object in a CoE object dictionary. (`0xF3FD`)
+    pub const COE_SDO_INFO_OBJECT: Self = Self(0xF3FD);
+    /// Read the description of an entry in a CoE object dictionary. (`0xF3FE`)
+    pub const COE_SDO_INFO_ENTRY: Self = Self(0xF3FE);
+
     /// Control the AMS logger and read its settings. (`0x1000`)
     pub const AMS_LOGGER: Self = Self(0x1000);
 

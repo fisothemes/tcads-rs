@@ -115,6 +115,9 @@ pub enum AdsError {
     /// Invalid event format or content.
     #[error("Invalid event: {0}")]
     InvalidAdsEvent(#[from] AdsEventError),
+    /// Invalid CoE description format or content.
+    #[error("Invalid CoE description: {0}")]
+    InvalidAdsCoe(#[from] AdsCoeError),
     /// Invalid ADS data length format or content (not header or return code).
     #[error("Unexpected data length: expected {expected} bytes, got {got} bytes")]
     UnexpectedDataLength { expected: usize, got: usize },
@@ -429,4 +432,12 @@ pub enum AdsEventError {
     InvalidSource,
     #[error("Unexpected answer: expected type {expected}, got {got}")]
     UnexpectedAnswer { expected: u16, got: u16 },
+}
+
+/// Error returned when parsing an [`AdsCoeObjectInfo`](super::AdsCoeObjectInfo) or an
+/// [`AdsCoeEntryInfo`](super::AdsCoeEntryInfo) fails.
+#[derive(Debug, Clone, thiserror::Error, PartialEq, Eq)]
+pub enum AdsCoeError {
+    #[error("Too short: expected at least {expected} bytes, got {got}")]
+    TooShort { expected: usize, got: usize },
 }

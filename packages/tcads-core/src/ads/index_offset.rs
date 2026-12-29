@@ -160,6 +160,10 @@ impl IndexOffset {
     /// requests reading the logged events. (`2`)
     pub const EVENT_LOGGER_LOGGED_EVENTS: Self = Self(2);
 
+    /// Flag bit for [`IndexGroup::COE_SDO`](super::IndexGroup::COE_SDO) requests. Set this bit to
+    /// read or write all entries of an object at once. (`0x0100`)
+    pub const COE_COMPLETE_ACCESS: Self = Self(0x0100);
+
     /// Offset for [`IndexGroup::SYSTEM_SERVICE_IP_HELPER`](super::IndexGroup::SYSTEM_SERVICE_IP_HELPER)
     /// requests reading the network adapters. (`1`)
     pub const SYSTEM_SERVICE_IP_HELPER_ADAPTERS: Self = Self(1);

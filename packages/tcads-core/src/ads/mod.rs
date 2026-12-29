@@ -1,4 +1,5 @@
 pub mod ams_logger_mode;
+pub mod coe;
 pub mod command;
 pub mod device_state;
 pub mod device_version;
@@ -45,11 +46,14 @@ pub mod trans_mode;
 pub mod windows_registry;
 
 pub use ams_logger_mode::AmsLoggerMode;
+pub use coe::{
+    AdsCoeAccess, AdsCoeEntryInfo, AdsCoeObjectInfo, AdsCoeObjectKind, AdsCoeObjectList,
+};
 pub use command::AdsCommand;
 pub use device_state::{AdsState, DeviceState};
 pub use device_version::AdsDeviceVersion;
 pub use error::{
-    AdsCommandError, AdsDeviceVersionError, AdsError, AdsEtherCatError, AdsEventError,
+    AdsCoeError, AdsCommandError, AdsDeviceVersionError, AdsError, AdsEtherCatError, AdsEventError,
     AdsFileEntryError, AdsFileHandleError, AdsFileStatusError, AdsHeaderError,
     AdsLicenseCheckError, AdsLicenseOnlineInfoError, AdsNetworkInfoError,
     AdsNotificationAttribError, AdsNotificationHandleError, AdsOsVersionError, AdsPortInfoError,
