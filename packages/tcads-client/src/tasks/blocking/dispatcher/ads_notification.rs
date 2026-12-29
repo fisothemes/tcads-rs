@@ -1,7 +1,7 @@
 use crate::notification::AdsNotification;
+use crate::notification::channel::blocking::{NotificationReceiver, NotificationSender, channel};
 use std::collections::HashMap;
-use std::sync::mpsc::{Receiver, Sender};
-use std::sync::{Mutex, mpsc};
+use std::sync::Mutex;
 use tcads_core::protocol::AdsNotificationSample;
 use tcads_core::{AdsNotificationHandle, AdsReturnCode, AmsAddr, InvokeId, WindowsFileTime};
 
@@ -17,8 +17,8 @@ pub type SubscriptionKey = (AmsAddr, AdsNotificationHandle);
 /// Subscriptions follow a two-phase lifecycle:
 ///
 /// 1. **Pre-registration**: Before the [`AdsAddDeviceNotificationRequest`](tcads_core::protocol::AdsAddDeviceNotificationRequest)
-///    is sent, a [`Sender`] is registered under the request's [`InvokeId`] via [`pre_register`](Self::pre_register).
-///    This way the [`Sender`] is ready when the response arrives.
+///    is sent, a [`NotificationSender`] is registered under the request's [`InvokeId`] via [`pre_register`](Self::pre_register).
+///    This way the [`NotificationSender`] is ready when the response arrives.
 ///
 /// 2. **Promotion**: Once the [`AdsAddDeviceNotificationResponse`](tcads_core::protocol::AdsAddDeviceNotificationResponse)
 ///    is received, the entry is re-keyed from its temporary [`InvokeId`] to a
@@ -33,9 +33,9 @@ pub type SubscriptionKey = (AmsAddr, AdsNotificationHandle);
 /// it arrived in. Dead receivers are pruned silently on dispatch.
 pub struct AdsNotificationDispatcher {
     /// Temporary storage keyed by invoke ID, waiting for handle assignment from the PLC.
-    pending: Mutex<HashMap<InvokeId, Sender<AdsNotification>>>,
+    pending: Mutex<HashMap<InvokeId, NotificationSender>>,
     /// Temporary storage for batch operations, where one invoke ID yields multiple handles.
-    pending_batches: Mutex<HashMap<InvokeId, Vec<Sender<AdsNotification>>>>,
+    pending_batches: Mutex<HashMap<InvokeId, Vec<NotificationSender>>>,
     /// Permanent storage keyed by [`SubscriptionKey`] once the device assigns a handle.
     subscriptions: Mutex<HashMap<SubscriptionKey, Subscription>>,
     /// The address each requested target answered from, when the two differ.
@@ -47,13 +47,13 @@ pub struct AdsNotificationDispatcher {
 
 /// Where the samples of a subscription go.
 struct Subscription {
-    tx: Sender<AdsNotification>,
+    tx: NotificationSender,
     /// Whether the caller has the handle, and so can delete the subscription.
     claimed: bool,
 }
 
 impl Subscription {
-    fn new(tx: Sender<AdsNotification>) -> Self {
+    fn new(tx: NotificationSender) -> Self {
         Self { tx, claimed: false }
     }
 }
@@ -95,10 +95,10 @@ impl AdsNotificationDispatcher {
     /// Must be called before dispatching the add notification request to the PLC,
     /// since the reader promotes it as soon as the response arrives.
     ///
-    /// Returns a [`Receiver`] that will yield an [`AdsNotification`] for each incoming
+    /// Returns a [`NotificationReceiver`] that will yield an [`AdsNotification`] for each incoming
     /// sample on this subscription.
-    pub fn pre_register(&self, invoke_id: InvokeId) -> crate::Result<Receiver<AdsNotification>> {
-        let (tx, rx) = mpsc::channel();
+    pub fn pre_register(&self, invoke_id: InvokeId) -> crate::Result<NotificationReceiver> {
+        let (tx, rx) = channel();
         self.pending.lock()?.insert(invoke_id, tx);
         Ok(rx)
     }
@@ -110,17 +110,17 @@ impl AdsNotificationDispatcher {
     ///
     /// Used by Sum Commands where a single network round-trip subscribes to multiple variables.
     ///
-    /// Returns one [`Receiver`] per requested subscription, in request order.
+    /// Returns one [`NotificationReceiver`] per requested subscription, in request order.
     pub fn pre_register_batch(
         &self,
         invoke_id: InvokeId,
         count: usize,
-    ) -> crate::Result<Vec<Receiver<AdsNotification>>> {
+    ) -> crate::Result<Vec<NotificationReceiver>> {
         let mut receivers = Vec::with_capacity(count);
         let mut senders = Vec::with_capacity(count);
 
         for _ in 0..count {
-            let (tx, rx) = mpsc::channel();
+            let (tx, rx) = channel();
             senders.push(tx);
             receivers.push(rx);
         }
@@ -230,7 +230,7 @@ impl AdsNotificationDispatcher {
         };
 
         let notification = AdsNotification::new(timestamp, sample.data().to_vec());
-        let gone = subscription.tx.send(notification).is_err();
+        let gone = !subscription.tx.send(notification);
         let ended = sample.data().is_empty();
         let abandoned = gone && !ended && !subscription.claimed;
 

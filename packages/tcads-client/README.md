@@ -43,7 +43,7 @@ tcads-client/
   │     ├── license/         # AdsLicense: license server (port 30)
   │     └── system_service/  # AdsSystemService: host OS, files, processes (port 10000)
   ├── tasks/                 # Reader, writer, and the dispatchers that route frames
-  ├── notif_guard.rs         # RAII guards that delete notifications on drop
+  ├── notification/          # AdsNotification, its channels, and guards that delete on drop
   └── error.rs
 ```
 
@@ -224,6 +224,45 @@ every edit.
 A device can end a subscription itself, by sending a sample without data. `ValueReceiver` returns
 `HandleInvalidated` for it, and the other receivers return `Disconnected`. A raw receiver from
 `add_notification` yields the empty sample. After that, the receiver is closed.
+
+#### When you read too slowly
+
+A subscription holds up to 2000 unread samples. When it is full, the oldest one makes room for the
+new one. So a slow reader never holds up the rest of the connection, and always ends up with the
+latest value. `missed` says how many samples were dropped right before the one you got:
+
+```rust,no_run
+use std::time::Duration;
+use tcads_client::devices::blocking::AdsRuntime;
+use tcads_core::{AdsTransMode, AmsAddr};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let runtime = AdsRuntime::connect(AmsAddr::from_local(851), None)?;
+
+    let (rx, _handle) = runtime.subscribe_value::<u32>(
+        "MAIN.nCount",
+        AdsTransMode::ServerOnChange,
+        Duration::ZERO,
+        Duration::ZERO,
+    )?;
+    rx.set_limit(10_000);
+
+    while let Ok(n) = rx.recv() {
+        if n.missed() > 0 {
+            eprintln!("Too slow, missed {} samples", n.missed());
+        }
+        println!("MAIN.nCount = {}", n.value());
+    }
+
+    Ok(())
+}
+```
+
+Every receiver has `set_limit`. Raise it when you need every sample but sometimes read late, or set
+it to 1 when you only want the latest value.
+
+`missed` only counts what the client dropped. TwinCAT's router can drop samples too, when it gets
+too many at once, and nothing tells the client about those.
 
 ### Calling PLC methods
 

@@ -1,4 +1,5 @@
 use crate::notification::AdsNotification;
+use crate::notification::channel::blocking::NotificationReceiver;
 use crate::notification::guard::blocking::NotificationGuard;
 use crate::tasks::blocking::{
     AdsNotificationDispatcher, AmsRequestDispatchKey, AmsRequestDispatcher, AmsRequestWriter,
@@ -575,7 +576,7 @@ impl AdsDevice {
 
     /// Registers a device notification on `target`.
     ///
-    /// Returns a [`Receiver`] and the [`AdsNotificationHandle`] assigned by the PLC. Each
+    /// Returns a [`NotificationReceiver`] and the [`AdsNotificationHandle`] assigned by the PLC. Each
     /// incoming sample arrives as an [`AdsNotification`] holding the sample's bytes and the
     /// timestamp the device stamped it with.
     ///
@@ -584,6 +585,9 @@ impl AdsDevice {
     ///
     /// A sample without data means that the device ended the subscription, for example because
     /// its handle became invalid. The receiver yields that sample, and then [`Err`].
+    ///
+    /// The receiver holds up to 2000 unread samples. If you read more slowly than they arrive, the
+    /// oldest ones are dropped, see [`NotificationReceiver`].
     ///
     /// # Note
     ///
@@ -594,7 +598,7 @@ impl AdsDevice {
         index_group: IndexGroup,
         index_offset: IndexOffset,
         notif_attr: AdsNotificationAttrib,
-    ) -> crate::Result<(Receiver<AdsNotification>, AdsNotificationHandle)> {
+    ) -> crate::Result<(NotificationReceiver, AdsNotificationHandle)> {
         let invoke_id = self.next_invoke_id();
 
         let rx = self.inner.ads_notifs.pre_register(invoke_id)?;
@@ -632,7 +636,7 @@ impl AdsDevice {
     /// Deletes a device notification on `target`.
     ///
     /// The receiver obtained from [`add_notification`](Self::add_notification)
-    /// will yield [`Err`] on its next [`recv`](Receiver::recv) call.
+    /// will yield [`Err`] on its next [`recv`](NotificationReceiver::recv) call.
     pub fn delete_notification(
         &self,
         target: AmsAddr,
@@ -932,7 +936,7 @@ impl AdsDevice {
     /// # Returns
     ///
     /// A vector containing a `Result` for every request.
-    /// * **Success:** Yields the assigned [`AdsNotificationHandle`] and a dedicated [`Receiver`] of [`AdsNotification`]s for that variable.
+    /// * **Success:** Yields the assigned [`AdsNotificationHandle`] and a dedicated [`NotificationReceiver`] of [`AdsNotification`]s for that variable.
     /// * **Failure:** Yields an `AdsReturnCode`. The internal channel is automatically dropped, preventing memory leaks.
     ///
     /// The receivers behave as those of [`add_notification`](Self::add_notification).
@@ -941,7 +945,7 @@ impl AdsDevice {
         &self,
         target: AmsAddr,
         requests: I,
-    ) -> crate::Result<Vec<Result<(AdsNotificationHandle, Receiver<AdsNotification>), AdsReturnCode>>>
+    ) -> crate::Result<Vec<Result<(AdsNotificationHandle, NotificationReceiver), AdsReturnCode>>>
     where
         I: IntoIterator<Item = R>,
         I::IntoIter: ExactSizeIterator,
@@ -1092,19 +1096,25 @@ impl AdsDevice {
 /// reported the change. The subscription is cancelled automatically when this is
 /// dropped, or explicitly via [`unsubscribe`](Self::unsubscribe).
 pub struct StateReceiver {
-    rx: Receiver<AdsNotification>,
+    rx: NotificationReceiver,
     guard: NotificationGuard,
 }
 
 impl StateReceiver {
     /// Creates a new instance of the [`StateReceiver`].
-    pub fn new(rx: Receiver<AdsNotification>, guard: NotificationGuard) -> Self {
+    pub fn new(rx: NotificationReceiver, guard: NotificationGuard) -> Self {
         Self { rx, guard }
     }
 
     /// Returns the notification handle for this subscription.
     pub fn handle(&self) -> AdsNotificationHandle {
         self.guard.handle()
+    }
+
+    /// Changes how many unread samples are held, at least 1. See
+    /// [`NotificationReceiver::set_limit`].
+    pub fn set_limit(&self, limit: usize) {
+        self.rx.set_limit(limit);
     }
 
     fn decode(
@@ -1259,7 +1269,7 @@ pub trait AdsDeviceExt {
         index_group: IndexGroup,
         index_offset: IndexOffset,
         notif_attr: AdsNotificationAttrib,
-    ) -> crate::Result<(Receiver<AdsNotification>, AdsNotificationHandle)> {
+    ) -> crate::Result<(NotificationReceiver, AdsNotificationHandle)> {
         self.device()
             .add_notification(self.target(), index_group, index_offset, notif_attr)
     }

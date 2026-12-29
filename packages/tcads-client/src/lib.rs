@@ -24,7 +24,8 @@
 //!     default methods such as `read_state`, `read_device_info`, `subscribe_state`,
 //!     `write_control`, `subscribe_router`, and target-free `read` / `write` / `read_write` /
 //!     notification helpers.
-//! - **[`notif_guard`]** - RAII guards that delete a notification on the router when dropped.
+//! - **[`notification`]** - [`AdsNotification`], the channels that carry them, and guards that
+//!   delete a subscription when dropped.
 //! - **[`tasks`]** - the reader, the writer, and the three dispatchers underneath `AdsDevice`.
 //!   Public so you can build your own device client on an existing connection.
 //! - **[`error`]** - [`Error`] and [`Result`], returned by every fallible call in the crate.

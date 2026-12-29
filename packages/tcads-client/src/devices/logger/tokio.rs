@@ -1,5 +1,6 @@
 use crate::devices::tokio::{AdsDevice, AdsDeviceExt};
 use crate::notification::AdsNotification;
+use crate::notification::channel::tokio::NotificationReceiver;
 use crate::notification::guard::tokio::NotificationGuard;
 use futures_core::Stream;
 use std::net::ToSocketAddrs;
@@ -11,7 +12,6 @@ use tcads_core::{
     AdsNotificationAttrib, AdsNotificationHandle, AdsTransMode, AmsAddr, AmsNetId, AmsPort,
     IndexGroup, IndexOffset, LogEntry, LogMessageType, WindowsFileTime,
 };
-use tokio::sync::mpsc::UnboundedReceiver as Receiver;
 use tokio::sync::mpsc::error::TryRecvError;
 
 /// An asynchronous [`AdsDevice`] client for the TwinCAT system logger on ADS port `100`.
@@ -198,19 +198,25 @@ impl AdsLogger {
 ///
 /// Obtain one by calling [`AdsLogger::subscribe`].
 pub struct LogEntryReceiver {
-    rx: Receiver<AdsNotification>,
+    rx: NotificationReceiver,
     guard: NotificationGuard,
 }
 
 impl LogEntryReceiver {
     /// Creates a new instance of the [`LogEntryReceiver`].
-    pub fn new(rx: Receiver<AdsNotification>, guard: NotificationGuard) -> Self {
+    pub fn new(rx: NotificationReceiver, guard: NotificationGuard) -> Self {
         Self { rx, guard }
     }
 
     /// Returns the notification handle for this subscription.
     pub fn handle(&self) -> AdsNotificationHandle {
         self.guard.handle()
+    }
+
+    /// Changes how many unread samples are held, at least 1. See
+    /// [`NotificationReceiver::set_limit`].
+    pub fn set_limit(&self, limit: usize) {
+        self.rx.set_limit(limit);
     }
 
     fn decode(notification: AdsNotification) -> crate::Result<AdsNotification<LogEntry>> {
@@ -231,8 +237,7 @@ impl LogEntryReceiver {
     /// # Note
     ///
     /// Unlike the blocking [`recv`](super::blocking::LogEntryReceiver::recv), this
-    /// method requires `&mut self` because Tokio's [`Receiver`] does not support
-    /// shared references.
+    /// method requires `&mut self`, because only one task can wait for a sample at a time.
     pub async fn recv(&mut self) -> crate::Result<AdsNotification<LogEntry>> {
         let notification = self.rx.recv().await.ok_or(crate::Error::Disconnected)?;
         Self::decode(notification)

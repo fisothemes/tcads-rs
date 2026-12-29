@@ -15,6 +15,7 @@ pub mod blocking {
     };
     pub use super::system_service::blocking::AdsSystemService;
     pub use crate::AdsNotification;
+    pub use crate::notification::channel::blocking::NotificationReceiver;
 }
 
 #[cfg(feature = "tokio")]
@@ -28,4 +29,5 @@ pub mod tokio {
     };
     pub use super::system_service::tokio::AdsSystemService;
     pub use crate::AdsNotification;
+    pub use crate::notification::channel::tokio::NotificationReceiver;
 }

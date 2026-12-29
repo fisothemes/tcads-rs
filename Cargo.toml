@@ -37,7 +37,7 @@ tcads-io = { path = "packages/tcads-io", version = "0.2.0-alpha.2" }
 tcads-serde = { path = "packages/tcads-serde", version = "0.2.0-alpha.2" }
 tcads-server = { path = "packages/tcads-server", version = "0.2.0-alpha.2" }
 tokio-stream = "0.1"
-tokio = "1"
+tokio = "1.47"
 tokio-test = "0.4"
 thiserror = "2"
 

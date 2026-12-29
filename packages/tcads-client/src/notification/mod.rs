@@ -1,3 +1,4 @@
+pub mod channel;
 pub mod guard;
 
 use tcads_core::WindowsFileTime;
@@ -8,15 +9,29 @@ use tcads_core::WindowsFileTime;
 pub struct AdsNotification<T = Vec<u8>> {
     timestamp: WindowsFileTime,
     value: T,
+    #[serde(default)]
+    missed: u64,
 }
 
 impl<T> AdsNotification<T> {
     pub const fn new(timestamp: WindowsFileTime, value: T) -> Self {
-        Self { timestamp, value }
+        Self {
+            timestamp,
+            value,
+            missed: 0,
+        }
     }
 
     pub const fn timestamp(&self) -> WindowsFileTime {
         self.timestamp
+    }
+
+    /// How many samples were dropped right before this one, because you read too slowly.
+    ///
+    /// Only counts samples that this client dropped, so 0 does not promise that you got every
+    /// sample. TwinCAT's router can drop samples too, and nothing tells the client about those.
+    pub const fn missed(&self) -> u64 {
+        self.missed
     }
 
     pub const fn value(&self) -> &T {
@@ -35,6 +50,7 @@ impl<T> AdsNotification<T> {
         AdsNotification {
             timestamp: self.timestamp,
             value: f(self.value),
+            missed: self.missed,
         }
     }
 
@@ -42,6 +58,7 @@ impl<T> AdsNotification<T> {
         Ok(AdsNotification {
             timestamp: self.timestamp,
             value: f(self.value)?,
+            missed: self.missed,
         })
     }
 }
@@ -54,7 +71,7 @@ impl<T> AsRef<T> for AdsNotification<T> {
 
 impl<T> From<(WindowsFileTime, T)> for AdsNotification<T> {
     fn from((timestamp, value): (WindowsFileTime, T)) -> Self {
-        Self { timestamp, value }
+        Self::new(timestamp, value)
     }
 }
 

@@ -10,11 +10,9 @@
 //! Open `examples/twincat/TcAdsExamples.sln` in TwinCAT XAE, activate
 //! the configuration on your local machine, and put the PLC into RUN mode.
 
-use std::sync::mpsc::Receiver;
 use std::thread;
 use std::time::Duration;
-use tcads::client::AdsNotification;
-use tcads::client::devices::blocking::AdsDevice;
+use tcads::client::devices::blocking::{AdsDevice, NotificationReceiver};
 use tcads::core::{
     AdsNotificationAttrib, AdsNotificationHandle, AdsTransMode, AmsAddr, IndexGroup, IndexOffset,
 };
@@ -131,7 +129,7 @@ fn add_notification<T: Sized>(
     device: &AdsDevice,
     target: AmsAddr,
     handle: IndexOffset,
-) -> Result<(Receiver<AdsNotification>, AdsNotificationHandle)> {
+) -> Result<(NotificationReceiver, AdsNotificationHandle)> {
     Ok(device.add_notification(
         target,
         IndexGroup::SYMBOL_VALUE_BY_HANDLE,

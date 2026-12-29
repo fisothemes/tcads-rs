@@ -1,8 +1,9 @@
 use crate::devices::blocking::{AdsDevice, AdsDeviceExt};
 use crate::notification::AdsNotification;
+use crate::notification::channel::blocking::NotificationReceiver;
 use crate::notification::guard::blocking::NotificationGuard;
 use std::net::ToSocketAddrs;
-use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::mpsc::TryRecvError;
 use std::time::Duration;
 use tcads_core::protocol::AdsLoggerWriteRequestOwned;
 use tcads_core::{
@@ -191,19 +192,25 @@ impl AdsLogger {
 ///
 /// Obtain one by calling [`AdsLogger::subscribe`].
 pub struct LogEntryReceiver {
-    rx: Receiver<AdsNotification>,
+    rx: NotificationReceiver,
     guard: NotificationGuard,
 }
 
 impl LogEntryReceiver {
     /// Creates a new instance of the [`LogEntryReceiver`].
-    pub fn new(rx: Receiver<AdsNotification>, guard: NotificationGuard) -> Self {
+    pub fn new(rx: NotificationReceiver, guard: NotificationGuard) -> Self {
         Self { rx, guard }
     }
 
     /// Returns the notification handle for this subscription.
     pub fn handle(&self) -> AdsNotificationHandle {
         self.guard.handle()
+    }
+
+    /// Changes how many unread samples are held, at least 1. See
+    /// [`NotificationReceiver::set_limit`].
+    pub fn set_limit(&self, limit: usize) {
+        self.rx.set_limit(limit);
     }
 
     fn decode(notification: AdsNotification) -> crate::Result<AdsNotification<LogEntry>> {

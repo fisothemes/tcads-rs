@@ -2,6 +2,7 @@ use super::symbol_cache::{SharedSymbolCache, SymbolCache, SymbolEntry};
 use super::{multi, rpc};
 use crate::devices::tokio::{AdsDevice, AdsDeviceExt};
 use crate::notification::AdsNotification;
+use crate::notification::channel::tokio::NotificationReceiver;
 use crate::notification::guard::tokio::NotificationGuard;
 use futures_core::Stream;
 use std::collections::VecDeque;
@@ -18,7 +19,6 @@ use tcads_core::{
     AdsTypeInfo, AdsTypeInfoIteratorOwned, AmsAddr, AmsPort, IndexGroup, IndexOffset,
     SumReadRequest, SumReadWriteRequest, SumWriteRequest, SymbolHandle,
 };
-use tokio::sync::mpsc::UnboundedReceiver as Receiver;
 use tokio::sync::mpsc::error::TryRecvError;
 
 /// A high-level client for interacting with a specific TwinCAT runtime.
@@ -1311,19 +1311,25 @@ impl AdsRuntime {
 ///
 /// Obtain one by calling [`AdsRuntime::subscribe_symbol_version`].
 pub struct SymbolVersionReceiver {
-    rx: Receiver<AdsNotification>,
+    rx: NotificationReceiver,
     guard: NotificationGuard,
 }
 
 impl SymbolVersionReceiver {
     /// Creates a new instance of the [`SymbolVersionReceiver`].
-    pub fn new(rx: Receiver<AdsNotification>, guard: NotificationGuard) -> Self {
+    pub fn new(rx: NotificationReceiver, guard: NotificationGuard) -> Self {
         Self { rx, guard }
     }
 
     /// Returns the notification handle for this subscription.
     pub fn handle(&self) -> AdsNotificationHandle {
         self.guard.handle()
+    }
+
+    /// Changes how many unread samples are held, at least 1. See
+    /// [`NotificationReceiver::set_limit`].
+    pub fn set_limit(&self, limit: usize) {
+        self.rx.set_limit(limit);
     }
 
     fn decode(notification: AdsNotification) -> crate::Result<AdsNotification<u8>> {
@@ -1347,8 +1353,7 @@ impl SymbolVersionReceiver {
     /// # Note
     ///
     /// Unlike the blocking [`recv`](super::blocking::SymbolVersionReceiver::recv), this
-    /// method requires `&mut self` because Tokio's [`Receiver`] does not support
-    /// shared references.
+    /// method requires `&mut self`, because only one task can wait for a sample at a time.
     pub async fn recv(&mut self) -> crate::Result<AdsNotification<u8>> {
         let notification = self.rx.recv().await.ok_or(crate::Error::Disconnected)?;
         Self::decode(notification)
@@ -1401,7 +1406,7 @@ impl Stream for SymbolVersionReceiver {
 ///
 /// Obtain one by calling [`AdsRuntime::subscribe_value`].
 pub struct ValueReceiver<T> {
-    rx: Receiver<AdsNotification>,
+    rx: NotificationReceiver,
     guard: NotificationGuard,
     cache: Arc<SymbolCache>,
     path: Arc<str>,
@@ -1415,7 +1420,7 @@ where
 {
     /// Creates a new instance of the [`ValueReceiver`].
     pub fn new(
-        rx: Receiver<AdsNotification>,
+        rx: NotificationReceiver,
         guard: NotificationGuard,
         cache: Arc<SymbolCache>,
         path: Arc<str>,
@@ -1434,6 +1439,12 @@ where
     /// Returns the notification handle for this subscription.
     pub fn handle(&self) -> AdsNotificationHandle {
         self.guard.handle()
+    }
+
+    /// Changes how many unread samples are held, at least 1. See
+    /// [`NotificationReceiver::set_limit`].
+    pub fn set_limit(&self, limit: usize) {
+        self.rx.set_limit(limit);
     }
 
     /// Returns the symbol path this subscription was created for.

@@ -2,13 +2,14 @@ use super::symbol_cache::{SharedSymbolCache, SymbolCache, SymbolEntry};
 use super::{multi, rpc};
 use crate::devices::blocking::{AdsDevice, AdsDeviceExt};
 use crate::notification::AdsNotification;
+use crate::notification::channel::blocking::NotificationReceiver;
 use crate::notification::guard::blocking::NotificationGuard;
 use std::collections::VecDeque;
 use std::hash::Hash;
 use std::marker::PhantomData;
 use std::net::ToSocketAddrs;
 use std::rc::Rc;
-use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::mpsc::TryRecvError;
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 use tcads_core::{
@@ -1233,19 +1234,25 @@ impl AdsRuntime {
 ///
 /// Obtain one by calling [`AdsRuntime::subscribe_symbol_version`].
 pub struct SymbolVersionReceiver {
-    rx: Receiver<AdsNotification>,
+    rx: NotificationReceiver,
     guard: NotificationGuard,
 }
 
 impl SymbolVersionReceiver {
     /// Creates a new instance of the [`SymbolVersionReceiver`].
-    pub fn new(rx: Receiver<AdsNotification>, guard: NotificationGuard) -> Self {
+    pub fn new(rx: NotificationReceiver, guard: NotificationGuard) -> Self {
         Self { rx, guard }
     }
 
     /// Returns the notification handle for this subscription.
     pub fn handle(&self) -> AdsNotificationHandle {
         self.guard.handle()
+    }
+
+    /// Changes how many unread samples are held, at least 1. See
+    /// [`NotificationReceiver::set_limit`].
+    pub fn set_limit(&self, limit: usize) {
+        self.rx.set_limit(limit);
     }
 
     fn decode(notification: AdsNotification) -> crate::Result<AdsNotification<u8>> {
@@ -1317,7 +1324,7 @@ impl SymbolVersionReceiver {
 ///
 /// Obtain one by calling [`AdsRuntime::subscribe_value`].
 pub struct ValueReceiver<T> {
-    rx: Receiver<AdsNotification>,
+    rx: NotificationReceiver,
     guard: NotificationGuard,
     cache: Arc<SymbolCache>,
     path: Arc<str>,
@@ -1331,7 +1338,7 @@ where
 {
     /// Creates a new instance of the [`ValueReceiver`].
     pub fn new(
-        rx: Receiver<AdsNotification>,
+        rx: NotificationReceiver,
         guard: NotificationGuard,
         cache: Arc<SymbolCache>,
         path: Arc<str>,
@@ -1350,6 +1357,12 @@ where
     /// Returns the notification handle for this subscription.
     pub fn handle(&self) -> AdsNotificationHandle {
         self.guard.handle()
+    }
+
+    /// Changes how many unread samples are held, at least 1. See
+    /// [`NotificationReceiver::set_limit`].
+    pub fn set_limit(&self, limit: usize) {
+        self.rx.set_limit(limit);
     }
 
     /// Returns the symbol path this subscription was created for.

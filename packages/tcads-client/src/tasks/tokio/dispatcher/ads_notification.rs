@@ -1,9 +1,9 @@
 use crate::notification::AdsNotification;
+use crate::notification::channel::tokio::{NotificationReceiver, NotificationSender, channel};
 use std::collections::HashMap;
 use tcads_core::protocol::AdsNotificationSample;
 use tcads_core::{AdsNotificationHandle, AdsReturnCode, AmsAddr, InvokeId, WindowsFileTime};
 use tokio::sync::Mutex;
-use tokio::sync::mpsc::{self, UnboundedReceiver as Receiver, UnboundedSender as Sender};
 
 /// Identifies an active subscription: the device that issued the handle, and the handle.
 ///
@@ -16,12 +16,12 @@ pub type SubscriptionKey = (AmsAddr, AdsNotificationHandle);
 ///
 /// See the [blocking equivalent](crate::tasks::blocking::AdsNotificationDispatcher) for
 /// full design documentation. The tokio variant is identical in shape, and the only
-/// difference is [`tokio::sync::Mutex`] and [`tokio::sync::mpsc`] channels.
+/// differences are [`tokio::sync::Mutex`] and the async [channel](crate::notification::channel::tokio).
 pub struct AdsNotificationDispatcher {
     /// Temporary storage keyed by invoke ID, waiting for handle assignment from the device.
-    pending: Mutex<HashMap<InvokeId, Sender<AdsNotification>>>,
+    pending: Mutex<HashMap<InvokeId, NotificationSender>>,
     /// Temporary storage for batch operations, where one invoke ID yields multiple handles.
-    pending_batches: Mutex<HashMap<InvokeId, Vec<Sender<AdsNotification>>>>,
+    pending_batches: Mutex<HashMap<InvokeId, Vec<NotificationSender>>>,
     /// Permanent storage keyed by [`SubscriptionKey`] once the device assigns a handle.
     subscriptions: Mutex<HashMap<SubscriptionKey, Subscription>>,
     /// The address each requested target answered from, when the two differ.
@@ -33,13 +33,13 @@ pub struct AdsNotificationDispatcher {
 
 /// Where the samples of a subscription go.
 struct Subscription {
-    tx: Sender<AdsNotification>,
+    tx: NotificationSender,
     /// Whether the caller has the handle, and so can delete the subscription.
     claimed: bool,
 }
 
 impl Subscription {
-    fn new(tx: Sender<AdsNotification>) -> Self {
+    fn new(tx: NotificationSender) -> Self {
         Self { tx, claimed: false }
     }
 }
@@ -85,10 +85,10 @@ impl AdsNotificationDispatcher {
     /// Must be called before dispatching the add notification request to the device,
     /// since the reader promotes it as soon as the response arrives.
     ///
-    /// Returns a [`Receiver`] that will yield an [`AdsNotification`] for each incoming
+    /// Returns a [`NotificationReceiver`] that will yield an [`AdsNotification`] for each incoming
     /// sample on this subscription.
-    pub async fn pre_register(&self, invoke_id: InvokeId) -> Receiver<AdsNotification> {
-        let (tx, rx) = mpsc::unbounded_channel();
+    pub async fn pre_register(&self, invoke_id: InvokeId) -> NotificationReceiver {
+        let (tx, rx) = channel();
         self.pending.lock().await.insert(invoke_id, tx);
         rx
     }
@@ -100,17 +100,17 @@ impl AdsNotificationDispatcher {
     ///
     /// Used by Sum Commands where a single network round-trip subscribes to multiple variables.
     ///
-    /// Returns one [`Receiver`] per requested subscription, in request order.
+    /// Returns one [`NotificationReceiver`] per requested subscription, in request order.
     pub async fn pre_register_batch(
         &self,
         invoke_id: InvokeId,
         count: usize,
-    ) -> Vec<Receiver<AdsNotification>> {
+    ) -> Vec<NotificationReceiver> {
         let mut receivers = Vec::with_capacity(count);
         let mut senders = Vec::with_capacity(count);
 
         for _ in 0..count {
-            let (tx, rx) = mpsc::unbounded_channel();
+            let (tx, rx) = channel();
             senders.push(tx);
             receivers.push(rx);
         }
@@ -219,7 +219,7 @@ impl AdsNotificationDispatcher {
         };
 
         let notification = AdsNotification::new(timestamp, sample.data().to_vec());
-        let gone = subscription.tx.send(notification).is_err();
+        let gone = !subscription.tx.send(notification);
         let ended = sample.data().is_empty();
         let abandoned = gone && !ended && !subscription.claimed;
 
