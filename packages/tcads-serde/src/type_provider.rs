@@ -1,3 +1,5 @@
+use crate::resolvers::{ResolvedField, resolve_fields};
+use std::rc::Rc;
 use tcads_core::ads::AdsTypeInfo;
 
 /// A trait for fetching TwinCAT type metadata.
@@ -21,4 +23,20 @@ pub trait TypeProvider {
     ///
     /// This can be used to correctly interpret between interfaces vs FBs in some situations.
     fn get_platform_ptr_size(&self) -> u8;
+
+    /// Returns the fields of a struct, union or function block. See [`resolve_fields`].
+    ///
+    /// # Performance
+    ///
+    /// This looks up the type of every field, each time it is called. Implement it if your provider
+    /// can remember the result, as [`AdsTypeCache`](crate::AdsTypeCache) does.
+    fn get_fields<'a>(
+        &'a self,
+        type_info: &'a AdsTypeInfo,
+    ) -> crate::Result<Rc<[ResolvedField<'a>]>>
+    where
+        Self: Sized,
+    {
+        Ok(resolve_fields(type_info.field_infos(), self)?.into())
+    }
 }

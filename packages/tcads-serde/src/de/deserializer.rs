@@ -1,7 +1,7 @@
 use super::access::{
     AdsArrayAccess, AdsEnumAccess, AdsMapAccess, AdsRpcFieldAccess, AdsStructAccess,
 };
-use crate::resolvers::{ResolvedField, resolve_alias, resolve_fields, resolve_number_type};
+use crate::resolvers::{ResolvedField, resolve_alias, resolve_number_type};
 use crate::validators::{validate_exact_size, validate_type_category, validate_type_id};
 use crate::{Float, Integer, Number, SignedInteger, TypeProvider, UnsignedInteger};
 use serde::de::{Deserializer, Visitor};
@@ -400,8 +400,7 @@ impl<'de, P: TypeProvider> Deserializer<'de> for AdsDeserializer<'de, P> {
                         self.provider,
                     ));
                 }
-                let resolved: Rc<[ResolvedField<'de>]> =
-                    Rc::from(resolve_fields(type_info.field_infos(), self.provider)?);
+                let resolved = self.provider.get_fields(type_info)?;
                 if resolved.len() != len {
                     return Err(crate::Error::ShapeMismatch {
                         expected: len,
@@ -454,8 +453,7 @@ impl<'de, P: TypeProvider> Deserializer<'de> for AdsDeserializer<'de, P> {
             ));
         }
 
-        let resolved: Rc<[ResolvedField<'de>]> =
-            Rc::from(resolve_fields(type_info.field_infos(), self.provider)?);
+        let resolved = self.provider.get_fields(type_info)?;
         visitor.visit_map(AdsMapAccess::new(resolved, self.input, self.provider))
     }
 
@@ -496,8 +494,7 @@ impl<'de, P: TypeProvider> Deserializer<'de> for AdsDeserializer<'de, P> {
             ));
         }
 
-        let resolved: Rc<[ResolvedField<'de>]> =
-            Rc::from(resolve_fields(type_info.field_infos(), self.provider)?);
+        let resolved = self.provider.get_fields(type_info)?;
         if resolved.len() != fields.len() {
             return Err(crate::Error::ShapeMismatch {
                 expected: fields.len(),

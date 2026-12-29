@@ -287,6 +287,11 @@ impl<'a> ResolvedField<'a> {
         Self { name, ..self }
     }
 
+    /// Marks a packed `BIT` member. `bit` is its position in the byte at `offset`.
+    pub fn with_bit(self, bit: Option<u8>) -> Self {
+        Self { bit, ..self }
+    }
+
     /// Returns the byte offset of this field within the struct.
     pub fn offset(&self) -> u32 {
         self.offset

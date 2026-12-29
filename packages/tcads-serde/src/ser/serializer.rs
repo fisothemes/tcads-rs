@@ -4,7 +4,7 @@ use super::access::{
 };
 use crate::Number;
 use crate::TypeProvider;
-use crate::resolvers::{ResolvedField, resolve_alias, resolve_fields, resolve_number_type};
+use crate::resolvers::{ResolvedField, resolve_alias, resolve_number_type};
 use crate::validators::{validate_exact_size, validate_type_category, validate_type_id};
 use serde::Serialize;
 use serde::ser::{Impossible, Serializer};
@@ -377,8 +377,7 @@ impl<'ser, P: TypeProvider> Serializer for AdsSerializer<'ser, P> {
                         self.provider,
                     )));
                 }
-                let resolved: Rc<[ResolvedField<'ser>]> =
-                    Rc::from(resolve_fields(type_info.field_infos(), self.provider)?);
+                let resolved = self.provider.get_fields(type_info)?;
                 if resolved.len() != len {
                     return Err(crate::Error::ShapeMismatch {
                         expected: len,
@@ -442,8 +441,7 @@ impl<'ser, P: TypeProvider> Serializer for AdsSerializer<'ser, P> {
             ));
         }
 
-        let resolved: Rc<[ResolvedField<'ser>]> =
-            Rc::from(resolve_fields(type_info.field_infos(), self.provider)?);
+        let resolved = self.provider.get_fields(type_info)?;
         Ok(AdsMapSerializer::new(
             type_name,
             resolved,
@@ -485,8 +483,7 @@ impl<'ser, P: TypeProvider> Serializer for AdsSerializer<'ser, P> {
             ));
         }
 
-        let resolved: Rc<[ResolvedField<'ser>]> =
-            Rc::from(resolve_fields(type_info.field_infos(), self.provider)?);
+        let resolved = self.provider.get_fields(type_info)?;
         if resolved.len() != len {
             return Err(crate::Error::ShapeMismatch {
                 expected: len,

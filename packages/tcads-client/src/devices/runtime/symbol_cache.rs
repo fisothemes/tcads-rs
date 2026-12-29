@@ -252,11 +252,11 @@ impl SymbolCache {
             None => {
                 let types = self.types()?;
                 let info = types
-                    .get_type_info(type_name)
+                    .get_shared_type_info(type_name)
                     .ok_or_else(|| tcads_serde::Error::TypeNotFound(type_name.to_string()))?;
                 let resolved = ResolvedType {
-                    info: Arc::new(info.clone()),
-                    requires_rmw: resolvers::requires_read_modify_write(info, &*types)?,
+                    requires_rmw: resolvers::requires_read_modify_write(&info, &*types)?,
+                    info,
                 };
                 // If another thread was faster, use its copy.
                 self.resolved

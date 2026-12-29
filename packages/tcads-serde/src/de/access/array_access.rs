@@ -1,6 +1,6 @@
 use crate::TypeProvider;
 use crate::de::AdsDeserializer;
-use crate::resolvers::{ResolvedField, resolve_alias, resolve_fields};
+use crate::resolvers::{ResolvedField, resolve_alias};
 use serde::de::{DeserializeSeed, Deserializer, SeqAccess, Visitor};
 use std::rc::Rc;
 use tcads_core::{AdsArrayInfo, AdsTypeCategory, AdsTypeInfo};
@@ -62,10 +62,7 @@ impl<'de, P: TypeProvider> AdsArrayAccess<'de, P> {
             match AdsTypeCategory::determine(element_type_info, provider.get_platform_ptr_size()) {
                 AdsTypeCategory::Struct
                 | AdsTypeCategory::FunctionBlock
-                | AdsTypeCategory::Union => Some(Rc::from(resolve_fields(
-                    element_type_info.field_infos(),
-                    provider,
-                )?)),
+                | AdsTypeCategory::Union => Some(provider.get_fields(element_type_info)?),
                 _ => None,
             }
         } else {
