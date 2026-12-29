@@ -45,9 +45,9 @@ use tokio::sync::{Semaphore, SemaphorePermit};
 
 /// The most ADS commands that wait for an answer at once on one connection.
 ///
-/// TwinCAT drops requests without an error when too many arrive together. In tests against a local
-/// router that started at about 500.
-const MAX_IN_FLIGHT: usize = 128;
+/// TwinCAT drops messages without an error when too many arrive together. In tests against a local
+/// router, one connection could have about 400 on their way.
+const MAX_IN_FLIGHT: usize = 256;
 
 /// Shared state for an [`AdsDevice`] connection.
 ///
@@ -144,7 +144,7 @@ impl Drop for AdsDeviceInner {
 /// concurrently. Responses are matched to their callers via Invoke ID with no
 /// global lock on the connection.
 ///
-/// At most 128 commands wait for an answer at once, because TwinCAT drops requests when too many
+/// At most 256 commands wait for an answer at once, because TwinCAT drops requests when too many
 /// arrive together. Any further command waits for its turn, and that time counts towards the
 /// timeout.
 ///
@@ -776,7 +776,7 @@ impl AdsDevice {
     /// [`AdsHeader`] is unique among all in-flight requests on this connection.
     /// A duplicate `InvokeId` will cause the wrong caller to receive the response.
     ///
-    /// The frame does not count towards the 128 commands that may be in flight at once.
+    /// The frame does not count towards the 256 commands that may be in flight at once.
     pub async unsafe fn write_frame(&self, frame: AmsFrame) -> crate::Result<Receiver<AmsFrame>> {
         let key = match frame.header().command() {
             AmsCommand::AdsCommand => {

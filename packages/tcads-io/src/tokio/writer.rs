@@ -1,4 +1,5 @@
 use super::traits::WriteAllVectored;
+use std::borrow::Borrow;
 use std::io::IoSlice;
 use std::net::SocketAddr;
 use tcads_core::AmsFrame;
@@ -34,6 +35,21 @@ impl<W: AsyncWrite + Unpin> AmsWriter<W> {
     /// 2. Calls [`flush`](AsyncWriteExt::flush) to send the packet immediately.
     pub async fn write_frame(&mut self, frame: &AmsFrame) -> io::Result<()> {
         self.queue_frame(frame).await?;
+        self.flush().await
+    }
+
+    /// Writes several frames and sends them together, which takes fewer system calls than
+    /// [`write_frame`](Self::write_frame) for each.
+    ///
+    /// Takes frames or references to them. When the buffer is full, the frames in it are sent
+    /// early.
+    pub async fn write_frames<I>(&mut self, frames: I) -> io::Result<()>
+    where
+        I: IntoIterator<Item: Borrow<AmsFrame>>,
+    {
+        for frame in frames {
+            self.queue_frame(frame.borrow()).await?;
+        }
         self.flush().await
     }
 

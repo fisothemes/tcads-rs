@@ -507,10 +507,11 @@ background worker for each: threads under `blocking`, tasks under `tokio`.
 - **Invoke IDs** match responses to their callers, so many threads or tasks can have requests in
   flight at once.
 
-TwinCAT drops requests without an error when too many arrive together. In tests against a local
-router that started at about 500. So the `tokio` client has at most 128 commands in flight on one
-connection, and any further command waits for its turn. That time counts towards the timeout. The
-`blocking` client has no such limit, because each thread only has one command in flight.
+TwinCAT drops messages without an error when too many arrive together. In tests against a local
+router, one connection could have about 400 on their way. So the `tokio` client has at most 256
+commands in flight on one connection, and any further command waits for its turn. That time counts
+towards the timeout. The `blocking` client has no such limit, because each thread only has one
+command in flight.
 
 A notification subscription registers before its request goes out, keyed by invoke ID, then moves
 to the notification handle when the response arrives, before the reader looks at the next frame. A

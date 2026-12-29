@@ -1,4 +1,5 @@
 use super::traits::WriteAllVectored;
+use std::borrow::Borrow;
 use std::io::{self, BufWriter, IntoInnerError, IoSlice, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream};
 use std::time::Duration;
@@ -40,6 +41,21 @@ impl<W: Write> AmsWriter<W> {
     /// 2. Calls [`flush`](Write::flush) to send the packet immediately.
     pub fn write_frame(&mut self, frame: &AmsFrame) -> io::Result<()> {
         self.queue_frame(frame)?;
+        self.flush()
+    }
+
+    /// Writes several frames and sends them together, which takes fewer system calls than
+    /// [`write_frame`](Self::write_frame) for each.
+    ///
+    /// Takes frames or references to them. When the buffer is full, the frames in it are sent
+    /// early.
+    pub fn write_frames<I>(&mut self, frames: I) -> io::Result<()>
+    where
+        I: IntoIterator<Item: Borrow<AmsFrame>>,
+    {
+        for frame in frames {
+            self.queue_frame(frame.borrow())?;
+        }
         self.flush()
     }
 

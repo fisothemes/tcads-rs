@@ -4,7 +4,7 @@ use super::notification_batch::{Sample, pack};
 use std::collections::VecDeque;
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use tcads_core::AmsFrame;
+use tcads_core::{AmsCommand, AmsFrame};
 
 /// How many unsent samples a subscription holds, unless you change it with
 /// [`Notifier::set_limit`](super::Notifier::set_limit).
@@ -92,6 +92,8 @@ impl fmt::Debug for SampleQueue {
 /// between two other frames are packed together. In tests against a local router, it held about 400
 /// messages and delivered about 64 every millisecond, small or large. It also dropped some when they
 /// were 100 MB in total.
+///
+/// Nothing follows a `PortClose`, because it ends the connection.
 pub(crate) fn to_frames(outgoing: impl IntoIterator<Item = Outgoing>) -> Vec<AmsFrame> {
     let mut frames = Vec::new();
     let mut samples = Vec::new();
@@ -101,9 +103,18 @@ pub(crate) fn to_frames(outgoing: impl IntoIterator<Item = Outgoing>) -> Vec<Ams
             Outgoing::Frame(frame) => {
                 frames.extend(pack(std::mem::take(&mut samples)));
                 frames.push(frame);
+                if ends_connection(&frames) {
+                    break;
+                }
             }
         }
     }
     frames.extend(pack(samples));
     frames
+}
+
+/// Whether the last frame is a `PortClose`.
+pub(crate) fn ends_connection(frames: &[AmsFrame]) -> bool {
+    let last = frames.last();
+    last.is_some_and(|frame| frame.header().command() == AmsCommand::PortClose)
 }

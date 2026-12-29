@@ -1,5 +1,4 @@
-use crate::tasks::outgoing::{MAX_WAITING, Outgoing, to_frames};
-use tcads_core::AmsCommand;
+use crate::tasks::outgoing::{MAX_WAITING, Outgoing, ends_connection, to_frames};
 use tcads_io::tokio::AmsWriter;
 use tokio::io::AsyncWrite;
 use tokio::sync::mpsc::{self, UnboundedReceiver as Receiver, UnboundedSender as Sender};
@@ -10,12 +9,14 @@ use tokio::task::JoinHandle;
 /// Frames are written in the order they are sent, so a `PortClose` queued after a response
 /// goes out after it.
 ///
+/// Everything that is already waiting is sent together, so a busy server makes fewer system calls.
+/// Nothing waits for more to arrive.
+///
 /// Samples for the same client that are already waiting are packed into one frame, because
-/// TwinCAT's router drops messages when too many arrive together. A sample never waits for another
-/// one to arrive.
+/// TwinCAT's router drops messages when too many arrive together.
 ///
 /// The task ends when every [`Sender`] clone is dropped, when a write fails, or right after
-/// writing a [`PortClose`](AmsCommand::PortClose) frame. After that, sending returns an error.
+/// writing a [`PortClose`](tcads_core::AmsCommand::PortClose) frame. After that, sending returns an error.
 pub struct AmsResponseWriter;
 
 impl AmsResponseWriter {
@@ -36,11 +37,10 @@ impl AmsResponseWriter {
     async fn proc<W: AsyncWrite + Unpin>(mut writer: AmsWriter<W>, mut rx: Receiver<Outgoing>) {
         let mut waiting = Vec::new();
         while rx.recv_many(&mut waiting, MAX_WAITING).await > 0 {
-            for frame in to_frames(waiting.drain(..)) {
-                let is_close = frame.header().command() == AmsCommand::PortClose;
-                if writer.write_frame(&frame).await.is_err() || is_close {
-                    return;
-                }
+            let frames = to_frames(waiting.drain(..));
+            let is_last = ends_connection(&frames);
+            if writer.write_frames(frames).await.is_err() || is_last {
+                return;
             }
         }
     }
