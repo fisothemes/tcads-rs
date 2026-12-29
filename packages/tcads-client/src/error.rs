@@ -29,6 +29,12 @@ pub enum Error {
     AdsSymbolInfoError(#[from] AdsSymbolInfoError),
     #[error("Disconnected")]
     Disconnected,
+    /// No answer came in time.
+    ///
+    /// A request that was not sent yet is not sent any more. If it was already sent, the target may
+    /// still carry it out, because ADS cannot cancel a request. So after a write or a method call
+    /// timed out, you don't know if it happened. Read the value back, or only repeat it if doing it
+    /// twice is safe.
     #[error("Timed out")]
     Timeout,
     #[error("Poisoned lock")]

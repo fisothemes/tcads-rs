@@ -177,7 +177,7 @@ mod tests {
         Arc<AmsRequestDispatcher>,
         Arc<AdsNotificationDispatcher>,
         Arc<RouterNotificationDispatcher>,
-        Receiver<AmsFrame>,
+        Receiver<crate::tasks::QueuedFrame>,
     ) {
         let (write_tx, write_rx) = mpsc::channel();
         (

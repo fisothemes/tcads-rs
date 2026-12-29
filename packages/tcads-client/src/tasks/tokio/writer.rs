@@ -1,4 +1,5 @@
-use tcads_core::{AmsCommand, AmsFrame};
+use crate::tasks::QueuedFrame;
+use tcads_core::AmsCommand;
 use tcads_io::tokio::AmsWriter;
 use tokio::io::AsyncWrite;
 use tokio::sync::mpsc::{self, UnboundedReceiver as Receiver, UnboundedSender as Sender};
@@ -7,7 +8,7 @@ use tokio::task::JoinHandle;
 /// The most frames that are sent in one go.
 const MAX_GROUPED_FRAMES: usize = 64;
 
-/// Spawns a dedicated writer task for serializing [`AmsFrame`]s onto an async byte stream.
+/// Spawns a dedicated writer task for serializing [AMS frames](tcads_core::AmsFrame) onto an async byte stream.
 ///
 /// Returns a [`Sender`] for enqueuing frames and a [`JoinHandle`] for awaiting
 /// task completion. The task exits cleanly when all [`Sender`] clones are dropped,
@@ -19,6 +20,8 @@ const MAX_GROUPED_FRAMES: usize = 64;
 ///
 /// Frames that are already waiting are sent together, so a busy connection makes fewer system
 /// calls. A frame never waits for another one to arrive.
+///
+/// A request is skipped if its caller gave up before it could be sent.
 pub struct AmsRequestWriter;
 
 impl AmsRequestWriter {
@@ -26,32 +29,37 @@ impl AmsRequestWriter {
     /// a [`JoinHandle`] for awaiting task completion.
     pub fn spawn<W: AsyncWrite + Unpin + Send + 'static>(
         writer: AmsWriter<W>,
-    ) -> (Sender<AmsFrame>, JoinHandle<()>) {
+    ) -> (Sender<QueuedFrame>, JoinHandle<()>) {
         let (tx, rx) = mpsc::unbounded_channel();
         let handle = tokio::spawn(Self::proc(writer, rx));
         (tx, handle)
     }
 
-    async fn proc<W: AsyncWrite + Unpin>(mut writer: AmsWriter<W>, mut rx: Receiver<AmsFrame>) {
+    async fn proc<W: AsyncWrite + Unpin>(mut writer: AmsWriter<W>, mut rx: Receiver<QueuedFrame>) {
         while let Some(first) = rx.recv().await {
-            let mut is_close = first.header().command() == AmsCommand::PortClose;
-            if writer.queue_frame(&first).await.is_err() {
-                return;
-            }
+            let mut next = Some(first);
 
-            // Take whatever else is already waiting. Nothing is sent after a `PortClose`.
-            for _ in 1..MAX_GROUPED_FRAMES {
-                if is_close {
+            // Take whatever else is already waiting.
+            for _ in 0..MAX_GROUPED_FRAMES {
+                let Some(queued) = next.take().or_else(|| rx.try_recv().ok()) else {
                     break;
+                };
+                // Nobody waits for the answer any more, so don't send it. A write that timed out
+                // must not reach the PLC later.
+                let Some(frame) = queued.into_frame() else {
+                    continue;
+                };
+                if writer.queue_frame(&frame).await.is_err() {
+                    return;
                 }
-                let Ok(next) = rx.try_recv() else { break };
-                is_close = next.header().command() == AmsCommand::PortClose;
-                if writer.queue_frame(&next).await.is_err() {
+                // Nothing is sent after a `PortClose`.
+                if frame.header().command() == AmsCommand::PortClose {
+                    let _ = writer.flush().await;
                     return;
                 }
             }
 
-            if writer.flush().await.is_err() || is_close {
+            if writer.flush().await.is_err() {
                 return;
             }
         }
@@ -61,10 +69,11 @@ impl AmsRequestWriter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tcads_core::AmsFrame;
     use tokio::io::{self, AsyncReadExt};
     use tokio::time::Duration;
 
-    fn spawn_duplex() -> (Sender<AmsFrame>, JoinHandle<()>, io::DuplexStream) {
+    fn spawn_duplex() -> (Sender<QueuedFrame>, JoinHandle<()>, io::DuplexStream) {
         let (client, server) = io::duplex(65536);
         let (tx, handle) = AmsRequestWriter::spawn(AmsWriter::new(client));
         (tx, handle, server)
@@ -77,8 +86,8 @@ mod tests {
         let f1 = AmsFrame::new(AmsCommand::AdsCommand, vec![0x01]);
         let f2 = AmsFrame::new(AmsCommand::AdsCommand, vec![0x02]);
 
-        tx.send(f1.clone()).unwrap();
-        tx.send(f2.clone()).unwrap();
+        tx.send(f1.clone().into()).unwrap();
+        tx.send(f2.clone().into()).unwrap();
 
         drop(tx);
         handle.await.unwrap();
@@ -96,7 +105,7 @@ mod tests {
         drop(server);
 
         let (tx, handle) = AmsRequestWriter::spawn(AmsWriter::new(client));
-        let _ = tx.send(AmsFrame::empty(AmsCommand::AdsCommand));
+        let _ = tx.send(AmsFrame::empty(AmsCommand::AdsCommand).into());
 
         handle.await.unwrap();
     }
@@ -106,9 +115,9 @@ mod tests {
         let (tx, handle, mut server) = spawn_duplex();
         let tx2 = tx.clone();
 
-        tx.send(AmsFrame::new(AmsCommand::AdsCommand, [0xAA]))
+        tx.send(AmsFrame::new(AmsCommand::AdsCommand, [0xAA]).into())
             .unwrap();
-        tx2.send(AmsFrame::new(AmsCommand::AdsCommand, [0xBB]))
+        tx2.send(AmsFrame::new(AmsCommand::AdsCommand, [0xBB]).into())
             .unwrap();
 
         drop(tx);
@@ -128,13 +137,16 @@ mod tests {
         let before = AmsFrame::new(AmsCommand::AdsCommand, vec![0xAA]);
         let close = AmsFrame::empty(AmsCommand::PortClose);
 
-        tx.send(before.clone()).unwrap();
-        tx.send(close.clone()).unwrap();
+        tx.send(before.clone().into()).unwrap();
+        tx.send(close.clone().into()).unwrap();
 
         handle.await.unwrap();
 
         // Sender is now invalid, the channel should be closed when the task exited
-        assert!(tx.send(AmsFrame::empty(AmsCommand::AdsCommand)).is_err());
+        assert!(
+            tx.send(AmsFrame::empty(AmsCommand::AdsCommand).into())
+                .is_err()
+        );
 
         // Only the frames up to and including PortClose were written
         let expected = [before.to_vec(), close.to_vec()].concat();
@@ -148,12 +160,15 @@ mod tests {
         let (tx, handle, mut server) = spawn_duplex();
 
         let close = AmsFrame::empty(AmsCommand::PortClose);
-        tx.send(close.clone()).unwrap();
+        tx.send(close.clone().into()).unwrap();
 
         handle.await.unwrap();
 
         // Sender is now invalid
-        assert!(tx.send(AmsFrame::empty(AmsCommand::AdsCommand)).is_err());
+        assert!(
+            tx.send(AmsFrame::empty(AmsCommand::AdsCommand).into())
+                .is_err()
+        );
 
         // Only PortClose was written
         let expected = close.to_vec();

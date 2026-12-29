@@ -442,6 +442,8 @@ impl AdsDevice {
     }
 
     /// Changes the ADS and device state of `target`.
+    ///
+    /// If this returns [`Error::Timeout`](crate::Error::Timeout), the target may still have done it.
     pub fn write_control(
         &self,
         target: AmsAddr,
@@ -507,6 +509,8 @@ impl AdsDevice {
     }
 
     /// Writes `data` to `target` at a specified `index_group` and `index_offset`.
+    ///
+    /// If this returns [`Error::Timeout`](crate::Error::Timeout), the target may still have done it.
     pub fn write(
         &self,
         target: AmsAddr,
@@ -541,6 +545,8 @@ impl AdsDevice {
     /// Sends a combined read/write to `target` in a single round trip.
     ///
     /// Writes `write_data` then reads `read_length` bytes back.
+    ///
+    /// If this returns [`Error::Timeout`](crate::Error::Timeout), the target may still have done it.
     pub fn read_write(
         &self,
         target: AmsAddr,
@@ -768,11 +774,8 @@ impl AdsDevice {
     }
 
     fn send_and_wait(&self, frame: AmsFrame, invoke_id: InvokeId) -> crate::Result<AmsFrame> {
-        let rx = self
-            .inner
-            .ams_requests
-            .dispatch(AmsRequestDispatchKey::AdsCommand(invoke_id), frame)?;
-        self.wait(rx)
+        let call = self.inner.ams_requests.call(invoke_id, frame)?;
+        call.answer(self.inner.timeout)
     }
 
     fn wait(&self, rx: Receiver<AmsFrame>) -> crate::Result<AmsFrame> {

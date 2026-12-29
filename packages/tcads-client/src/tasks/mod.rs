@@ -1,6 +1,7 @@
+use std::sync::{Arc, Weak};
 use tcads_core::protocol::AdsReadWriteResponse;
 use tcads_core::{
-    AdsHeader, AdsNotificationHandle, AdsReturnCode, InvokeId, SumAddNotificationResponse,
+    AdsHeader, AdsNotificationHandle, AdsReturnCode, AmsFrame, InvokeId, SumAddNotificationResponse,
 };
 
 #[cfg(feature = "blocking")]
@@ -14,6 +15,39 @@ pub enum AmsRequestDispatchKey {
     AdsCommand(InvokeId),
     PortConnect,
     GetLocalNetId,
+}
+
+/// A frame in the queue to the writer.
+#[derive(Debug)]
+pub struct QueuedFrame {
+    frame: AmsFrame,
+    /// Gone once nobody waits for the answer. `None` if the frame is sent in any case.
+    caller: Option<Weak<()>>,
+}
+
+impl QueuedFrame {
+    /// A frame that is only sent if `caller` still exists by then.
+    pub(crate) fn for_caller(frame: AmsFrame, caller: &Arc<()>) -> Self {
+        Self {
+            frame,
+            caller: Some(Arc::downgrade(caller)),
+        }
+    }
+
+    /// The frame to send, or `None` if its caller gave up.
+    pub fn into_frame(self) -> Option<AmsFrame> {
+        let is_abandoned = self.caller.is_some_and(|caller| caller.strong_count() == 0);
+        (!is_abandoned).then_some(self.frame)
+    }
+}
+
+impl From<AmsFrame> for QueuedFrame {
+    fn from(frame: AmsFrame) -> Self {
+        Self {
+            frame,
+            caller: None,
+        }
+    }
 }
 
 /// Reads the result of each item out of the reply to a sum add notification.

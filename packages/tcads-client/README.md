@@ -596,6 +596,11 @@ carries through the protocol errors from `tcads-core` (`AdsReturnCode`, `AmsErro
 hand are `Disconnected`, `Timeout`, `HandleInvalidated`, `MethodNotFound`, `MethodNotCallable`, and
 `TooLarge`.
 
+`Timeout` means that no answer came in time. A request that was not sent yet is not sent any more.
+If it was already sent, the PLC may still carry it out, because ADS cannot cancel a request. So
+after a write or a method call timed out, you don't know if it happened. Read the value back, or
+only repeat it if doing it twice is safe.
+
 `TooLarge` means that a request does not fit in one message of 64 MiB. Nothing was sent, and the
 connection still works. The PLC can refuse a smaller request with `AdsErrDeviceNoMemory`. In both
 cases, split the request into smaller ones.

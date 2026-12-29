@@ -1,13 +1,14 @@
+use crate::tasks::QueuedFrame;
 use std::io::Write;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
-use tcads_core::{AmsCommand, AmsFrame};
+use tcads_core::AmsCommand;
 use tcads_io::blocking::AmsWriter;
 
 /// The most frames that are sent in one go.
 const MAX_GROUPED_FRAMES: usize = 64;
 
-/// Spawns a dedicated writer thread for serializing [AMS frames](AmsFrame) onto a byte stream.
+/// Spawns a dedicated writer thread for serializing [AMS frames](tcads_core::AmsFrame) onto a byte stream.
 ///
 /// Returns a [`Sender`] for enqueuing frames and a [`JoinHandle`] for awaiting
 /// thread completion. TThe thread exits cleanly when all [`Sender`] clones are dropped,
@@ -23,6 +24,8 @@ const MAX_GROUPED_FRAMES: usize = 64;
 ///
 /// Frames that are already waiting are sent together, so a busy connection makes fewer system
 /// calls. A frame never waits for another one to arrive.
+///
+/// A request is skipped if its caller gave up before it could be sent.
 pub struct AmsRequestWriter;
 
 impl AmsRequestWriter {
@@ -30,39 +33,44 @@ impl AmsRequestWriter {
     /// a [`JoinHandle`] for awaiting thread completion.
     pub fn spawn<W: Write + Send + 'static>(
         writer: AmsWriter<W>,
-    ) -> (Sender<AmsFrame>, JoinHandle<()>) {
-        let (tx, rx) = mpsc::channel::<AmsFrame>();
+    ) -> (Sender<QueuedFrame>, JoinHandle<()>) {
+        let (tx, rx) = mpsc::channel::<QueuedFrame>();
         let handle = Self::spawn_thread(writer, rx);
         (tx, handle)
     }
 
     fn spawn_thread<W: Write + Send + 'static>(
         mut writer: AmsWriter<W>,
-        rx: Receiver<AmsFrame>,
+        rx: Receiver<QueuedFrame>,
     ) -> JoinHandle<()> {
         thread::Builder::new()
             .name("tcads-writer".into())
             .stack_size(super::STACK_SIZE)
             .spawn(move || {
                 while let Ok(first) = rx.recv() {
-                    let mut is_close = first.header().command() == AmsCommand::PortClose;
-                    if writer.queue_frame(&first).is_err() {
-                        return;
-                    }
+                    let mut next = Some(first);
 
-                    // Take whatever else is already waiting. Nothing is sent after a `PortClose`.
-                    for _ in 1..MAX_GROUPED_FRAMES {
-                        if is_close {
+                    // Take whatever else is already waiting.
+                    for _ in 0..MAX_GROUPED_FRAMES {
+                        let Some(queued) = next.take().or_else(|| rx.try_recv().ok()) else {
                             break;
+                        };
+                        // Nobody waits for the answer any more, so don't send it. A write that timed out
+                        // must not reach the PLC later.
+                        let Some(frame) = queued.into_frame() else {
+                            continue;
+                        };
+                        if writer.queue_frame(&frame).is_err() {
+                            return;
                         }
-                        let Ok(next) = rx.try_recv() else { break };
-                        is_close = next.header().command() == AmsCommand::PortClose;
-                        if writer.queue_frame(&next).is_err() {
+                        // Nothing is sent after a `PortClose`.
+                        if frame.header().command() == AmsCommand::PortClose {
+                            let _ = writer.flush();
                             return;
                         }
                     }
 
-                    if writer.flush().is_err() || is_close {
+                    if writer.flush().is_err() {
                         return;
                     }
                 }
@@ -77,6 +85,7 @@ mod tests {
     use std::io;
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
+    use tcads_core::AmsFrame;
     use tcads_core::ams::AmsCommand;
 
     #[derive(Clone, Default)]
@@ -109,7 +118,7 @@ mod tests {
         }
     }
 
-    fn spawn_mock() -> (Sender<AmsFrame>, JoinHandle<()>, MockWriter) {
+    fn spawn_mock() -> (Sender<QueuedFrame>, JoinHandle<()>, MockWriter) {
         let mock = MockWriter::default();
         let (tx, handle) = AmsRequestWriter::spawn(AmsWriter::new(mock.clone()));
         (tx, handle, mock)
@@ -122,8 +131,8 @@ mod tests {
         let f1 = AmsFrame::new(AmsCommand::AdsCommand, vec![0x01]);
         let f2 = AmsFrame::new(AmsCommand::AdsCommand, vec![0x02]);
 
-        tx.send(f1.clone()).unwrap();
-        tx.send(f2.clone()).unwrap();
+        tx.send(f1.clone().into()).unwrap();
+        tx.send(f2.clone().into()).unwrap();
 
         drop(tx);
         thread::sleep(Duration::from_millis(100));
@@ -135,7 +144,8 @@ mod tests {
     #[test]
     fn thread_exits_on_write_error() {
         let (tx, handle) = AmsRequestWriter::spawn(AmsWriter::new(FailingWriter));
-        tx.send(AmsFrame::empty(AmsCommand::AdsCommand)).unwrap();
+        tx.send(AmsFrame::empty(AmsCommand::AdsCommand).into())
+            .unwrap();
 
         thread::sleep(Duration::from_millis(100));
         assert!(handle.is_finished())
@@ -146,9 +156,9 @@ mod tests {
         let (tx, handle, mock) = spawn_mock();
         let tx2 = tx.clone();
 
-        tx.send(AmsFrame::new(AmsCommand::AdsCommand, [0xAA]))
+        tx.send(AmsFrame::new(AmsCommand::AdsCommand, [0xAA]).into())
             .unwrap();
-        tx2.send(AmsFrame::new(AmsCommand::AdsCommand, [0xBB]))
+        tx2.send(AmsFrame::new(AmsCommand::AdsCommand, [0xBB]).into())
             .unwrap();
 
         drop(tx);
@@ -168,14 +178,14 @@ mod tests {
         let close = AmsFrame::empty(AmsCommand::PortClose);
         let after = AmsFrame::new(AmsCommand::AdsCommand, vec![0xBB]);
 
-        tx.send(before.clone()).unwrap();
-        tx.send(close.clone()).unwrap();
+        tx.send(before.clone().into()).unwrap();
+        tx.send(close.clone().into()).unwrap();
 
         thread::sleep(Duration::from_millis(100));
 
         assert!(handle.is_finished());
         assert!(
-            tx.send(after).is_err(),
+            tx.send(after.into()).is_err(),
             "Frame after PortClose was never enqueued, tx is now invalid"
         );
         assert_eq!(
@@ -189,13 +199,15 @@ mod tests {
     fn frames_after_port_close_are_never_written() {
         let (tx, handle, mock) = spawn_mock();
 
-        tx.send(AmsFrame::empty(AmsCommand::PortClose)).unwrap();
+        tx.send(AmsFrame::empty(AmsCommand::PortClose).into())
+            .unwrap();
 
         thread::sleep(Duration::from_millis(100));
 
         assert!(handle.is_finished());
         assert!(
-            tx.send(AmsFrame::empty(AmsCommand::AdsCommand)).is_err(),
+            tx.send(AmsFrame::empty(AmsCommand::AdsCommand).into())
+                .is_err(),
             "Only PortClose written, sender now invalid"
         );
         assert_eq!(

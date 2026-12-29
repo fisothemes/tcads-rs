@@ -183,7 +183,7 @@ mod tests {
         Arc<AmsRequestDispatcher>,
         Arc<AdsNotificationDispatcher>,
         Arc<RouterNotificationDispatcher>,
-        mpsc::UnboundedReceiver<AmsFrame>,
+        mpsc::UnboundedReceiver<crate::tasks::QueuedFrame>,
     ) {
         let (write_tx, write_rx) = mpsc::unbounded_channel();
         (
