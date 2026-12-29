@@ -58,13 +58,38 @@ impl AdsTypeCategory {
     pub fn determine(info: &AdsTypeInfo, platform_ptr_size: impl Into<Option<u8>>) -> Self {
         let platform_ptr_size = platform_ptr_size.into();
 
-        // Pointers
-        // TwinCAT sets the pointer flag on references, and on every type that contains a pointer
-        // or reference, too. So only trust it if the type has nothing else to go by.
+        // A type like this has only its flags, its type ID and its name to go by.
         let is_opaque = info.type_name().is_empty()
             && info.array_infos().is_empty()
             && info.field_infos().is_empty()
             && info.method_infos().is_empty();
+
+        // Most values are numbers and strings. Their type ID is enough, and comparing it is much
+        // faster than comparing names. Only a sub-range, such as `INT (1..5)`, needs its name too.
+        if is_opaque && !info.flags().is_plc_pointer_type() && !info.flags().has_enum_infos() {
+            match info.type_id() {
+                AdsTypeId::String | AdsTypeId::WString => return Self::String,
+                AdsTypeId::Int8
+                | AdsTypeId::UInt8
+                | AdsTypeId::Int16
+                | AdsTypeId::UInt16
+                | AdsTypeId::Int32
+                | AdsTypeId::UInt32
+                | AdsTypeId::Int64
+                | AdsTypeId::UInt64
+                | AdsTypeId::Real32
+                | AdsTypeId::Real64
+                    if !info.name().ends_with(')') =>
+                {
+                    return Self::Primitive;
+                }
+                _ => {}
+            }
+        }
+
+        // Pointers
+        // TwinCAT sets the pointer flag on references, and on every type that contains a pointer
+        // or reference, too. So only trust it if the type has nothing else to go by.
         if (info.flags().is_plc_pointer_type() && is_opaque)
             || info.name() == "PVOID"
             || info.name() == "PCCH"
