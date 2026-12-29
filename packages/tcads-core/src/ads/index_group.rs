@@ -247,6 +247,9 @@ impl IndexGroup {
     /// List the configured routes via the System Service. The index offset counts up from `0`. (`803`)
     pub const SYSTEM_SERVICE_ENUM_REMOTE: Self = Self(803);
 
+    /// Read general settings of the target via the System Service. (`220`)
+    pub const SYSTEM_SERVICE_SYS_CONTROL: Self = Self(220);
+
     /// Read the target's environment variables via the System Service. (`1400`)
     pub const SYSTEM_SERVICE_ENV_VARS: Self = Self(1400);
 

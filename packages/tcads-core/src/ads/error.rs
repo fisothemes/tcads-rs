@@ -106,6 +106,12 @@ pub enum AdsError {
     /// Invalid task account format or content.
     #[error("Invalid task account: {0}")]
     InvalidAdsTaskAccount(#[from] AdsTaskAccountError),
+    /// Invalid operating system version format or content.
+    #[error("Invalid operating system version: {0}")]
+    InvalidAdsOsVersion(#[from] AdsOsVersionError),
+    /// Invalid time zone info format or content.
+    #[error("Invalid time zone info: {0}")]
+    InvalidAdsTimeZoneInfo(#[from] AdsTimeZoneInfoError),
     /// Invalid ADS data length format or content (not header or return code).
     #[error("Unexpected data length: expected {expected} bytes, got {got} bytes")]
     UnexpectedDataLength { expected: usize, got: usize },
@@ -392,6 +398,20 @@ pub enum AdsLicenseCheckError {
 /// Error returned when parsing an [`AdsTaskAccount`](super::AdsTaskAccount) fails.
 #[derive(Debug, Clone, thiserror::Error, PartialEq, Eq)]
 pub enum AdsTaskAccountError {
+    #[error("Unexpected length: expected {expected} bytes, got {got}")]
+    UnexpectedLength { expected: usize, got: usize },
+}
+
+/// Error returned when parsing an [`AdsOsVersion`](super::AdsOsVersion) fails.
+#[derive(Debug, Clone, thiserror::Error, PartialEq, Eq)]
+pub enum AdsOsVersionError {
+    #[error("Unexpected length: expected {expected} bytes, got {got}")]
+    UnexpectedLength { expected: usize, got: usize },
+}
+
+/// Error returned when parsing an [`AdsTimeZoneInfo`](super::AdsTimeZoneInfo) fails.
+#[derive(Debug, Clone, thiserror::Error, PartialEq, Eq)]
+pub enum AdsTimeZoneInfoError {
     #[error("Unexpected length: expected {expected} bytes, got {got}")]
     UnexpectedLength { expected: usize, got: usize },
 }

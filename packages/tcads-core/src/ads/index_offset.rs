@@ -42,6 +42,15 @@ impl IndexOffset {
     /// Offset for [`IndexGroup::SYSTEM_SERVICE_TIME_SERVICES`](super::IndexGroup::SYSTEM_SERVICE_TIME_SERVICES)
     /// requests reading/writing the UTC system time. (`7`)
     pub const SYSTEM_SERVICE_TIME_UTC: Self = Self(7);
+    /// Offset for [`IndexGroup::SYSTEM_SERVICE_TIME_SERVICES`](super::IndexGroup::SYSTEM_SERVICE_TIME_SERVICES)
+    /// requests reading the time zone. (`6`)
+    pub const SYSTEM_SERVICE_TIME_ZONE_INFO: Self = Self(6);
+    /// Offset for [`IndexGroup::SYSTEM_SERVICE_SYS_CONTROL`](super::IndexGroup::SYSTEM_SERVICE_SYS_CONTROL)
+    /// requests reading the state TwinCAT goes into when the target starts. (`1`)
+    pub const SYSTEM_SERVICE_STARTUP_STATE: Self = Self(1);
+    /// Offset for [`IndexGroup::SYSTEM_SERVICE_SYS_CONTROL`](super::IndexGroup::SYSTEM_SERVICE_SYS_CONTROL)
+    /// requests reading the version of the operating system. (`8`)
+    pub const SYSTEM_SERVICE_OS_VERSION: Self = Self(8);
     /// Offset for [`IndexGroup::SYSTEM_SERVICE_TARGET_INFO`](super::IndexGroup::SYSTEM_SERVICE_TARGET_INFO)
     /// requests reading the full target info XML blob. (`1`)
     pub const SYSTEM_SERVICE_TARGET_INFO_XML: Self = Self(1);

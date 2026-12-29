@@ -5,9 +5,10 @@ use std::net::Ipv4Addr;
 use std::time::Duration;
 use tcads_core::{
     AdsError, AdsFileEntry, AdsFileFlags, AdsFileHandle, AdsFilePathType, AdsFileSeekOrigin,
-    AdsFileStatus, AdsIpAddressInfo, AdsNetworkAdapter, AdsProductVersion, AdsReturnCode,
-    AdsRouteInfo, AdsState, AdsSystemState, AdsTargetType, AmsAddr, AmsNetId, AmsPort, Guid,
-    IndexGroup, IndexOffset, WinRegistryHive, WinRegistryValue, WindowsFileTime,
+    AdsFileStatus, AdsIpAddressInfo, AdsNetworkAdapter, AdsOsVersion, AdsProductVersion,
+    AdsReturnCode, AdsRouteInfo, AdsState, AdsSystemState, AdsTargetType, AdsTimeZoneInfo, AmsAddr,
+    AmsNetId, AmsPort, Guid, IndexGroup, IndexOffset, WinRegistryHive, WinRegistryValue,
+    WindowsFileTime,
 };
 
 /// Interacts with the TwinCAT System Service (Port 10000).
@@ -839,6 +840,45 @@ impl AdsSystemService {
             }
             .into()),
         }
+    }
+
+    /// Reads the state TwinCAT goes into when the target starts, usually
+    /// [`Config`](AdsState::Config) or [`Run`](AdsState::Run).
+    pub fn get_startup_state(&self) -> crate::Result<AdsState> {
+        let data = self.device.read(
+            self.target,
+            IndexGroup::SYSTEM_SERVICE_SYS_CONTROL,
+            IndexOffset::SYSTEM_SERVICE_STARTUP_STATE,
+            4,
+        )?;
+
+        shared::decode_startup_state(&data)
+    }
+
+    /// Reads the version of the target's operating system.
+    ///
+    /// Only tested on Windows.
+    pub fn get_os_version(&self) -> crate::Result<AdsOsVersion> {
+        let data = self.device.read(
+            self.target,
+            IndexGroup::SYSTEM_SERVICE_SYS_CONTROL,
+            IndexOffset::SYSTEM_SERVICE_OS_VERSION,
+            AdsOsVersion::LENGTH as u32,
+        )?;
+
+        Ok(AdsOsVersion::try_from_slice(&data).map_err(AdsError::from)?)
+    }
+
+    /// Reads the time zone set on the target.
+    pub fn get_time_zone(&self) -> crate::Result<AdsTimeZoneInfo> {
+        let data = self.device.read(
+            self.target,
+            IndexGroup::SYSTEM_SERVICE_TIME_SERVICES,
+            IndexOffset::SYSTEM_SERVICE_TIME_ZONE_INFO,
+            AdsTimeZoneInfo::LENGTH as u32,
+        )?;
+
+        Ok(AdsTimeZoneInfo::try_from_slice(&data).map_err(AdsError::from)?)
     }
 
     /// Reads the environment variables of the target as name and value pairs.

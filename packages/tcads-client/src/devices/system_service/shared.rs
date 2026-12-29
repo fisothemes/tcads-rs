@@ -1,6 +1,6 @@
 use std::net::Ipv4Addr;
 use tcads_core::{
-    AdsError, AdsFileFlags, AdsFilePathType, AdsIpAddressInfo, AdsReturnCode, IndexOffset,
+    AdsError, AdsFileFlags, AdsFilePathType, AdsIpAddressInfo, AdsReturnCode, AdsState, IndexOffset,
 };
 
 /// The buffer size for reading a name.
@@ -81,6 +81,13 @@ pub fn decode_u32_le(data: &[u8]) -> crate::Result<u32> {
     }
 
     Ok(u32::from_le_bytes([data[0], data[1], data[2], data[3]]))
+}
+
+/// Decodes a [`SYSTEM_SERVICE_STARTUP_STATE`](tcads_core::IndexOffset::SYSTEM_SERVICE_STARTUP_STATE)
+/// response, an [`AdsState`] stored as a `u32`. Values that do not fit in a state are invalid.
+pub fn decode_startup_state(data: &[u8]) -> crate::Result<AdsState> {
+    let state = decode_u32_le(data)?;
+    Ok(u16::try_from(state).map_or(AdsState::Invalid, AdsState::from))
 }
 
 /// Parses a contiguous buffer of back-to-back [`AdsIpAddressInfo`] entries.
@@ -234,6 +241,19 @@ pub fn build_registry_request(parts: &[&str]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decodes_startup_state() {
+        assert_eq!(
+            decode_startup_state(&15u32.to_le_bytes()).unwrap(),
+            AdsState::Config
+        );
+        assert_eq!(
+            decode_startup_state(&0x1_0005u32.to_le_bytes()).unwrap(),
+            AdsState::Invalid
+        );
+        assert!(decode_startup_state(&[15, 0]).is_err());
+    }
 
     #[test]
     fn encodes_registry_request() {

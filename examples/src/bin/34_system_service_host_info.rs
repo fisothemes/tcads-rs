@@ -1,8 +1,9 @@
-//! Example 34: Host Name, Routes, and Environment
+//! Example 34: Host Name, Time Zone, Routes, and Environment
 //! Run with: `cargo run --bin 34_system_service_host_info`
 //!
-//! This example uses the System Service (Port 10000) to print the name of the target, the routes
-//! configured on it, and the environment variables TwinCAT adds. It only reads.
+//! This example uses the System Service (Port 10000) to print the name, operating system and time
+//! zone of the target, the routes configured on it, and the environment variables TwinCAT adds. It
+//! only reads.
 //!
 //! ## PREREQUISITE
 //!
@@ -17,6 +18,15 @@ fn main() -> Result<()> {
     println!("Host name:         {}", system.get_host_name()?);
     println!("Router address:    {}", system.get_router_socket_address()?);
     println!("User-mode runtime: {}", system.is_user_mode_runtime()?);
+    println!("OS version:        {}", system.get_os_version()?);
+    println!("Startup state:     {:?}", system.get_startup_state()?);
+
+    let zone = system.get_time_zone()?;
+    println!(
+        "Time zone:         {}, {:+} minutes from UTC now",
+        zone.standard_name(),
+        zone.utc_offset_minutes()
+    );
 
     println!("\nRoutes:");
     for route in system.get_routes()? {

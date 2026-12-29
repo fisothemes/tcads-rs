@@ -23,6 +23,7 @@ pub mod logger_message_type;
 pub mod network;
 pub mod notification_attrib;
 pub mod notification_handle;
+pub mod os_version;
 pub mod port_flags;
 pub mod port_info;
 pub mod product_version;
@@ -38,6 +39,7 @@ pub mod system_state;
 pub mod system_state_flags;
 pub mod target_info;
 pub mod task_account;
+pub mod time_zone_info;
 pub mod trans_mode;
 pub mod windows_registry;
 
@@ -49,12 +51,12 @@ pub use error::{
     AdsCommandError, AdsDeviceVersionError, AdsError, AdsEtherCatError, AdsFileEntryError,
     AdsFileHandleError, AdsFileStatusError, AdsHeaderError, AdsLicenseCheckError,
     AdsLicenseOnlineInfoError, AdsNetworkInfoError, AdsNotificationAttribError,
-    AdsNotificationHandleError, AdsPortInfoError, AdsProductVersionError, AdsR0CpuLatencyError,
-    AdsR0CpuSettingsError, AdsRemoteInfoError, AdsReturnCodeError, AdsRouteInfoError,
-    AdsRouterInfoError, AdsStateError, AdsStringError, AdsSymbolInfoError,
-    AdsSymbolUploadInfoError, AdsSystemStateError, AdsTaskAccountError, AdsTransModeError,
-    AdsTypeInfoError, GuidParseError, LogEntryError, LogMessageTypeError, StateFlagError, SumError,
-    WinRegistryValueError, WindowsFileTimeError,
+    AdsNotificationHandleError, AdsOsVersionError, AdsPortInfoError, AdsProductVersionError,
+    AdsR0CpuLatencyError, AdsR0CpuSettingsError, AdsRemoteInfoError, AdsReturnCodeError,
+    AdsRouteInfoError, AdsRouterInfoError, AdsStateError, AdsStringError, AdsSymbolInfoError,
+    AdsSymbolUploadInfoError, AdsSystemStateError, AdsTaskAccountError, AdsTimeZoneInfoError,
+    AdsTransModeError, AdsTypeInfoError, GuidParseError, LogEntryError, LogMessageTypeError,
+    StateFlagError, SumError, WinRegistryValueError, WindowsFileTimeError,
 };
 pub use ethercat::{
     AdsEtherCatFrameCounters, AdsEtherCatIdentity, AdsEtherCatLinkFlags, AdsEtherCatSlaveState,
@@ -79,6 +81,7 @@ pub use logger_message_type::LogMessageType;
 pub use network::{AdsIpAddressInfo, AdsNetworkAdapter};
 pub use notification_attrib::AdsNotificationAttrib;
 pub use notification_handle::AdsNotificationHandle;
+pub use os_version::AdsOsVersion;
 pub use port_flags::AdsPortFlags;
 pub use port_info::{AdsPortInfo, AdsPortType, AdsRemoteInfo};
 pub use product_version::AdsProductVersion;
@@ -107,6 +110,7 @@ pub use system_state::{AdsOsType, AdsPlatform, AdsSystemState};
 pub use system_state_flags::AdsSystemStateFlags;
 pub use target_info::AdsTargetType;
 pub use task_account::AdsTaskAccount;
+pub use time_zone_info::{AdsTimeZoneChange, AdsTimeZoneInfo, AdsTimeZonePeriod};
 pub use trans_mode::AdsTransMode;
 pub use windows_registry::{WinRegistryHive, WinRegistryValue, WinRegistryValueType};
 
