@@ -54,14 +54,14 @@ shows what is already taken.
 
 Open `StaticRoutes.xml` on the target device. Where it lives depends on the version and OS:
 
-| Target                    | Path                                          |
-|---------------------------|-----------------------------------------------|
-| Windows (TC3 4024.x)      | `C:\TwinCAT\3.1\Target\`                      |
-| Windows (TC3 4026.x)      | `C:\ProgramData\Beckhoff\TwinCAT\3.1\Target\` |
-| Windows (either)          | `%TWINCATDIR%\3.1\Target\`                    |
-| CX with Windows CE (TC3)  | `\Hard Disk\TwinCAT\3.1\Target\`              |
-| TwinCAT/RT Linux          | `/etc/TwinCAT/3.1/Target/`                    |
-| TwinCAT/BSD               | `/usr/local/etc/TwinCAT/3.1/Target/`          |
+| Target                          | Path                                                                          |
+|---------------------------------|-------------------------------------------------------------------------------|
+| Windows, 3.1.4024               | `C:\TwinCAT\3.1\Target\`                                                      |
+| Windows, 3.1.4026               | `C:\Program Files (x86)\Beckhoff\TwinCAT\3.1\Target\`                         |
+| Windows, user-mode runtime      | `C:\ProgramData\Beckhoff\TwinCAT\3.1\Runtimes\<name>\3.1\Target\`            |
+| Windows CE                      | `\Hard Disk\TwinCAT\3.1\Target\`                                             |
+| Beckhoff RT Linux               | `/etc/TwinCAT/3.1/Target/`                                                    |
+| TwinCAT/BSD                     | `/usr/local/etc/TwinCAT/3.1/Target/`                                          |
 
 The file is a `TcConfig` document with your routes inside a `RemoteConnections` element. Add a
 `Route` for your client alongside any that are already there:
