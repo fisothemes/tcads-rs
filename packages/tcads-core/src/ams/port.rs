@@ -19,6 +19,9 @@ impl AmsPort {
     /// Port number of the TwinCAT event logger.
     pub const EVENT_LOGGER: Self = Self(110);
 
+    /// Port number of the Ring 0 real-time core.
+    pub const R0_REALTIME: Self = Self(200);
+
     /// Port number of the TwinCAT 2.xx IO PLC task.
     pub const TC2_IO_PLC_TASK: Self = Self(300);
     /// Port number of the TwinCAT 3 IO PLC task 0.

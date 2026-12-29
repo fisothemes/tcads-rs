@@ -21,6 +21,7 @@
 //!   - `AdsSystemService` drives the host machine on port 10000: TwinCAT mode, file I/O, host
 //!     processes, the Windows registry, and the system clock.
 //!   - `AdsRouter` reads the AMS router's memory use, registered ports, and connections on port 1.
+//!   - `AdsRealtime` reads CPU settings and latency of the real-time core on port 200.
 //!   - `AdsIo` lists the devices of the I/O configuration on port 300, and `AdsEtherCatMaster` reads
 //!     and changes EtherCAT states on port 65535. Both were only tested in simulation.
 //!   - `AdsDeviceExt` is the trait every high-level device implements: `device` / `target`, plus

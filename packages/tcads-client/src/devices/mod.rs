@@ -3,6 +3,7 @@ pub mod ethercat_master;
 pub mod io;
 pub mod license;
 pub mod logger;
+pub mod realtime;
 pub mod router;
 pub mod runtime;
 pub mod system_service;
@@ -14,6 +15,7 @@ pub mod blocking {
     pub use super::io::blocking::AdsIo;
     pub use super::license::blocking::AdsLicense;
     pub use super::logger::blocking::{AdsLogger, LogEntryReceiver};
+    pub use super::realtime::blocking::AdsRealtime;
     pub use super::router::blocking::AdsRouter;
     pub use super::runtime::blocking::{
         AdsRuntime, ReadMultiValues, ReadMultiValuesIter, SymbolVersionReceiver, ValueReceiver,
@@ -31,6 +33,7 @@ pub mod tokio {
     pub use super::io::tokio::AdsIo;
     pub use super::license::tokio::AdsLicense;
     pub use super::logger::tokio::{AdsLogger, LogEntryReceiver};
+    pub use super::realtime::tokio::AdsRealtime;
     pub use super::router::tokio::AdsRouter;
     pub use super::runtime::tokio::{
         AdsRuntime, ReadMultiValues, ReadMultiValuesIter, SymbolVersionReceiver, ValueReceiver,
