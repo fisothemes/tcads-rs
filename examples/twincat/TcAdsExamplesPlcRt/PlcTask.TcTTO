@@ -10,6 +10,9 @@
     <PouCall>
       <Name>P_DataTypesExample</Name>
     </PouCall>
+    <PouCall>
+      <Name>P_EventsExample</Name>
+    </PouCall>
     <TaskFBGuid>{191cf6ba-543c-479a-a354-781d57f50016}</TaskFBGuid>
     <Fb_init>{2b5e7b59-4e23-4b8e-bae1-afde1d9dfdd1}</Fb_init>
     <Fb_exit>{b271a831-3d2c-421d-88fd-2c3bc292ee39}</Fb_exit>

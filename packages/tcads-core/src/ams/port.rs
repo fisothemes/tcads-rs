@@ -16,8 +16,10 @@ impl AmsPort {
 
     /// Port number of the standard-logger.
     pub const LOGGER: Self = Self(100);
-    /// Port number of the TwinCAT event logger.
+    /// Port number of the TwinCAT 2 event logger.
     pub const EVENT_LOGGER: Self = Self(110);
+    /// Port number of the publisher of the TwinCAT 3 event logger.
+    pub const EVENT_LOGGER_PUBLISHER: Self = Self(132);
 
     /// Port number of the Ring 0 real-time core.
     pub const R0_REALTIME: Self = Self(200);

@@ -1,5 +1,26 @@
 <?xml version="1.0"?>
 <TcSmProject xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://www.beckhoff.com/schemas/2012/07/TcSmProject" TcSmVersion="1.0" TcVersion="3.1.4024.78">
+	<DataTypes>
+		<DataType>
+			<Name GUID="{7C636716-3444-4D23-8249-517FBDCCC6BB}" PersistentType="true">RecipeEvents</Name>
+			<DisplayName TxtId=""><![CDATA[Recipe events]]></DisplayName>
+			<EventId>
+				<Name Id="1">PumpFault</Name>
+				<DisplayName TxtId=""><![CDATA[Pump {0} failed with code {1}.]]></DisplayName>
+				<Severity>Error</Severity>
+			</EventId>
+			<EventId>
+				<Name Id="2">DoorOpen</Name>
+				<DisplayName TxtId=""><![CDATA[A door is open.]]></DisplayName>
+				<Severity>Warning</Severity>
+			</EventId>
+			<EventId>
+				<Name Id="3">RecipeDone</Name>
+				<DisplayName TxtId=""><![CDATA[Recipe {0} is done after {1} s.]]></DisplayName>
+				<Severity>Info</Severity>
+			</EventId>
+		</DataType>
+	</DataTypes>
 	<Project ProjectGUID="{524B9AF6-F061-4331-8400-C2BEDFCF4D20}" Target64Bit="true" ShowHideConfigurations="#x6">
 		<System>
 			<Tasks>
@@ -10,7 +31,7 @@
 		</System>
 		<Plc>
 			<Project GUID="{A30889D2-7BD9-4264-BDCD-37B03F63F7C4}" Name="TcAdsExamplesPlcRt" PrjFilePath="TcAdsExamplesPlcRt\TcAdsExamplesPlcRt.plcproj" TmcFilePath="TcAdsExamplesPlcRt\TcAdsExamplesPlcRt.tmc" ReloadTmc="true" AmsPort="851" FileArchiveSettings="#x000e" CopyTmcToTarget="true" SymbolicMapping="true">
-				<Instance Id="#x08502000" TcSmClass="TComPlcObjDef" KeepUnrestoredLinks="2" TmcPath="TcAdsExamplesPlcRt\TcAdsExamplesPlcRt.tmc" TmcHash="{0A815191-A890-FB63-E245-0CE656D713A4}">
+				<Instance Id="#x08502000" TcSmClass="TComPlcObjDef" KeepUnrestoredLinks="2" TmcPath="TcAdsExamplesPlcRt\TcAdsExamplesPlcRt.tmc" TmcHash="{53870ABB-1C69-764F-11D0-11006DCB9F93}">
 					<Name>TcAdsExamplesPlcRt Instance</Name>
 					<CLSID ClassFactory="TcPlc30">{08500001-0000-0000-F000-000000000064}</CLSID>
 					<Contexts>

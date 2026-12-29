@@ -1,0 +1,51 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1" ProductVersion="3.1.4024.15">
+  <POU Name="P_EventsExample" Id="{c5bccf2e-4747-474a-b908-70539351fa98}" SpecialFunc="None">
+    <Declaration><![CDATA[// Raises alarms and sends a message through the TwinCAT 3 EventLogger for tcads-rs's AdsEventLogger.
+PROGRAM P_EventsExample
+VAR
+	bRaisePumpFault	: BOOL;
+	bClearPumpFault	: BOOL;
+	bRaiseDoorOpen	: BOOL;
+	bClearDoorOpen	: BOOL;
+	bSendRecipeDone	: BOOL;
+	
+	bIsCreated		: BOOL;
+	fbPumpFault		: FB_TcAlarm; // Needs a confirmation.
+	fbDoorOpen		: FB_TcAlarm;
+	fbRecipeDone	: FB_TcMessage;
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[IF NOT bIsCreated THEN
+	fbPumpFault.CreateEx(TC_EVENTS.RecipeEvents.PumpFault, bWithConfirmation := TRUE, ipSourceInfo := 0);
+	fbPumpFault.SetJsonAttribute('{"line": 3}');
+	fbDoorOpen.CreateEx(TC_EVENTS.RecipeEvents.DoorOpen, bWithConfirmation := FALSE, ipSourceInfo := 0);
+	fbRecipeDone.CreateEx(TC_EVENTS.RecipeEvents.RecipeDone, ipSourceInfo := 0);
+	bIsCreated := TRUE;
+END_IF
+
+IF F_ResetOnTrue(bRaisePumpFault) THEN
+	fbPumpFault.ipArguments.Clear().AddString('P-101').AddDInt(-7);
+	fbPumpFault.Raise(0);
+END_IF
+
+IF F_ResetOnTrue(bClearPumpFault) THEN
+	fbPumpFault.Clear(0, bResetConfirmation := FALSE);
+END_IF
+
+IF F_ResetOnTrue(bRaiseDoorOpen) THEN
+	fbDoorOpen.Raise(0);
+END_IF
+
+IF F_ResetOnTrue(bClearDoorOpen) THEN
+	fbDoorOpen.Clear(0, bResetConfirmation := FALSE);
+END_IF
+
+IF F_ResetOnTrue(bSendRecipeDone) THEN
+	fbRecipeDone.ipArguments.Clear().AddString('Pancakes').AddLReal(3.5);
+	fbRecipeDone.Send(0);
+END_IF]]></ST>
+    </Implementation>
+  </POU>
+</TcPlcObject>

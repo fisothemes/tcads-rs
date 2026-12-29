@@ -112,6 +112,9 @@ pub enum AdsError {
     /// Invalid time zone info format or content.
     #[error("Invalid time zone info: {0}")]
     InvalidAdsTimeZoneInfo(#[from] AdsTimeZoneInfoError),
+    /// Invalid event format or content.
+    #[error("Invalid event: {0}")]
+    InvalidAdsEvent(#[from] AdsEventError),
     /// Invalid ADS data length format or content (not header or return code).
     #[error("Unexpected data length: expected {expected} bytes, got {got} bytes")]
     UnexpectedDataLength { expected: usize, got: usize },
@@ -414,4 +417,16 @@ pub enum AdsOsVersionError {
 pub enum AdsTimeZoneInfoError {
     #[error("Unexpected length: expected {expected} bytes, got {got}")]
     UnexpectedLength { expected: usize, got: usize },
+}
+
+/// Error returned when parsing an [`AdsEvent`](super::AdsEvent) or an answer of the event logger
+/// fails.
+#[derive(Debug, Clone, thiserror::Error, PartialEq, Eq)]
+pub enum AdsEventError {
+    #[error("Too short: expected at least {expected} bytes, got {got}")]
+    TooShort { expected: usize, got: usize },
+    #[error("Invalid source information")]
+    InvalidSource,
+    #[error("Unexpected answer: expected type {expected}, got {got}")]
+    UnexpectedAnswer { expected: u16, got: u16 },
 }

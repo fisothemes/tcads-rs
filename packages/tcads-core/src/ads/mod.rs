@@ -4,6 +4,7 @@ pub mod device_state;
 pub mod device_version;
 pub mod error;
 pub mod ethercat;
+pub mod event;
 pub mod file_attributes;
 pub mod file_entry;
 pub mod file_flag;
@@ -48,19 +49,23 @@ pub use command::AdsCommand;
 pub use device_state::{AdsState, DeviceState};
 pub use device_version::AdsDeviceVersion;
 pub use error::{
-    AdsCommandError, AdsDeviceVersionError, AdsError, AdsEtherCatError, AdsFileEntryError,
-    AdsFileHandleError, AdsFileStatusError, AdsHeaderError, AdsLicenseCheckError,
-    AdsLicenseOnlineInfoError, AdsNetworkInfoError, AdsNotificationAttribError,
-    AdsNotificationHandleError, AdsOsVersionError, AdsPortInfoError, AdsProductVersionError,
-    AdsR0CpuLatencyError, AdsR0CpuSettingsError, AdsRemoteInfoError, AdsReturnCodeError,
-    AdsRouteInfoError, AdsRouterInfoError, AdsStateError, AdsStringError, AdsSymbolInfoError,
-    AdsSymbolUploadInfoError, AdsSystemStateError, AdsTaskAccountError, AdsTimeZoneInfoError,
-    AdsTransModeError, AdsTypeInfoError, GuidParseError, LogEntryError, LogMessageTypeError,
-    StateFlagError, SumError, WinRegistryValueError, WindowsFileTimeError,
+    AdsCommandError, AdsDeviceVersionError, AdsError, AdsEtherCatError, AdsEventError,
+    AdsFileEntryError, AdsFileHandleError, AdsFileStatusError, AdsHeaderError,
+    AdsLicenseCheckError, AdsLicenseOnlineInfoError, AdsNetworkInfoError,
+    AdsNotificationAttribError, AdsNotificationHandleError, AdsOsVersionError, AdsPortInfoError,
+    AdsProductVersionError, AdsR0CpuLatencyError, AdsR0CpuSettingsError, AdsRemoteInfoError,
+    AdsReturnCodeError, AdsRouteInfoError, AdsRouterInfoError, AdsStateError, AdsStringError,
+    AdsSymbolInfoError, AdsSymbolUploadInfoError, AdsSystemStateError, AdsTaskAccountError,
+    AdsTimeZoneInfoError, AdsTransModeError, AdsTypeInfoError, GuidParseError, LogEntryError,
+    LogMessageTypeError, StateFlagError, SumError, WinRegistryValueError, WindowsFileTimeError,
 };
 pub use ethercat::{
     AdsEtherCatFrameCounters, AdsEtherCatIdentity, AdsEtherCatLinkFlags, AdsEtherCatSlaveState,
     AdsEtherCatState,
+};
+pub use event::{
+    AdsEvent, AdsEventArgument, AdsEventChange, AdsEventChangeKind, AdsEventConfirmation,
+    AdsEventSeverity, AdsEventType,
 };
 pub use file_attributes::AdsFileAttributes;
 pub use file_entry::AdsFileEntry;

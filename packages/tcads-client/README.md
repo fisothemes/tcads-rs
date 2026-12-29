@@ -18,7 +18,7 @@ the TwinCAT log, query licenses, or drive the system service on the target IPC.
   the router when the receiver drops, or explicitly through `unsubscribe`.
 - **RPC** - call methods on function blocks and interfaces with Rust tuples in and tuples out.
 - **Blocking and Tokio** - two implementations with the same shape, chosen with feature flags.
-- **Subsystem devices** - `AdsRuntime` (PLC ports 851, 801–899, 301–399), `AdsLogger` (port 100),
+- **Subsystem devices** - `AdsRuntime` (PLC ports 851, 801–899, 301–399), `AdsLogger` (port 100), `AdsEventLogger` (port 132),
   `AdsSystemService` (port 10000), `AdsLicense` (port 30), `AdsRouter` (port 1),
   `AdsRealtime` (port 200), `AdsTask` (task ports such as 350), `AdsIo` (port 300), `AdsEtherCatMaster` (port 65535),
   `AdsAmsLogger` (port 10502), and `AdsDevice` for any port you want to drive by hand.
@@ -42,6 +42,7 @@ tcads-client/
   │     ├── ads_device/      # AdsDevice + AdsDeviceExt: connection and raw ADS commands
   │     ├── runtime/         # AdsRuntime: symbols, values, subscriptions, RPC
   │     ├── logger/          # AdsLogger: TwinCAT system log (port 100)
+  │     ├── event_logger/    # AdsEventLogger: TwinCAT 3 messages and alarms (port 132)
   │     ├── license/         # AdsLicense: license server (port 30)
   │     ├── router/          # AdsRouter: AMS router status, ports, remotes (port 1)
   │     ├── realtime/        # AdsRealtime: CPU settings, load and latency (port 200)

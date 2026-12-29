@@ -226,6 +226,15 @@ impl IndexGroup {
     /// Control the AMS logger and read its settings. (`0x1000`)
     pub const AMS_LOGGER: Self = Self(0x1000);
 
+    /// Send messages to the TwinCAT 3 event logger. (`100`)
+    pub const EVENT_LOGGER_CONTROL: Self = Self(100);
+    /// Read events of the TwinCAT 3 event logger. (`200`)
+    pub const EVENT_LOGGER_EVENTS: Self = Self(200);
+    /// Read the text of an event of the TwinCAT 3 event logger. (`500`)
+    pub const EVENT_LOGGER_TEXT: Self = Self(500);
+    /// Notifications of the TwinCAT 3 event logger about its events. (`0x0309`)
+    pub const EVENT_LOGGER_NOTIFICATIONS: Self = Self(0x0309);
+
     /// Read the target's network adapters and IP addresses via the System Service. (`701`)
     pub const SYSTEM_SERVICE_IP_HELPER: Self = Self(701);
 

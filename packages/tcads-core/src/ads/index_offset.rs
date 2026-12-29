@@ -153,6 +153,13 @@ impl IndexOffset {
     /// requests reading whether captures are saved. (`14`)
     pub const AMS_LOGGER_AUTO_SAVE: Self = Self(14);
 
+    /// Offset for [`IndexGroup::EVENT_LOGGER_EVENTS`](super::IndexGroup::EVENT_LOGGER_EVENTS)
+    /// requests reading the active alarms. (`1`)
+    pub const EVENT_LOGGER_ACTIVE_ALARMS: Self = Self(1);
+    /// Offset for [`IndexGroup::EVENT_LOGGER_EVENTS`](super::IndexGroup::EVENT_LOGGER_EVENTS)
+    /// requests reading the logged events. (`2`)
+    pub const EVENT_LOGGER_LOGGED_EVENTS: Self = Self(2);
+
     /// Offset for [`IndexGroup::SYSTEM_SERVICE_IP_HELPER`](super::IndexGroup::SYSTEM_SERVICE_IP_HELPER)
     /// requests reading the network adapters. (`1`)
     pub const SYSTEM_SERVICE_IP_HELPER_ADAPTERS: Self = Self(1);

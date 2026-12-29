@@ -35,6 +35,12 @@ impl<T> AdsNotification<T> {
         self.missed
     }
 
+    /// Replaces how many samples were dropped before this one.
+    pub(crate) fn with_missed(mut self, missed: u64) -> Self {
+        self.missed = missed;
+        self
+    }
+
     pub const fn value(&self) -> &T {
         &self.value
     }

@@ -17,6 +17,7 @@
 //!   - `AdsRuntime` talks to a PLC runtime (ports 851, 801–899, 301–399). Symbols by name, values
 //!     through `serde`, subscriptions, batch reads and writes, and RPC.
 //!   - `AdsLogger` reads and writes the TwinCAT system log on port 100.
+//!   - `AdsEventLogger` reads and sends TwinCAT 3 events, messages and alarms, on port 132.
 //!   - `AdsLicense` talks to the license server on port 30 (system ID, online license list, …).
 //!   - `AdsSystemService` drives the host machine on port 10000: TwinCAT mode, file I/O, host
 //!     processes, routes, the Windows registry, and the system clock.
