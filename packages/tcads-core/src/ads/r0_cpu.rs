@@ -125,6 +125,8 @@ impl AdsR0CpuLatency {
     }
 
     /// Returns the highest latency since the last reset.
+    ///
+    /// Any ADS client can reset it, so it may cover only a short time.
     pub fn maximum(&self) -> u32 {
         self.maximum
     }

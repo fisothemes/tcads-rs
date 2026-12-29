@@ -78,6 +78,9 @@ impl IndexOffset {
     /// requests reading the current/maximum/limit CPU latency. (`2`)
     pub const R0_REALTIME_READ_LATENCY: Self = Self(2);
     /// Offset for [`IndexGroup::R0_REALTIME_DEVICE_INFO`](super::IndexGroup::R0_REALTIME_DEVICE_INFO)
+    /// requests reading the 32-bit real-time load in percent. Not documented by Beckhoff. (`6`)
+    pub const R0_REALTIME_LOAD: Self = Self(6);
+    /// Offset for [`IndexGroup::R0_REALTIME_DEVICE_INFO`](super::IndexGroup::R0_REALTIME_DEVICE_INFO)
     /// requests resetting the maximum CPU latency counter, returning its prior value. (`11`)
     pub const R0_REALTIME_RESET_LATENCY: Self = Self(11);
     /// Offset for [`IndexGroup::R0_REALTIME_DEVICE_INFO`](super::IndexGroup::R0_REALTIME_DEVICE_INFO)

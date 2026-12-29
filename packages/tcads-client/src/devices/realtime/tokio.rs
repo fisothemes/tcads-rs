@@ -5,7 +5,7 @@ use tcads_core::{
     IndexOffset,
 };
 
-/// Reads CPU settings and latency from the TwinCAT Ring 0 real-time core (Port 200).
+/// Reads CPU settings, load and latency from the TwinCAT Ring 0 real-time core (Port 200).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct AdsRealtime {
     device: AdsDevice,
@@ -95,7 +95,37 @@ impl AdsRealtime {
         Ok(AdsR0CpuSettings::try_from_slice(&data).map_err(AdsError::from)?)
     }
 
+    /// Reads the current real-time load in percent, the value TwinCAT XAE shows under
+    /// SYSTEM > Real-Time > Online.
+    ///
+    /// Beckhoff does not document this request. It was found by comparing it with XAE under
+    /// different loads on one TwinCAT 3.1.4026 system with a single real-time core. What it returns
+    /// with several is unknown.
+    pub async fn get_load(&self) -> crate::Result<u32> {
+        let data = self
+            .device
+            .read(
+                self.target,
+                IndexGroup::R0_REALTIME_DEVICE_INFO,
+                IndexOffset::R0_REALTIME_LOAD,
+                4,
+            )
+            .await?;
+
+        let bytes = data
+            .as_slice()
+            .try_into()
+            .map_err(|_| AdsError::UnexpectedDataLength {
+                expected: 4,
+                got: data.len(),
+            })?;
+
+        Ok(u32::from_le_bytes(bytes))
+    }
+
     /// Reads the current and highest real-time latency.
+    ///
+    /// The highest latency counts from the last reset, which any ADS client can trigger.
     pub async fn get_latency(&self) -> crate::Result<AdsR0CpuLatency> {
         self.read_latency(IndexOffset::R0_REALTIME_READ_LATENCY)
             .await

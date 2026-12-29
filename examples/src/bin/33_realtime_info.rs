@@ -1,8 +1,8 @@
 //! Example 33: Real-Time Core Information
 //! Run with: `cargo run --bin 33_realtime_info`
 //!
-//! This example reads the CPU settings and latency of the TwinCAT real-time core (Port 200) with
-//! `AdsRealtime`. Example 5 does the same by hand.
+//! This example reads the CPU settings, load and latency of the TwinCAT real-time core (Port 200)
+//! with `AdsRealtime`. Example 5 reads the CPU settings by hand.
 //!
 //! ## PREREQUISITE
 //!
@@ -23,6 +23,8 @@ fn main() -> Result<()> {
         cpu.affinity_mask()
     );
     println!("Frequency:       {} MHz", cpu.cpu_frequency());
+
+    println!("Real-time load:  {} %", realtime.get_load()?);
 
     let latency = realtime.get_latency()?;
     println!("Current latency: {}", latency.current());
