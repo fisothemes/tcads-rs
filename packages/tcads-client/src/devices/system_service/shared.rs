@@ -1,6 +1,7 @@
 use std::net::Ipv4Addr;
 use tcads_core::{
-    AdsError, AdsFileFlags, AdsFilePathType, AdsIpAddressInfo, AdsReturnCode, AdsState, IndexOffset,
+    AdsError, AdsFileFlags, AdsFilePathType, AdsIpAddressInfo, AdsReturnCode, AdsRouteFlags,
+    AdsRouteInfo, AdsState, AdsTransportType, AmsNetId, IndexOffset, WinRegistryValueType,
 };
 
 /// The buffer size for reading a name.
@@ -238,6 +239,90 @@ pub fn build_registry_request(parts: &[&str]) -> Vec<u8> {
     data
 }
 
+/// Builds the write payload that sets a registry value.
+///
+/// # Wire Format
+///
+/// | Offset | Size | Name         | Description              |
+/// |--------|------|--------------|--------------------------|
+/// | 0      | dyn  | `key`        | Null-terminated string   |
+/// | dyn    | dyn  | `name`       | Null-terminated string   |
+/// | dyn    | 4    | `value_type` | [`WinRegistryValueType`] |
+/// | dyn    | dyn  | `data`       | Data of the value        |
+///
+/// Without `value_type` and `data`, the System Service deletes the value.
+pub fn build_set_registry_value_request(
+    key: &str,
+    name: &str,
+    value_type: WinRegistryValueType,
+    data: &[u8],
+) -> crate::Result<Vec<u8>> {
+    let mut request = build_registry_write_request(&[key, name])?;
+    request.extend_from_slice(&value_type.to_bytes());
+    request.extend_from_slice(data);
+    Ok(request)
+}
+
+/// Same as [`build_registry_request`] but for requests that change something.
+///
+/// Rejects an empty key, which is the whole hive, and null characters, which would move the text
+/// after them into the next field.
+pub fn build_registry_write_request(parts: &[&str]) -> crate::Result<Vec<u8>> {
+    let is_hive = |key: &&str| key.trim_matches('\\').is_empty();
+
+    if parts.first().is_none_or(is_hive) || parts.iter().any(|part| part.contains('\0')) {
+        return Err(AdsReturnCode::AdsErrClientInvalidParm.into());
+    }
+
+    Ok(build_registry_request(parts))
+}
+
+/// Builds the write payload for a
+/// [`SYSTEM_SERVICE_ADD_REMOTE`](tcads_core::IndexGroup::SYSTEM_SERVICE_ADD_REMOTE) request.
+///
+/// It has the layout of an [`AdsRouteInfo`](tcads_core::AdsRouteInfo). The timeout and the largest
+/// fragment are `0`, so the target uses its defaults.
+///
+/// Rejects flags for routes that need more data than this, and null characters in the texts.
+pub fn build_add_route_request(
+    name: &str,
+    net_id: AmsNetId,
+    address: &str,
+    flags: AdsRouteFlags,
+) -> crate::Result<Vec<u8>> {
+    let not_supported = AdsRouteFlags::TLS | AdsRouteFlags::MQTT | AdsRouteFlags::REMOTE_NET_ID;
+    let is_invalid = |text: &str| text.is_empty() || text.contains('\0');
+
+    if flags.intersects(not_supported) || is_invalid(name) || is_invalid(address) {
+        return Err(AdsReturnCode::AdsErrClientInvalidParm.into());
+    }
+
+    let strings = build_registry_request(&[address, name]);
+    let mut request = Vec::with_capacity(AdsRouteInfo::MIN_LENGTH + strings.len());
+
+    request.extend_from_slice(&net_id.to_bytes());
+    request.extend_from_slice(&u16::from(AdsTransportType::TcpIp).to_le_bytes());
+    request.extend_from_slice(&flags.bits().to_le_bytes());
+    request.extend_from_slice(&[0; 20]);
+    request.extend_from_slice(&(address.len() as u32 + 1).to_le_bytes());
+    request.extend_from_slice(&(name.len() as u32 + 1).to_le_bytes());
+    request.extend_from_slice(&[0; 4]);
+    request.extend_from_slice(&strings);
+
+    Ok(request)
+}
+
+/// Builds the write payload for a
+/// [`SYSTEM_SERVICE_DEL_REMOTE`](tcads_core::IndexGroup::SYSTEM_SERVICE_DEL_REMOTE) request: the
+/// null-terminated name.
+pub fn build_remove_route_request(name: &str) -> crate::Result<Vec<u8>> {
+    if name.is_empty() || name.contains('\0') {
+        return Err(AdsReturnCode::AdsErrClientInvalidParm.into());
+    }
+
+    Ok(build_registry_request(&[name]))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -253,6 +338,59 @@ mod tests {
             AdsState::Invalid
         );
         assert!(decode_startup_state(&[15, 0]).is_err());
+    }
+
+    #[test]
+    fn encodes_registry_value() {
+        let request =
+            build_set_registry_value_request("A", "B", WinRegistryValueType::DWord, &[7, 0, 0, 0]);
+        assert_eq!(request.unwrap(), b"A\0B\0\x04\0\0\0\x07\0\0\0");
+    }
+
+    #[test]
+    fn rejects_registry_writes_to_a_whole_hive() {
+        for key in ["", "\\", "\\\\"] {
+            assert!(build_registry_write_request(&[key]).is_err());
+            assert!(build_registry_write_request(&[key, "name"]).is_err());
+        }
+        assert!(build_registry_write_request(&["A\0B"]).is_err());
+        assert!(build_registry_write_request(&["A", "B\0"]).is_err());
+        assert_eq!(build_registry_write_request(&["A", ""]).unwrap(), b"A\0\0");
+    }
+
+    #[test]
+    fn encodes_route_the_way_it_is_read() {
+        let net_id = AmsNetId::new(192, 0, 2, 1, 1, 1);
+        let flags = AdsRouteFlags::TEMPORARY | AdsRouteFlags::NO_OVERRIDE;
+        let request = build_add_route_request("Line 1", net_id, "192.0.2.1", flags).unwrap();
+
+        let route = AdsRouteInfo::try_from_slice(&request).unwrap();
+
+        assert_eq!(request.len(), AdsRouteInfo::MIN_LENGTH + 10 + 7);
+        assert_eq!(route.name(), "Line 1");
+        assert_eq!(route.net_id(), net_id);
+        assert_eq!(route.address(), "192.0.2.1");
+        assert_eq!(route.transport(), AdsTransportType::TcpIp);
+        assert_eq!(route.flags(), flags);
+    }
+
+    #[test]
+    fn rejects_routes_that_cannot_be_encoded() {
+        let net_id = AmsNetId::new(192, 0, 2, 1, 1, 1);
+        let none = AdsRouteFlags::empty();
+
+        for flags in [
+            AdsRouteFlags::TLS,
+            AdsRouteFlags::MQTT,
+            AdsRouteFlags::REMOTE_NET_ID,
+        ] {
+            assert!(build_add_route_request("A", net_id, "192.0.2.1", flags).is_err());
+        }
+        assert!(build_add_route_request("", net_id, "192.0.2.1", none).is_err());
+        assert!(build_add_route_request("A", net_id, "", none).is_err());
+        assert!(build_add_route_request("A\0", net_id, "192.0.2.1", none).is_err());
+        assert!(build_remove_route_request("").is_err());
+        assert_eq!(build_remove_route_request("A").unwrap(), b"A\0");
     }
 
     #[test]

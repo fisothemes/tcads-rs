@@ -244,6 +244,10 @@ impl IndexGroup {
     pub const SYSTEM_SERVICE_IP_HOSTNAME: Self = Self(702);
     /// Read the IP address and port the AMS router listens on via the System Service. (`710`)
     pub const SYSTEM_SERVICE_LOCAL_ADS_SOCKET_ADDRESS: Self = Self(710);
+    /// Add a route via the System Service. (`801`)
+    pub const SYSTEM_SERVICE_ADD_REMOTE: Self = Self(801);
+    /// Remove a route by its name via the System Service. (`802`)
+    pub const SYSTEM_SERVICE_DEL_REMOTE: Self = Self(802);
     /// List the configured routes via the System Service. The index offset counts up from `0`. (`803`)
     pub const SYSTEM_SERVICE_ENUM_REMOTE: Self = Self(803);
 

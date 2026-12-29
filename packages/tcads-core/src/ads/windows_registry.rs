@@ -139,6 +139,15 @@ impl WinRegistryHive {
             Self::ClassesRoot => IndexGroup::SYSTEM_SERVICE_REG_HKEY_CLASSES_ROOT,
         }
     }
+
+    /// Returns the index group that deletes keys of this hive.
+    pub const fn delete_index_group(self) -> IndexGroup {
+        match self {
+            Self::LocalMachine => IndexGroup::SYSTEM_SERVICE_REG_DELETE_HKEY_LOCAL_MACHINE,
+            Self::CurrentUser => IndexGroup::SYSTEM_SERVICE_REG_DELETE_HKEY_CURRENT_USER,
+            Self::ClassesRoot => IndexGroup::SYSTEM_SERVICE_REG_DELETE_HKEY_CLASSES_ROOT,
+        }
+    }
 }
 
 /// A value of a Windows Registry key, returned by an enumeration with

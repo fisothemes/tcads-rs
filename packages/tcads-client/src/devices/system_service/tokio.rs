@@ -6,9 +6,9 @@ use std::time::Duration;
 use tcads_core::{
     AdsError, AdsFileEntry, AdsFileFlags, AdsFileHandle, AdsFilePathType, AdsFileSeekOrigin,
     AdsFileStatus, AdsIpAddressInfo, AdsNetworkAdapter, AdsOsVersion, AdsProductVersion,
-    AdsReturnCode, AdsRouteInfo, AdsState, AdsSystemState, AdsTargetType, AdsTimeZoneInfo, AmsAddr,
-    AmsNetId, AmsPort, Guid, IndexGroup, IndexOffset, WinRegistryHive, WinRegistryValue,
-    WindowsFileTime,
+    AdsReturnCode, AdsRouteFlags, AdsRouteInfo, AdsState, AdsSystemState, AdsTargetType,
+    AdsTimeZoneInfo, AmsAddr, AmsNetId, AmsPort, Guid, IndexGroup, IndexOffset, WinRegistryHive,
+    WinRegistryValue, WinRegistryValueType, WindowsFileTime,
 };
 
 /// Interacts with the TwinCAT System Service (Port 10000).
@@ -906,6 +906,64 @@ impl AdsSystemService {
         }
     }
 
+    /// Adds a route to the target, so that `net_id` can be reached at `address` through ADS over TCP.
+    ///
+    /// An existing route with the same `name` is replaced, unless `flags` has
+    /// [`NO_OVERRIDE`](AdsRouteFlags::NO_OVERRIDE). Then the request fails with
+    /// [`AdsErrDeviceExists`](AdsReturnCode::AdsErrDeviceExists).
+    ///
+    /// The route is stored on the target and still there after a restart, unless `flags` has
+    /// [`TEMPORARY`](AdsRouteFlags::TEMPORARY). Set [`DYNAMIC`](AdsRouteFlags::DYNAMIC) if `address`
+    /// is a host name.
+    ///
+    /// This adds only one direction. The other device needs a route back to the target.
+    ///
+    /// # Security
+    ///
+    /// The other device gets full ADS access to the target, which includes its files and
+    /// processes. The connection is not encrypted.
+    ///
+    /// # Errors
+    ///
+    /// Fails with [`AdsErrClientInvalidParm`](AdsReturnCode::AdsErrClientInvalidParm) without
+    /// sending anything if a text is empty or has a null character, or if `flags` has
+    /// [`TLS`](AdsRouteFlags::TLS), [`MQTT`](AdsRouteFlags::MQTT) or
+    /// [`REMOTE_NET_ID`](AdsRouteFlags::REMOTE_NET_ID). Such routes are not supported yet.
+    pub async fn add_route(
+        &self,
+        name: impl AsRef<str>,
+        net_id: impl Into<AmsNetId>,
+        address: impl AsRef<str>,
+        flags: AdsRouteFlags,
+    ) -> crate::Result<()> {
+        let request =
+            shared::build_add_route_request(name.as_ref(), net_id.into(), address.as_ref(), flags)?;
+
+        self.device
+            .write(
+                self.target,
+                IndexGroup::SYSTEM_SERVICE_ADD_REMOTE,
+                IndexOffset::ZERO,
+                request,
+            )
+            .await
+    }
+
+    /// Removes the route with the given `name` from the target.
+    ///
+    /// Removing the route to the computer this runs on cuts off the connection. If there is no such
+    /// route, the request fails with [`AdsErrDeviceError`](AdsReturnCode::AdsErrDeviceError).
+    pub async fn remove_route(&self, name: impl AsRef<str>) -> crate::Result<()> {
+        self.device
+            .write(
+                self.target,
+                IndexGroup::SYSTEM_SERVICE_DEL_REMOTE,
+                IndexOffset::ZERO,
+                shared::build_remove_route_request(name.as_ref())?,
+            )
+            .await
+    }
+
     /// Reads the host name of the target.
     pub async fn get_host_name(&self) -> crate::Result<String> {
         self.read_string(IndexGroup::SYSTEM_SERVICE_IP_HOSTNAME, IndexOffset::ZERO)
@@ -1149,6 +1207,78 @@ impl AdsSystemService {
         .iter()
         .map(|data| Ok(WinRegistryValue::try_from_slice(data).map_err(AdsError::from)?))
         .collect()
+    }
+
+    /// Writes a Windows Registry value. Creates the key and the value if they do not exist, and
+    /// replaces the data and type if they do.
+    ///
+    /// An empty `name` writes the default value of the key. `data` is written as it is, so text needs
+    /// its null terminator. Windows reads it, and `name`, in its ANSI code page, so characters
+    /// other than ASCII come out wrong in both.
+    ///
+    /// See [`get_registry_value`](Self::get_registry_value) for how paths work. An empty `key`, or a
+    /// null character in `key` or `name`, fails with
+    /// [`AdsErrClientInvalidParm`](AdsReturnCode::AdsErrClientInvalidParm) without sending
+    /// anything.
+    pub async fn set_registry_value(
+        &self,
+        hive: WinRegistryHive,
+        key: impl AsRef<str>,
+        name: impl AsRef<str>,
+        value_type: WinRegistryValueType,
+        data: impl AsRef<[u8]>,
+    ) -> crate::Result<()> {
+        let request = shared::build_set_registry_value_request(
+            key.as_ref(),
+            name.as_ref(),
+            value_type,
+            data.as_ref(),
+        )?;
+
+        self.device
+            .write(self.target, hive.index_group(), IndexOffset::ZERO, request)
+            .await
+    }
+
+    /// Deletes a Windows Registry value.
+    ///
+    /// Fails like [`get_registry_value`](Self::get_registry_value) if the value or key does not exist.
+    /// An empty `name` deletes the default value of the key. See
+    /// [`set_registry_value`](Self::set_registry_value) for the texts that are rejected.
+    pub async fn delete_registry_value(
+        &self,
+        hive: WinRegistryHive,
+        key: impl AsRef<str>,
+        name: impl AsRef<str>,
+    ) -> crate::Result<()> {
+        self.device
+            .write(
+                self.target,
+                hive.index_group(),
+                IndexOffset::ZERO,
+                shared::build_registry_write_request(&[key.as_ref(), name.as_ref()])?,
+            )
+            .await
+    }
+
+    /// Deletes a Windows Registry key **with all its values and subkeys**.
+    ///
+    /// This cannot be undone. Check `key` well, since a short one such as `SOFTWARE` deletes the
+    /// settings of every program. See [`set_registry_value`](Self::set_registry_value) for the
+    /// texts that are rejected.
+    pub async fn delete_registry_key(
+        &self,
+        hive: WinRegistryHive,
+        key: impl AsRef<str>,
+    ) -> crate::Result<()> {
+        self.device
+            .write(
+                self.target,
+                hive.delete_index_group(),
+                IndexOffset::ZERO,
+                shared::build_registry_write_request(&[key.as_ref()])?,
+            )
+            .await
     }
 
     async fn enum_registry(

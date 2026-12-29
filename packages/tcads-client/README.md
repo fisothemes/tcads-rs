@@ -332,7 +332,7 @@ set the timestamp yourself.
 ### Driving the host system
 
 `AdsSystemService` reaches past the PLC to the machine it runs on: TwinCAT mode, file I/O, host
-processes, the Windows registry, and the system clock.
+processes, routes, the Windows registry, and the system clock.
 
 ```rust
 use tcads_client::devices::blocking::AdsSystemService;

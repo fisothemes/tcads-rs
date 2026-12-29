@@ -19,7 +19,7 @@
 //!   - `AdsLogger` reads and writes the TwinCAT system log on port 100.
 //!   - `AdsLicense` talks to the license server on port 30 (system ID, online license list, …).
 //!   - `AdsSystemService` drives the host machine on port 10000: TwinCAT mode, file I/O, host
-//!     processes, the Windows registry, and the system clock.
+//!     processes, routes, the Windows registry, and the system clock.
 //!   - `AdsRouter` reads the AMS router's memory use, registered ports, and connections on port 1.
 //!   - `AdsRealtime` reads CPU settings, load and latency of the real-time core on port 200.
 //!   - `AdsTask` reads the CPU time and cycle time of a real-time task on its own port, such as 350.
