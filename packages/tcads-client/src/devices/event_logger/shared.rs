@@ -16,6 +16,14 @@ pub const MAX_TEXT_LEN: u32 = 2064;
 const GET_LOGGED_EVENTS: u16 = 200;
 /// The type of a request for the text of an event.
 const GET_TEXT: u16 = 100;
+/// The type of a request that confirms an alarm.
+const CONFIRM_ALARM: u16 = 3;
+/// The type of a request that confirms all alarms.
+const CONFIRM_ALL_ALARMS: u16 = 8;
+/// The type of a request that clears all alarms.
+const CLEAR_ALL_ALARMS: u16 = 9;
+/// The type of a request that clears an alarm.
+const CLEAR_ALARM: u16 = 403;
 /// The type of a request that sends a message.
 const SEND_MESSAGE: u16 = 800;
 
@@ -72,6 +80,97 @@ pub fn build_send_request(message: &AdsEvent) -> Vec<u8> {
     build_request(SEND_MESSAGE, &message.to_bytes())
 }
 
+/// Builds the write payload that confirms an alarm: the ID of its class, its ID, and its alarm ID.
+pub fn build_confirm_request(alarm: &AdsEvent) -> Vec<u8> {
+    let mut data = Vec::with_capacity(24);
+    data.extend_from_slice(alarm.class().as_bytes());
+    data.extend_from_slice(&alarm.id().to_le_bytes());
+    data.extend_from_slice(&alarm.alarm_id().to_le_bytes());
+    build_request(CONFIRM_ALARM, &data)
+}
+
+/// Builds the write payload that confirms all alarms. It has no data.
+pub fn build_confirm_all_request() -> Vec<u8> {
+    build_request(CONFIRM_ALL_ALARMS, &[])
+}
+
+/// Builds the write payload that clears an alarm.
+///
+/// # Wire Format
+///
+/// The part after the header. It is an object of named values, where each name is a hash. The meaning
+/// of the tags is a guess.
+///
+/// | Size | Content             | Description                                              |
+/// |------|---------------------|----------------------------------------------------------|
+/// | 1    | `1`                 | Start of the object.                                     |
+/// | 9    | `3`, hash           | Name of the alarm ID.                                    |
+/// | 6    | `4`, `8`, `u32`     | The alarm ID.                                            |
+/// | 9    | `3`, hash           | Name of the JSON attribute.                              |
+/// | dyn  | `4`, `12`, text     | The JSON attribute with a null terminator.               |
+/// | 9    | `3`, hash           | Name of the arguments.                                   |
+/// | 1    | `2`                 | Start of the list of arguments.                          |
+/// | dyn  |                     | An object for each argument, see below.                  |
+/// | 1    | `5`                 | End of the list.                                         |
+/// | 1    | `6`                 | End of the object.                                       |
+///
+/// The object of an argument has its type (`4`, `8`, `u32`) and its value (`4`, `14`, the length as a
+/// `u64`, the bytes).
+///
+/// The target overwrites the JSON attribute and the arguments of the alarm with these, so they have to
+/// be sent along. Arguments the library cannot decode have no known length and are left out, unless it
+/// is only one.
+pub fn build_clear_request(alarm: &AdsEvent) -> Vec<u8> {
+    const ALARM_ID: [u8; 8] = [0x5A, 0x77, 0x21, 0x5C, 0x04, 0x6F, 0x42, 0x30];
+    const JSON_ATTRIBUTE: [u8; 8] = [0xAB, 0x0F, 0xD5, 0x93, 0x41, 0x80, 0x49, 0xE8];
+    const ARGUMENTS: [u8; 8] = [0x82, 0xE3, 0x59, 0xA7, 0x09, 0x07, 0xF8, 0x0B];
+    const ARGUMENT_TYPE: [u8; 8] = [0x1A, 0xFE, 0x0C, 0xF3, 0xFF, 0xFF, 0x7F, 0xE3];
+    const ARGUMENT_VALUE: [u8; 8] = [0xEF, 0xCA, 0x8B, 0xF3, 0xFF, 0xFF, 0x7F, 0xE3];
+
+    let mut data = vec![1];
+    let add_name = |data: &mut Vec<u8>, name: [u8; 8]| {
+        data.push(3);
+        data.extend_from_slice(&name);
+    };
+
+    add_name(&mut data, ALARM_ID);
+    data.extend_from_slice(&[4, 8]);
+    data.extend_from_slice(&alarm.alarm_id().to_le_bytes());
+
+    add_name(&mut data, JSON_ATTRIBUTE);
+    data.extend_from_slice(&[4, 12]);
+    data.extend_from_slice(alarm.json_attribute().as_bytes());
+    data.push(0);
+
+    add_name(&mut data, ARGUMENTS);
+    data.push(2);
+    for argument in alarm.arguments() {
+        let (types, value) = AdsEventArgument::encode_all(std::slice::from_ref(argument));
+        let Ok(argument_type) = <[u8; 2]>::try_from(types) else {
+            continue;
+        };
+
+        data.push(1);
+        add_name(&mut data, ARGUMENT_TYPE);
+        data.extend_from_slice(&[4, 8]);
+        data.extend_from_slice(&u32::from(u16::from_le_bytes(argument_type)).to_le_bytes());
+        add_name(&mut data, ARGUMENT_VALUE);
+        data.extend_from_slice(&[4, 14]);
+        data.extend_from_slice(&(value.len() as u64).to_le_bytes());
+        data.extend_from_slice(&value);
+        data.push(6);
+    }
+    data.extend_from_slice(&[5, 6]);
+
+    build_request(CLEAR_ALARM, &data)
+}
+
+/// Builds the write payload that clears all alarms: one byte that says whether to reset their
+/// confirmation.
+pub fn build_clear_all_request(reset_confirmation: bool) -> Vec<u8> {
+    build_request(CLEAR_ALL_ALARMS, &[reset_confirmation.into()])
+}
+
 /// Builds the write payload that reads up to `max` logged events.
 pub fn build_logged_events_request(max: u32) -> Vec<u8> {
     build_request(GET_LOGGED_EVENTS, &max.to_le_bytes())
@@ -89,7 +188,7 @@ pub fn build_logged_events_request(max: u32) -> Vec<u8> {
 /// | 4      | 4    | `language`          | Windows language ID.                   |
 /// | 8      | 16   | `class`             | ID of the event class.                 |
 /// | 24     | 4    | `id`                | ID of the event.                       |
-/// | 28     | 4    | `alarm_id`          | `0` for a message.                     |
+/// | 28     | 4    | `alarm_id`          | See [`AdsEvent::alarm_id`].            |
 /// | 32     | 4    | `argument_count`    | Number of arguments.                   |
 /// | 36     | 8    | `types`             | Position and length of the types.      |
 /// | 44     | 8    | `values`            | Position and length of the values.     |
@@ -211,7 +310,7 @@ pub fn parse_text(data: &[u8]) -> crate::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tcads_core::{AdsEventSeverity, Guid, WindowsFileTime};
+    use tcads_core::{AdsEventSeverity, AdsEventType, Guid, WindowsFileTime};
 
     fn event() -> AdsEvent {
         AdsEvent::new_message(Guid::new([7; 16]), 2, AdsEventSeverity::Info)
@@ -257,6 +356,64 @@ mod tests {
         let request = build_send_request(&event());
         assert_eq!(request[..8], [1, 0, 0, 0, 0x20, 3, 0, 0]);
         assert_eq!(request[12..], event().to_bytes());
+    }
+
+    /// Compares with what Beckhoff's client sent.
+    #[test]
+    fn encodes_alarm_requests() {
+        // Only alarms from the target have an alarm ID, so make one from its bytes.
+        let alarm = |event: AdsEvent, alarm_id: u8| {
+            let mut bytes = event.to_bytes();
+            bytes[16..24].copy_from_slice(&[0x28, 0, 0, 0, alarm_id, 0xFF, 0xFF, 0xFF]);
+            AdsEvent::try_from_slice(&bytes, AdsEventType::Alarm).unwrap()
+        };
+        let plain = AdsEvent::new_message(Guid::new([7; 16]), 2, AdsEventSeverity::Info);
+        let full = plain
+            .clone()
+            .with_json_attribute("{\"k\":9}")
+            .with_arguments([
+                AdsEventArgument::String("abc".into()),
+                AdsEventArgument::U8(7),
+            ]);
+        let (full, alarm) = (alarm(full, 0xEE), alarm(plain, 0xFC));
+
+        let confirm = build_confirm_request(&alarm);
+        assert_eq!(confirm[..12], [1, 0, 0, 0, 3, 0, 0, 0, 24, 0, 0, 0]);
+        assert_eq!(confirm[12..28], [7; 16]);
+        assert_eq!(confirm[28..], [0x28, 0, 0, 0, 0xFC, 0xFF, 0xFF, 0xFF]);
+
+        assert_eq!(
+            build_clear_request(&alarm),
+            [
+                0x01, 0x00, 0x00, 0x00, 0x93, 0x01, 0x00, 0x00, 0x28, 0x00, 0x00, 0x00, 0x01, 0x03,
+                0x5a, 0x77, 0x21, 0x5c, 0x04, 0x6f, 0x42, 0x30, 0x04, 0x08, 0xfc, 0xff, 0xff, 0xff,
+                0x03, 0xab, 0x0f, 0xd5, 0x93, 0x41, 0x80, 0x49, 0xe8, 0x04, 0x0c, 0x00, 0x03, 0x82,
+                0xe3, 0x59, 0xa7, 0x09, 0x07, 0xf8, 0x0b, 0x02, 0x05, 0x06
+            ]
+        );
+        assert_eq!(
+            build_clear_request(&full),
+            [
+                0x01, 0x00, 0x00, 0x00, 0x93, 0x01, 0x00, 0x00, 0x7c, 0x00, 0x00, 0x00, 0x01, 0x03,
+                0x5a, 0x77, 0x21, 0x5c, 0x04, 0x6f, 0x42, 0x30, 0x04, 0x08, 0xee, 0xff, 0xff, 0xff,
+                0x03, 0xab, 0x0f, 0xd5, 0x93, 0x41, 0x80, 0x49, 0xe8, 0x04, 0x0c, 0x7b, 0x22, 0x6b,
+                0x22, 0x3a, 0x39, 0x7d, 0x00, 0x03, 0x82, 0xe3, 0x59, 0xa7, 0x09, 0x07, 0xf8, 0x0b,
+                0x02, 0x01, 0x03, 0x1a, 0xfe, 0x0c, 0xf3, 0xff, 0xff, 0x7f, 0xe3, 0x04, 0x08, 0x15,
+                0x00, 0x00, 0x00, 0x03, 0xef, 0xca, 0x8b, 0xf3, 0xff, 0xff, 0x7f, 0xe3, 0x04, 0x0e,
+                0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x61, 0x62, 0x63, 0x00, 0x06, 0x01,
+                0x03, 0x1a, 0xfe, 0x0c, 0xf3, 0xff, 0xff, 0x7f, 0xe3, 0x04, 0x08, 0x06, 0x00, 0x00,
+                0x00, 0x03, 0xef, 0xca, 0x8b, 0xf3, 0xff, 0xff, 0x7f, 0xe3, 0x04, 0x0e, 0x01, 0x00,
+                0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x07, 0x06, 0x05, 0x06
+            ]
+        );
+        assert_eq!(
+            build_confirm_all_request(),
+            [1, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0]
+        );
+        assert_eq!(
+            build_clear_all_request(true),
+            [1, 0, 0, 0, 9, 0, 0, 0, 1, 0, 0, 0, 1]
+        );
     }
 
     #[test]

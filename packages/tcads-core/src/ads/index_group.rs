@@ -226,7 +226,7 @@ impl IndexGroup {
     /// Control the AMS logger and read its settings. (`0x1000`)
     pub const AMS_LOGGER: Self = Self(0x1000);
 
-    /// Send messages to the TwinCAT 3 event logger. (`100`)
+    /// Send messages to the TwinCAT 3 event logger, and confirm or clear alarms. (`100`)
     pub const EVENT_LOGGER_CONTROL: Self = Self(100);
     /// Read events of the TwinCAT 3 event logger. (`200`)
     pub const EVENT_LOGGER_EVENTS: Self = Self(200);

@@ -21,7 +21,7 @@ use tokio::sync::mpsc::error::TryRecvError;
 /// that `ADSLOGSTR` writes, use [`AdsLogger`](crate::devices::tokio::AdsLogger) instead.
 ///
 /// Beckhoff does not document this interface. It was worked out from the traffic of its own client
-/// on TwinCAT 3.1.4026. Alarms can be read but not raised, confirmed or cleared yet.
+/// on TwinCAT 3.1.4026. Alarms can be read, confirmed and cleared, but not raised.
 ///
 /// All clones share the same connection.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -141,8 +141,12 @@ impl AdsEventLogger {
 
     /// Reads the text of an event with its arguments filled in.
     ///
-    /// `language` is a Windows language ID, e.g. `1033` for English and `1031` for German. If the
-    /// target does not know the event, it answers with a text that says so.
+    /// `language` is a Windows language ID, e.g. `1033` for English and `1031` for German. Without a
+    /// translation, the text comes in the language it was written in. Arguments that the text has no
+    /// place for are added at its end.
+    ///
+    /// The target only has the texts of event classes that its project uses. For others, it answers with
+    /// a text that says so.
     pub async fn get_event_text(&self, event: &AdsEvent, language: u32) -> crate::Result<String> {
         let data = self
             .device
@@ -162,12 +166,50 @@ impl AdsEventLogger {
     ///
     /// The target logs it and passes it on to everyone who listens for events, such as an HMI.
     pub async fn send_message(&self, message: &AdsEvent) -> crate::Result<()> {
+        self.control(shared::build_send_request(message)).await
+    }
+
+    /// Confirms an alarm from [`get_active_alarms`](Self::get_active_alarms) or a notification.
+    ///
+    /// Success only means that the target accepted the request, even if there is no such alarm.
+    /// Subscribers get an [`AlarmConfirmed`](tcads_core::AdsEventChangeKind::AlarmConfirmed) when it
+    /// happened.
+    pub async fn confirm_alarm(&self, alarm: &AdsEvent) -> crate::Result<()> {
+        self.control(shared::build_confirm_request(alarm)).await
+    }
+
+    /// Confirms all alarms that wait for it, no matter who raised them.
+    pub async fn confirm_all_alarms(&self) -> crate::Result<()> {
+        self.control(shared::build_confirm_all_request()).await
+    }
+
+    /// Clears an alarm, as if its cause was gone. See [`confirm_alarm`](Self::confirm_alarm) for what
+    /// success means.
+    ///
+    /// Usually only the program that raised an alarm clears it. It can raise it again at any time.
+    ///
+    /// The target overwrites the JSON attribute and the arguments of the alarm with those of `alarm`, so
+    /// pass it as you got it. Arguments the library cannot decode can get lost.
+    pub async fn clear_alarm(&self, alarm: &AdsEvent) -> crate::Result<()> {
+        self.control(shared::build_clear_request(alarm)).await
+    }
+
+    /// Clears all alarms, no matter who raised them. See [`clear_alarm`](Self::clear_alarm).
+    ///
+    /// An alarm that waits for its confirmation stays active until it is confirmed, unless
+    /// `reset_confirmation` is `true`.
+    pub async fn clear_all_alarms(&self, reset_confirmation: bool) -> crate::Result<()> {
+        self.control(shared::build_clear_all_request(reset_confirmation))
+            .await
+    }
+
+    async fn control(&self, request: Vec<u8>) -> crate::Result<()> {
         self.device
             .write(
                 self.target,
                 IndexGroup::EVENT_LOGGER_CONTROL,
                 IndexOffset::ZERO,
-                shared::build_send_request(message),
+                request,
             )
             .await
     }
