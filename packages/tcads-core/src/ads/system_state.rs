@@ -116,6 +116,8 @@ pub enum AdsPlatform {
     X64,
     ArmV7,
     ArmT2,
+    Arm64,
+    X64E,
     /// A platform ID not defined in the library.
     Unknown(u8),
 }
@@ -127,6 +129,8 @@ impl From<u8> for AdsPlatform {
             1 => Self::X64,
             2 => Self::ArmV7,
             3 => Self::ArmT2,
+            4 => Self::Arm64,
+            5 => Self::X64E,
             n => Self::Unknown(n),
         }
     }
@@ -139,6 +143,8 @@ impl From<AdsPlatform> for u8 {
             AdsPlatform::X64 => 1,
             AdsPlatform::ArmV7 => 2,
             AdsPlatform::ArmT2 => 3,
+            AdsPlatform::Arm64 => 4,
+            AdsPlatform::X64E => 5,
             AdsPlatform::Unknown(n) => n,
         }
     }
@@ -198,7 +204,7 @@ mod tests {
         data.extend_from_slice(&[3, 1, 0x39, 0x05]); // version 3.1.1337
         data.push(1); // platform = X64
         data.push(2); // os_type = UserMode
-        data.extend_from_slice(&0x0011u16.to_le_bytes()); // flags: ROUTER_MODE_ONLY | REDUNDANCY_ACTIVE
+        data.extend_from_slice(&0x0012u16.to_le_bytes()); // flags: ROUTER_MODE_ONLY | REDUNDANCY_ACTIVE
         data.extend_from_slice(&0u16.to_le_bytes()); // reserved
 
         let state = AdsSystemState::try_from_slice(&data).unwrap();

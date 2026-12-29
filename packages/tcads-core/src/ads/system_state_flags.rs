@@ -10,18 +10,23 @@ bitflags! {
     /// | Offset | Size | Field   | Description      |
     /// |--------|------|---------|-------------------|
     /// | 0      | 2    | `flags` | Bitmask (LE u16) |
+    ///
+    /// Bits 8 to 11 are not flags but a counter, see
+    /// [`restart_counter`](Self::restart_counter).
     #[derive(
         serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Eq, PartialOrd, Ord,
         Hash, Default,
     )]
     #[repr(transparent)]
     pub struct AdsSystemStateFlags: u16 {
+        /// The system can only run in config mode.
+        const CONFIG_MODE_ONLY = 0x0001;
         /// The system is running in router mode only.
-        const ROUTER_MODE_ONLY = 0x0001;
+        const ROUTER_MODE_ONLY = 0x0002;
         /// The system is part of a controller redundancy pair.
-        const REDUNDANCY_SYSTEM = 0x0002;
+        const REDUNDANCY_SYSTEM = 0x0004;
         /// The system is the primary controller in a redundancy pair.
-        const REDUNDANCY_PRIMARY = 0x0004;
+        const REDUNDANCY_PRIMARY = 0x0008;
         /// The system is currently active, i.e. controlling the machine.
         const REDUNDANCY_ACTIVE = 0x0010;
         /// The system supports the data folder feature.
@@ -31,7 +36,7 @@ bitflags! {
         /// The standby system is currently suspended, e.g. during an online change.
         const REDUNDANCY_SUSPENDED = 0x0080;
         /// A new current config is being created.
-        const NEW_CURRENT_CONFIG = 0x0100;
+        const NEW_CURRENT_CONFIG = 0x1000;
     }
 }
 
@@ -59,6 +64,11 @@ impl AdsSystemStateFlags {
     /// Returns the raw `u16` representation of the flags.
     pub const fn as_raw(&self) -> u16 {
         self.bits()
+    }
+
+    /// Returns `true` if the system can only run in config mode.
+    pub const fn is_config_mode_only(&self) -> bool {
+        self.contains(Self::CONFIG_MODE_ONLY)
     }
 
     /// Returns `true` if the system is running in router mode only.
@@ -94,6 +104,13 @@ impl AdsSystemStateFlags {
     /// Returns `true` if the standby system is currently suspended.
     pub const fn is_redundancy_suspended(&self) -> bool {
         self.contains(Self::REDUNDANCY_SUSPENDED)
+    }
+
+    /// Returns the 4-bit counter that goes up by one after each start or restart.
+    ///
+    /// It wraps around to `1`. A value of `0` means the target does not support it.
+    pub const fn restart_counter(&self) -> u8 {
+        ((self.bits() >> 8) & 0x0F) as u8
     }
 
     /// Returns `true` if a new current config is being created.
@@ -153,8 +170,17 @@ mod tests {
 
     #[test]
     fn retains_unknown_bits() {
-        let flags = AdsSystemStateFlags::new(0x0008);
-        assert_eq!(flags.as_raw(), 0x0008);
+        let flags = AdsSystemStateFlags::new(0x8000);
+        assert_eq!(flags.as_raw(), 0x8000);
+    }
+
+    #[test]
+    fn restart_counter_is_not_a_flag() {
+        // As sent by a TwinCAT 3.1.4026 system in run mode.
+        let flags = AdsSystemStateFlags::new(0x0B20);
+        assert!(flags.has_data_folder_support());
+        assert_eq!(flags.restart_counter(), 11);
+        assert!(!flags.is_new_current_config());
     }
 
     #[test]
