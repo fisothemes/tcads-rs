@@ -8,8 +8,9 @@ use tcads_core::{
 
 /// Reads the state of an AMS router (Port 1).
 ///
-/// Reports the router's memory use, the ports registered on it, and the routers it is connected
-/// to.
+/// Reports the router's memory use, the ports registered on it, and the remotes it delivers to. Use
+/// [`AdsSystemService::get_routes`](crate::devices::blocking::AdsSystemService::get_routes)
+/// for the routes as they are configured.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct AdsRouter {
     device: AdsDevice,
@@ -127,7 +128,8 @@ impl AdsRouter {
         }
     }
 
-    /// Reads every router this router is connected to.
+    /// Reads every other Net ID this router delivers to: the routers of other targets, and I/O devices
+    /// with a Net ID of their own, such as an EtherCAT master.
     ///
     /// Two round trips: one to read the number of remotes, one to read the remotes.
     /// Returns an empty `Vec` if there are none.

@@ -153,6 +153,13 @@ impl IndexOffset {
     /// or copy files use [`AdsFileFlags::UTF8`](super::AdsFileFlags::UTF8) instead. (`0x00010000`)
     pub const SYSTEM_SERVICE_FILE_UTF8: Self = Self(0x0001_0000);
 
+    /// Offset for [`IndexGroup::SYSTEM_SERVICE_TARGET_INFO`](super::IndexGroup::SYSTEM_SERVICE_TARGET_INFO)
+    /// requests reading whether the target is a user-mode runtime. (`10`)
+    pub const SYSTEM_SERVICE_TARGET_INFO_IS_USER_MODE: Self = Self(10);
+    /// Offset for [`IndexGroup::SYSTEM_SERVICE_IP_HOSTNAME`](super::IndexGroup::SYSTEM_SERVICE_IP_HOSTNAME)
+    /// requests reading the fully qualified host name. (`1`)
+    pub const SYSTEM_SERVICE_IP_HOSTNAME_FQDN: Self = Self(1);
+
     /// Create a new index offset instance.
     pub const fn new(index_offset: u32) -> Self {
         Self(index_offset)

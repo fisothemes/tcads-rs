@@ -5,9 +5,9 @@ use std::net::Ipv4Addr;
 use std::time::Duration;
 use tcads_core::{
     AdsError, AdsFileEntry, AdsFileFlags, AdsFileHandle, AdsFilePathType, AdsFileSeekOrigin,
-    AdsFileStatus, AdsIpAddressInfo, AdsNetworkAdapter, AdsProductVersion, AdsReturnCode, AdsState,
-    AdsSystemState, AdsTargetType, AmsAddr, AmsNetId, AmsPort, Guid, IndexGroup, IndexOffset,
-    WindowsFileTime,
+    AdsFileStatus, AdsIpAddressInfo, AdsNetworkAdapter, AdsProductVersion, AdsReturnCode,
+    AdsRouteInfo, AdsState, AdsSystemState, AdsTargetType, AmsAddr, AmsNetId, AmsPort, Guid,
+    IndexGroup, IndexOffset, WindowsFileTime,
 };
 
 /// Interacts with the TwinCAT System Service (Port 10000).
@@ -765,6 +765,79 @@ impl AdsSystemService {
                 AdsFileEntry::try_from_slice(&data).map_err(AdsError::from)?,
             )),
             None => Ok(None),
+        }
+    }
+
+    /// Reads the routes configured on the target.
+    ///
+    /// One round trip for each route. See
+    /// [`AdsRouter::get_remotes`](crate::devices::blocking::AdsRouter::get_remotes) for the
+    /// connections the router has.
+    pub fn get_routes(&self) -> crate::Result<Vec<AdsRouteInfo>> {
+        let mut routes = Vec::new();
+
+        loop {
+            let result = self.device.read(
+                self.target,
+                IndexGroup::SYSTEM_SERVICE_ENUM_REMOTE,
+                IndexOffset::new(routes.len() as u32),
+                shared::MAX_ENTRY_LEN,
+            );
+
+            match shared::end_of_list(result, AdsReturnCode::AdsErrDeviceNoMoreHdls)? {
+                Some(data) => {
+                    routes.push(AdsRouteInfo::try_from_slice(&data).map_err(AdsError::from)?)
+                }
+                None => return Ok(routes),
+            }
+        }
+    }
+
+    /// Reads the host name of the target.
+    pub fn get_host_name(&self) -> crate::Result<String> {
+        self.read_string(IndexGroup::SYSTEM_SERVICE_IP_HOSTNAME, IndexOffset::ZERO)
+    }
+
+    /// Reads the host name of the target with its domain, if it has one.
+    pub fn get_host_name_fqdn(&self) -> crate::Result<String> {
+        self.read_string(
+            IndexGroup::SYSTEM_SERVICE_IP_HOSTNAME,
+            IndexOffset::SYSTEM_SERVICE_IP_HOSTNAME_FQDN,
+        )
+    }
+
+    /// Reads the address programs on the target use to reach its AMS router,
+    /// e.g. `127.0.0.1:48898`.
+    pub fn get_router_socket_address(&self) -> crate::Result<String> {
+        self.read_string(
+            IndexGroup::SYSTEM_SERVICE_LOCAL_ADS_SOCKET_ADDRESS,
+            IndexOffset::ZERO,
+        )
+    }
+
+    fn read_string(&self, group: IndexGroup, offset: IndexOffset) -> crate::Result<String> {
+        let data = self
+            .device
+            .read(self.target, group, offset, shared::MAX_STRING_LEN)?;
+        Ok(shared::c_string(&data))
+    }
+
+    /// Returns `true` if the target is a user-mode runtime (UmRT).
+    pub fn is_user_mode_runtime(&self) -> crate::Result<bool> {
+        let data = self.device.read(
+            self.target,
+            IndexGroup::SYSTEM_SERVICE_TARGET_INFO,
+            IndexOffset::SYSTEM_SERVICE_TARGET_INFO_IS_USER_MODE,
+            1,
+        )?;
+
+        match data.as_slice() {
+            [value] => Ok(*value != 0),
+            _ => Err(AdsError::UnexpectedDataLength {
+                expected: 1,
+                got: data.len(),
+            }
+            .into()),
         }
     }
 }

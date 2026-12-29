@@ -195,7 +195,7 @@ impl IndexGroup {
     pub const ROUTER_SYSTEM_INFO: Self = Self(1);
     /// Read the ports registered on the AMS router. (`2`)
     pub const ROUTER_PORTS: Self = Self(2);
-    /// Read the AMS router's connections to other routers. (`3`)
+    /// Read the other Net IDs the AMS router delivers to. (`3`)
     pub const ROUTER_REMOTES: Self = Self(3);
 
     /// Read which devices are in the I/O configuration. Add the ID of a device to read its details. (`0x5000`)
@@ -232,6 +232,13 @@ impl IndexGroup {
     pub const SYSTEM_SERVICE_FGETSIZE_BY_HANDLE: Self = Self(135);
     /// Read a file's MD5 hash via the System Service. (`137`)
     pub const SYSTEM_SERVICE_FGETMD5HASH: Self = Self(137);
+
+    /// Read the target's host name via the System Service. (`702`)
+    pub const SYSTEM_SERVICE_IP_HOSTNAME: Self = Self(702);
+    /// Read the IP address and port the AMS router listens on via the System Service. (`710`)
+    pub const SYSTEM_SERVICE_LOCAL_ADS_SOCKET_ADDRESS: Self = Self(710);
+    /// List the configured routes via the System Service. The index offset counts up from `0`. (`803`)
+    pub const SYSTEM_SERVICE_ENUM_REMOTE: Self = Self(803);
 
     /// Creates a new index group instance.
     pub const fn new(index_group: u32) -> Self {

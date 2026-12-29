@@ -94,6 +94,9 @@ pub enum AdsError {
     /// Invalid file entry format or content.
     #[error("Invalid file entry: {0}")]
     InvalidAdsFileEntry(#[from] AdsFileEntryError),
+    /// Invalid route info format or content.
+    #[error("Invalid route info: {0}")]
+    InvalidAdsRouteInfo(#[from] AdsRouteInfoError),
     /// Invalid ADS data length format or content (not header or return code).
     #[error("Unexpected data length: expected {expected} bytes, got {got} bytes")]
     UnexpectedDataLength { expected: usize, got: usize },
@@ -352,4 +355,11 @@ pub enum AdsNetworkInfoError {
 pub enum AdsFileEntryError {
     #[error("Unexpected length: expected {expected} bytes, got {got}")]
     UnexpectedLength { expected: usize, got: usize },
+}
+
+/// Error returned when parsing an [`AdsRouteInfo`](super::AdsRouteInfo) fails.
+#[derive(Debug, Clone, thiserror::Error, PartialEq, Eq)]
+pub enum AdsRouteInfoError {
+    #[error("Payload too short: expected at least {expected} bytes, got {got}")]
+    TooShort { expected: usize, got: usize },
 }

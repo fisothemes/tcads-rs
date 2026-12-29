@@ -88,8 +88,9 @@ impl TryFrom<&[u8]> for AdsPortInfo {
     }
 }
 
-/// A connection from the AMS router to another router, returned by a
-/// [`ROUTER_REMOTES`](super::IndexGroup::ROUTER_REMOTES) read.
+/// Another Net ID the AMS router delivers to, returned by a
+/// [`ROUTER_REMOTES`](super::IndexGroup::ROUTER_REMOTES) read. This is the router of another
+/// target, or an I/O device with a Net ID of its own, such as an EtherCAT master.
 ///
 /// # Wire Format
 ///
@@ -108,12 +109,12 @@ impl AdsRemoteInfo {
     /// Wire length of an [`AdsRemoteInfo`] in bytes.
     pub const LENGTH: usize = AdsPortInfo::LENGTH + 10;
 
-    /// Returns the name of the route.
+    /// Returns the name of the route or device.
     pub fn name(&self) -> &str {
         self.port.name()
     }
 
-    /// Returns the AMS Net ID of the other router.
+    /// Returns the AMS Net ID of the remote.
     pub fn net_id(&self) -> AmsNetId {
         self.net_id
     }
@@ -164,7 +165,7 @@ pub enum AdsPortType {
     R0Task,
     /// A Ring 0 I/O port.
     R0Io,
-    /// A connection to another router.
+    /// A connection to another router or an I/O device.
     Transport,
     R3Interface,
     R0ControlInterface,

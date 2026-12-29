@@ -409,7 +409,8 @@ is the same as a local one without copying it.
 ### Reading the network settings
 
 `get_network_adapters` and `get_ip_addresses` show the network settings of a target, for example to
-find out which adapter has which address. `resolve_host_name` looks up a name from there.
+find out which adapter has which address. `resolve_host_name` looks up a name from there, and
+`get_routes` lists the routes configured on it.
 
 ```rust
 use tcads_client::devices::blocking::AdsSystemService;

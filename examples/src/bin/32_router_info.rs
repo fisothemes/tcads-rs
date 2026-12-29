@@ -2,7 +2,7 @@
 //! Run with: `cargo run --bin 32_router_info`
 //!
 //! This example reads the state of the AMS router (Port 1): its memory use, the ports registered
-//! on it, and the routers it is connected to.
+//! on it, and the remotes it delivers to.
 //!
 //! ## PREREQUISITE
 //!

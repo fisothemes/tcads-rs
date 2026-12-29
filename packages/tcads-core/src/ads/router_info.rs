@@ -58,7 +58,7 @@ impl AdsRouterInfo {
         self.drivers
     }
 
-    /// Returns the number of registered transports, i.e. connections to other routers.
+    /// Returns the number of registered transports, i.e. connections to remotes.
     pub fn transports(&self) -> u32 {
         self.transports
     }

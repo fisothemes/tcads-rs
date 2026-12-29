@@ -27,6 +27,7 @@ pub mod port_info;
 pub mod product_version;
 pub mod r0_cpu;
 pub mod return_codes;
+pub mod route_info;
 pub mod router_info;
 pub mod state_flag;
 pub mod string;
@@ -47,9 +48,9 @@ pub use error::{
     AdsFileHandleError, AdsFileStatusError, AdsHeaderError, AdsLicenseOnlineInfoError,
     AdsNetworkInfoError, AdsNotificationAttribError, AdsNotificationHandleError, AdsPortInfoError,
     AdsProductVersionError, AdsR0CpuLatencyError, AdsR0CpuSettingsError, AdsRemoteInfoError,
-    AdsReturnCodeError, AdsRouterInfoError, AdsStateError, AdsStringError, AdsSymbolInfoError,
-    AdsSymbolUploadInfoError, AdsSystemStateError, AdsTransModeError, AdsTypeInfoError,
-    GuidParseError, LogEntryError, LogMessageTypeError, StateFlagError, SumError,
+    AdsReturnCodeError, AdsRouteInfoError, AdsRouterInfoError, AdsStateError, AdsStringError,
+    AdsSymbolInfoError, AdsSymbolUploadInfoError, AdsSystemStateError, AdsTransModeError,
+    AdsTypeInfoError, GuidParseError, LogEntryError, LogMessageTypeError, StateFlagError, SumError,
     WindowsFileTimeError,
 };
 pub use ethercat::{
@@ -79,6 +80,7 @@ pub use port_info::{AdsPortInfo, AdsPortType, AdsRemoteInfo};
 pub use product_version::AdsProductVersion;
 pub use r0_cpu::{AdsR0CpuLatency, AdsR0CpuSettings};
 pub use return_codes::AdsReturnCode;
+pub use route_info::{AdsRouteFlags, AdsRouteInfo, AdsTransportType};
 pub use router_info::AdsRouterInfo;
 pub use state_flag::StateFlag;
 pub use string::AdsString;

@@ -3,6 +3,12 @@ use tcads_core::{
     AdsError, AdsFileFlags, AdsFilePathType, AdsIpAddressInfo, AdsReturnCode, IndexOffset,
 };
 
+/// The buffer size for reading a name.
+pub const MAX_STRING_LEN: u32 = 1024;
+
+/// The buffer size for reading an entry of unknown length.
+pub const MAX_ENTRY_LEN: u32 = 64 * 1024;
+
 /// The buffer size for reading network information.
 pub const MAX_NETWORK_LEN: u32 = 64 * 1024;
 
