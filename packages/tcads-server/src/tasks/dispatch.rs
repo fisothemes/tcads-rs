@@ -2,6 +2,7 @@
 //!
 //! The rules are listed in the [`tasks`](super) docs.
 
+use super::load::{Admission, request_bytes};
 use super::responder::{FromRequest, Responder, error_resp_frame};
 use super::{AdsRequest, Registry, sum};
 use std::ops::ControlFlow;
@@ -68,6 +69,13 @@ fn dispatch_ads(
         return Ok(());
     }
 
+    // Every frame from here on gets an answer, and answers take up memory until they are written.
+    let command = header.command_id();
+    let admission = registry.admit(request_bytes(command, frame));
+    if admission == Admission::Ignore {
+        return Ok(());
+    }
+
     // A malformed request: its sender may be waiting on the invoke ID.
     if is_response || is_error {
         reject(&header, AdsReturnCode::AdsErrDeviceInvalidParm, registry);
@@ -75,7 +83,7 @@ fn dispatch_ads(
     }
 
     // A sum delete can end many subscriptions, and so become many events.
-    if header.command_id() == AdsCommand::AdsReadWrite
+    if command == AdsCommand::AdsReadWrite
         && let Ok(req) = AdsReadWriteRequest::try_from(frame)
         && let Some(ended) = sum::delete_notifications(&req, registry)
     {
@@ -91,8 +99,7 @@ fn dispatch_ads(
     }
 
     // Ending a subscription is always possible. It gives the server less to do.
-    let is_delete = header.command_id() == AdsCommand::AdsDeleteDeviceNotification;
-    if registry.is_busy() && !is_delete {
+    if admission == Admission::Refuse && command != AdsCommand::AdsDeleteDeviceNotification {
         reject(&header, AdsReturnCode::AdsErrDeviceBusy, registry);
         return Ok(());
     }
@@ -216,7 +223,7 @@ fn undeliverable(header: &AdsHeader, registry: &Registry) -> Vec<AdsRequest> {
 ///
 /// Fails only once the connection is closing, when there is nobody left to tell.
 fn reject(request: &AdsHeader, code: AdsReturnCode, registry: &Registry) {
-    let _ = registry.send(error_resp_frame(
+    let _ = registry.reject(error_resp_frame(
         *request.source(),
         *request.target(),
         request.command_id(),

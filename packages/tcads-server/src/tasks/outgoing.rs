@@ -1,6 +1,8 @@
 //! What waits to be sent: answers and other frames, and the samples of each subscription.
 
+use super::load::Slot;
 use super::notification_batch::{Sample, pack};
+use std::borrow::Borrow;
 use std::collections::VecDeque;
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -18,6 +20,8 @@ pub(crate) const MAX_WAITING: usize = 10_000;
 pub enum Outgoing {
     /// A frame to send as it is.
     Frame(AmsFrame),
+    /// The answer to a request, with the slot to give back once it is written.
+    Answer(AmsFrame, Slot),
     /// A subscription has samples to send.
     Samples(Arc<SampleQueue>),
 }
@@ -86,6 +90,18 @@ impl fmt::Debug for SampleQueue {
     }
 }
 
+/// A frame that is ready to be written. Dropping it gives back the slot of its request.
+pub(crate) struct Ready {
+    frame: AmsFrame,
+    _slot: Option<Slot>,
+}
+
+impl Borrow<AmsFrame> for Ready {
+    fn borrow(&self) -> &AmsFrame {
+        &self.frame
+    }
+}
+
 /// Turns what waits to be sent into as few frames as possible.
 ///
 /// TwinCAT's router drops messages without an error when too many arrive together, so the samples
@@ -94,27 +110,35 @@ impl fmt::Debug for SampleQueue {
 /// were 100 MB in total.
 ///
 /// Nothing follows a `PortClose`, because it ends the connection.
-pub(crate) fn to_frames(outgoing: impl IntoIterator<Item = Outgoing>) -> Vec<AmsFrame> {
+pub(crate) fn to_frames(outgoing: impl IntoIterator<Item = Outgoing>) -> Vec<Ready> {
     let mut frames = Vec::new();
     let mut samples = Vec::new();
     for entry in outgoing {
-        match entry {
-            Outgoing::Samples(queue) => samples.extend(queue.take()),
-            Outgoing::Frame(frame) => {
-                frames.extend(pack(std::mem::take(&mut samples)));
-                frames.push(frame);
-                if ends_connection(&frames) {
-                    break;
-                }
+        let (frame, slot) = match entry {
+            Outgoing::Samples(queue) => {
+                samples.extend(queue.take());
+                continue;
             }
+            Outgoing::Frame(frame) => (frame, None),
+            Outgoing::Answer(frame, slot) => (frame, Some(slot)),
+        };
+        pack_into(&mut frames, &mut samples);
+        frames.push(Ready { frame, _slot: slot });
+        if ends_connection(&frames) {
+            break;
         }
     }
-    frames.extend(pack(samples));
+    pack_into(&mut frames, &mut samples);
     frames
 }
 
+fn pack_into(frames: &mut Vec<Ready>, samples: &mut Vec<Sample>) {
+    let packed = pack(std::mem::take(samples)).into_iter();
+    frames.extend(packed.map(|frame| Ready { frame, _slot: None }));
+}
+
 /// Whether the last frame is a `PortClose`.
-pub(crate) fn ends_connection(frames: &[AmsFrame]) -> bool {
+pub(crate) fn ends_connection(frames: &[Ready]) -> bool {
     let last = frames.last();
-    last.is_some_and(|frame| frame.header().command() == AmsCommand::PortClose)
+    last.is_some_and(|ready| ready.frame.header().command() == AmsCommand::PortClose)
 }

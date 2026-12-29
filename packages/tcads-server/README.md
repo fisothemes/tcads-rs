@@ -47,6 +47,7 @@ tcads-server/
   │     ├── responder/             # Responder<T>, and the `ok` of each command
   │     ├── notifier.rs            # Notifier: samples of one subscription
   │     ├── notification_batch.rs  # NotificationBatch: samples of many at once
+  │     ├── load.rs                # Limits how much the waiting requests take up
   │     ├── outgoing.rs            # What waits to be sent, and the limit on samples
   │     ├── registry.rs            # Unanswered requests and open subscriptions
   │     ├── sum.rs                 # Parses sum commands
@@ -433,10 +434,15 @@ An `AdsDevice` has one connection to the router and two threads (Tokio: two task
   |----------------------------------------------------------|--------------------------------|
   | Ends a subscription                                      | `Ok`, and you are told         |
   | Ends a subscription of another client, or an unknown one | `AdsErrDeviceNotifyHndInvalid` |
-  | Any other request, while 10,000 are without an answer    | `AdsErrDeviceBusy`             |
+  | Any other request, while too much waits, see below        | `AdsErrDeviceBusy`             |
   | Does not parse, or carries an error or the response flag | `AdsErrDeviceInvalidParm`      |
   | A sum read whose answer would not fit in a frame         | `AdsErrDeviceInvalidSize`      |
   | An unknown command                                       | `AdsErrDeviceSrvNotSupp`       |
+
+A request waits from its arrival until its answer is written. When 10,000 of them wait on one
+connection, or they take up 256 MiB, the server refuses new ones with `AdsErrDeviceBusy`. That
+counts the data they carry and the length of the answer they ask for, so a client cannot fill the
+memory by never reading its answers. At twice these limits, requests are dropped without an answer.
 
 A client that disappears without unsubscribing is noticed when the router returns the next sample
 sent to it. All of its subscriptions end at that point.

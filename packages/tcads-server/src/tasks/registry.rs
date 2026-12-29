@@ -2,6 +2,7 @@
 //! an answer, and the open subscriptions.
 
 use super::FrameSender;
+use super::load::{Admission, Load, Slot};
 use super::notification_batch::{BatchSample, Sample, check_len};
 use super::outgoing::{Outgoing, SampleQueue};
 use super::responder::error_resp_frame;
@@ -13,9 +14,6 @@ use tcads_core::{
     AdsCommand, AdsNotificationHandle, AdsReturnCode, AmsAddr, AmsFrame, AmsPort, InvokeId,
     WindowsFileTime,
 };
-
-/// The most requests that can be without an answer at once.
-const MAX_PENDING: usize = 10_000;
 
 /// Tracks the unanswered requests and open subscriptions of one connection, and queues every
 /// frame the server sends.
@@ -44,7 +42,10 @@ struct Inner {
     write_tx: Option<FrameSender>,
     /// Plain data only, here and in `subscriptions`. Storing a `Responder` or a `Notifier` would
     /// create a reference cycle, and dropping one under the lock would deadlock.
-    pending: HashMap<RequestId, PendingRequest>,
+    pending: HashMap<RequestId, (PendingRequest, Option<Slot>)>,
+    /// What the waiting requests take up, and the slot of the request the reader is handling now.
+    load: Arc<Load>,
+    arriving: Option<Slot>,
     next_id: u64,
     subscriptions: HashMap<AdsNotificationHandle, Subscription>,
     last_handle: u32,
@@ -118,6 +119,8 @@ impl Registry {
         Self(Arc::new(Mutex::new(Inner {
             write_tx: Some(write_tx.into()),
             pending: HashMap::new(),
+            load: Arc::default(),
+            arriving: None,
             next_id: 0,
             subscriptions: HashMap::new(),
             last_handle: 0,
@@ -131,15 +134,23 @@ impl Registry {
         let mut inner = self.lock();
         let id = RequestId(inner.next_id);
         inner.next_id += 1;
+        let slot = inner.arriving.take();
         if inner.write_tx.is_some() {
-            inner.pending.insert(id, request);
+            inner.pending.insert(id, (request, slot));
         }
         id
     }
 
-    /// Whether so many requests are without an answer that the server refuses new ones.
-    pub(crate) fn is_busy(&self) -> bool {
-        self.lock().pending.len() >= MAX_PENDING
+    /// Decides what to do with a new request that takes up `bytes`, and gives it a slot unless it
+    /// is ignored. The slot goes to whatever answers the request next.
+    pub(crate) fn admit(&self, bytes: usize) -> Admission {
+        let mut inner = self.lock();
+        let admission = inner.load.admit(bytes);
+        inner.arriving = match admission {
+            Admission::Accept | Admission::Refuse => Some(Slot::new(&inner.load, bytes)),
+            Admission::Ignore => None,
+        };
+        admission
     }
 
     /// Whether a request still needs an answer.
@@ -150,17 +161,17 @@ impl Registry {
     /// Queues the answer to a request, unless it was already answered.
     pub(crate) fn answer(&self, id: RequestId, frame: AmsFrame) -> crate::Result<()> {
         let mut inner = self.lock();
-        if inner.pending.remove(&id).is_none() {
+        let Some((_, slot)) = inner.pending.remove(&id) else {
             return Err(crate::Error::Disconnected);
-        }
-        inner.send(frame)
+        };
+        inner.send_answer(frame, slot)
     }
 
     /// Answers a request with `AdsErrDeviceAborted`, unless it was already answered.
     pub(crate) fn abort(&self, id: RequestId) {
         let mut inner = self.lock();
-        if let Some(request) = inner.pending.remove(&id) {
-            let _ = inner.send(request.aborted());
+        if let Some((request, slot)) = inner.pending.remove(&id) {
+            let _ = inner.send_answer(request.aborted(), slot);
         }
     }
 
@@ -176,12 +187,12 @@ impl Registry {
         answer: impl FnOnce(&[AdsNotificationHandle]) -> AmsFrame,
     ) -> crate::Result<Vec<(AdsNotificationHandle, Arc<SampleQueue>)>> {
         let mut inner = self.lock();
-        let Some(request) = inner.pending.remove(&id) else {
+        let Some((request, slot)) = inner.pending.remove(&id) else {
             return Err(crate::Error::Disconnected);
         };
 
         let handles: Vec<_> = (0..count).map(|_| inner.next_handle()).collect();
-        inner.send(answer(&handles))?;
+        inner.send_answer(answer(&handles), slot)?;
 
         let mut opened = Vec::with_capacity(count);
         for handle in handles {
@@ -285,7 +296,8 @@ impl Registry {
         };
 
         inner.subscriptions.remove(&handle);
-        let _ = inner.send(
+        let slot = inner.arriving.take();
+        let _ = inner.send_answer(
             AdsDeleteDeviceNotificationResponse::new(
                 subscription.client,
                 subscription.source,
@@ -293,6 +305,7 @@ impl Registry {
                 AdsReturnCode::Ok,
             )
             .into_frame(),
+            slot,
         );
         true
     }
@@ -321,7 +334,8 @@ impl Registry {
                 owned
             })
             .collect();
-        let _ = inner.send(answer(&ended));
+        let slot = inner.arriving.take();
+        let _ = inner.send_answer(answer(&ended), slot);
         ended
     }
 
@@ -341,9 +355,11 @@ impl Registry {
         handles
     }
 
-    /// Queues a frame that belongs to no registered request.
-    pub(crate) fn send(&self, frame: AmsFrame) -> crate::Result<()> {
-        self.lock().send(frame)
+    /// Queues the answer to the request the reader is handling now, when it is not registered.
+    pub(crate) fn reject(&self, frame: AmsFrame) -> crate::Result<()> {
+        let mut inner = self.lock();
+        let slot = inner.arriving.take();
+        inner.send_answer(frame, slot)
     }
 
     /// Aborts every pending request, ends every subscription, queues a `PortClose` for `port` and
@@ -379,6 +395,17 @@ impl Inner {
         }
     }
 
+    /// Queues an answer. Its slot is given back once it is written.
+    fn send_answer(&mut self, frame: AmsFrame, slot: Option<Slot>) -> crate::Result<()> {
+        match slot {
+            Some(mut slot) => {
+                slot.resize(frame.payload().len());
+                self.send(Outgoing::Answer(frame, slot))
+            }
+            None => self.send(frame),
+        }
+    }
+
     fn send(&mut self, outgoing: impl Into<Outgoing>) -> crate::Result<()> {
         let write_tx = self.write_tx.as_ref().ok_or(crate::Error::Disconnected)?;
         if write_tx.send(outgoing).is_err() {
@@ -392,8 +419,8 @@ impl Inner {
     }
 
     fn close(&mut self, last: Option<AmsFrame>) {
-        for (_, request) in std::mem::take(&mut self.pending) {
-            let _ = self.send(request.aborted());
+        for (_, (request, slot)) in std::mem::take(&mut self.pending) {
+            let _ = self.send_answer(request.aborted(), slot);
         }
         let now = WindowsFileTime::now();
         self.order += 1;
