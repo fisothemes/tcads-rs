@@ -50,6 +50,7 @@ impl AmsResponseReader {
     ) -> JoinHandle<crate::Result<()>> {
         thread::Builder::new()
             .name("tcads-reader".into())
+            .stack_size(super::STACK_SIZE)
             .spawn(move || {
                 let result = handle(reader, &ams_requests, &ads_notifs, &router_notifs);
                 ams_requests.close()?;

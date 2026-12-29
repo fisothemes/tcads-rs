@@ -29,6 +29,7 @@ impl AmsResponseWriter {
 
         let handle = thread::Builder::new()
             .name("tcads-writer".into())
+            .stack_size(super::STACK_SIZE)
             .spawn(move || {
                 while let Ok(first) = rx.recv() {
                     let waiting = rx.try_iter().take(MAX_WAITING - 1);

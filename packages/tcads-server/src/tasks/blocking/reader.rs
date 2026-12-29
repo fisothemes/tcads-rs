@@ -30,6 +30,7 @@ impl AmsRequestReader {
         let (tx, rx) = mpsc::channel();
         let handle = thread::Builder::new()
             .name("tcads-reader".into())
+            .stack_size(super::STACK_SIZE)
             .spawn(move || {
                 let registry = CloseOnDrop(registry);
 

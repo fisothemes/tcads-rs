@@ -42,6 +42,7 @@ impl AmsRequestWriter {
     ) -> JoinHandle<()> {
         thread::Builder::new()
             .name("tcads-writer".into())
+            .stack_size(super::STACK_SIZE)
             .spawn(move || {
                 while let Ok(first) = rx.recv() {
                     let mut is_close = first.header().command() == AmsCommand::PortClose;

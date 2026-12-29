@@ -11,3 +11,7 @@ pub use super::{AdsRequest, NotificationBatch, Notifier, Registry};
 pub use super::{notification_batch, notifier, registry, request, responder, sum};
 pub use reader::AmsRequestReader;
 pub use writer::AmsResponseWriter;
+
+/// The stack size of the reader and writer threads. In tests they used up to 24 KB, and a panic with
+/// a backtrace needed more than 16 KB.
+const STACK_SIZE: usize = 128 * 1024;
