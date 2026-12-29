@@ -97,6 +97,9 @@ pub enum AdsError {
     /// Invalid route info format or content.
     #[error("Invalid route info: {0}")]
     InvalidAdsRouteInfo(#[from] AdsRouteInfoError),
+    /// Invalid registry value format or content.
+    #[error("Invalid registry value: {0}")]
+    InvalidWinRegistryValue(#[from] WinRegistryValueError),
     /// Invalid ADS data length format or content (not header or return code).
     #[error("Unexpected data length: expected {expected} bytes, got {got} bytes")]
     UnexpectedDataLength { expected: usize, got: usize },
@@ -362,4 +365,13 @@ pub enum AdsFileEntryError {
 pub enum AdsRouteInfoError {
     #[error("Payload too short: expected at least {expected} bytes, got {got}")]
     TooShort { expected: usize, got: usize },
+}
+
+/// Error returned when parsing a [`WinRegistryValue`](super::WinRegistryValue) fails.
+#[derive(Debug, Clone, thiserror::Error, PartialEq, Eq)]
+pub enum WinRegistryValueError {
+    #[error("Payload too short: expected at least {expected} bytes, got {got}")]
+    TooShort { expected: usize, got: usize },
+    #[error("The name has no null terminator")]
+    MissingNull,
 }

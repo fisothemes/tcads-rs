@@ -142,7 +142,8 @@ pub use ads::{
     SumReadRequest, SumReadResponse, SumReadResponseIter, SumReadResponseOwned,
     SumReadWriteRequest, SumReadWriteRequestOwned, SumReadWriteResponse, SumReadWriteResponseIter,
     SumReadWriteResponseOwned, SumWriteIter, SumWriteRequest, SumWriteRequestOwned,
-    SumWriteResponse, SymbolHandle, WinRegistryValueType, WindowsFileTime,
+    SumWriteResponse, SymbolHandle, WinRegistryHive, WinRegistryValue, WinRegistryValueType,
+    WindowsFileTime,
 };
 pub use ams::{
     AmsAddr, AmsCommand, AmsError, AmsNetId, AmsPort, AmsTcpHeader, RouterState, RuntimeType,

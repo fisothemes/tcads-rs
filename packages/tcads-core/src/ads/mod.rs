@@ -51,7 +51,7 @@ pub use error::{
     AdsReturnCodeError, AdsRouteInfoError, AdsRouterInfoError, AdsStateError, AdsStringError,
     AdsSymbolInfoError, AdsSymbolUploadInfoError, AdsSystemStateError, AdsTransModeError,
     AdsTypeInfoError, GuidParseError, LogEntryError, LogMessageTypeError, StateFlagError, SumError,
-    WindowsFileTimeError,
+    WinRegistryValueError, WindowsFileTimeError,
 };
 pub use ethercat::{
     AdsEtherCatFrameCounters, AdsEtherCatIdentity, AdsEtherCatLinkFlags, AdsEtherCatSlaveState,
@@ -103,6 +103,6 @@ pub use system_state::{AdsOsType, AdsPlatform, AdsSystemState};
 pub use system_state_flags::AdsSystemStateFlags;
 pub use target_info::AdsTargetType;
 pub use trans_mode::AdsTransMode;
-pub use windows_registry::WinRegistryValueType;
+pub use windows_registry::{WinRegistryHive, WinRegistryValue, WinRegistryValueType};
 
 pub type InvokeId = u32;

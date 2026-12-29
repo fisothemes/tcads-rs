@@ -1,3 +1,6 @@
+use super::error::WinRegistryValueError;
+use super::index_group::IndexGroup;
+use super::string::c_string;
 use std::array::TryFromSliceError;
 
 /// Windows Registry Value Types.
@@ -114,9 +117,122 @@ impl TryFrom<&[u8]> for WinRegistryValueType {
     }
 }
 
+/// A root key of the Windows Registry that the System Service gives access to.
+#[derive(
+    serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash,
+)]
+pub enum WinRegistryHive {
+    /// `HKEY_LOCAL_MACHINE`
+    LocalMachine,
+    /// `HKEY_CURRENT_USER` of the account the System Service runs under.
+    CurrentUser,
+    /// `HKEY_CLASSES_ROOT`
+    ClassesRoot,
+}
+
+impl WinRegistryHive {
+    /// Returns the index group that reads and writes this hive.
+    pub const fn index_group(self) -> IndexGroup {
+        match self {
+            Self::LocalMachine => IndexGroup::SYSTEM_SERVICE_REG_HKEY_LOCAL_MACHINE,
+            Self::CurrentUser => IndexGroup::SYSTEM_SERVICE_REG_HKEY_CURRENT_USER,
+            Self::ClassesRoot => IndexGroup::SYSTEM_SERVICE_REG_HKEY_CLASSES_ROOT,
+        }
+    }
+}
+
+/// A value of a Windows Registry key, returned by an enumeration with
+/// [`SYSTEM_SERVICE_REG_ENUM_VALUE_VTD`](super::IndexOffset::SYSTEM_SERVICE_REG_ENUM_VALUE_VTD).
+///
+/// # Wire Format
+///
+/// | Offset | Size | Field        | Description              |
+/// |--------|------|--------------|--------------------------|
+/// | 0      | dyn  | `name`       | Null-terminated string   |
+/// | dyn    | 4    | `value_type` | [`WinRegistryValueType`] |
+/// | dyn    | dyn  | `data`       | Everything that is left  |
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct WinRegistryValue {
+    name: String,
+    value_type: WinRegistryValueType,
+    data: Vec<u8>,
+}
+
+impl WinRegistryValue {
+    /// Returns the name of the value. It is empty for the default value of a key.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Returns the type of the value.
+    pub fn value_type(&self) -> WinRegistryValueType {
+        self.value_type
+    }
+
+    /// Returns the raw data of the value.
+    ///
+    /// Text is null-terminated and in the target's ANSI code page.
+    pub fn data(&self) -> &[u8] {
+        &self.data
+    }
+
+    /// Tries to parse a [`WinRegistryValue`] from a byte slice.
+    pub fn try_from_slice(data: &[u8]) -> Result<Self, WinRegistryValueError> {
+        let name_len = data
+            .iter()
+            .position(|&b| b == 0)
+            .ok_or(WinRegistryValueError::MissingNull)?;
+        let (name, rest) = data.split_at(name_len);
+
+        let Some((value_type, data)) = rest[1..].split_first_chunk() else {
+            return Err(WinRegistryValueError::TooShort {
+                expected: name_len + 1 + WinRegistryValueType::LENGTH,
+                got: data.len(),
+            });
+        };
+
+        Ok(Self {
+            name: c_string(name),
+            value_type: WinRegistryValueType::from_bytes(*value_type),
+            data: data.to_vec(),
+        })
+    }
+}
+
+impl TryFrom<&[u8]> for WinRegistryValue {
+    type Error = WinRegistryValueError;
+
+    fn try_from(data: &[u8]) -> Result<Self, Self::Error> {
+        Self::try_from_slice(data)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decodes_registry_value() {
+        let value = WinRegistryValue::try_from_slice(b"Cpus\0\x04\0\0\0\x0B\0\0\0").unwrap();
+        assert_eq!(value.name(), "Cpus");
+        assert_eq!(value.value_type(), WinRegistryValueType::DWord);
+        assert_eq!(value.data(), [11, 0, 0, 0]);
+    }
+
+    #[test]
+    fn rejects_cut_off_registry_value() {
+        assert_eq!(
+            WinRegistryValue::try_from_slice(b"Cpus"),
+            Err(WinRegistryValueError::MissingNull)
+        );
+        assert_eq!(
+            WinRegistryValue::try_from_slice(b"Cpus\0\x04\0"),
+            Err(WinRegistryValueError::TooShort {
+                expected: 9,
+                got: 7
+            })
+        );
+    }
 
     #[test]
     fn test_registry_type_conversion() {

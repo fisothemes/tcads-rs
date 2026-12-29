@@ -7,7 +7,7 @@ use tcads_core::{
     AdsError, AdsFileEntry, AdsFileFlags, AdsFileHandle, AdsFilePathType, AdsFileSeekOrigin,
     AdsFileStatus, AdsIpAddressInfo, AdsNetworkAdapter, AdsProductVersion, AdsReturnCode,
     AdsRouteInfo, AdsState, AdsSystemState, AdsTargetType, AmsAddr, AmsNetId, AmsPort, Guid,
-    IndexGroup, IndexOffset, WindowsFileTime,
+    IndexGroup, IndexOffset, WinRegistryHive, WinRegistryValue, WindowsFileTime,
 };
 
 /// Interacts with the TwinCAT System Service (Port 10000).
@@ -1015,6 +1015,120 @@ impl AdsSystemService {
             .await?;
 
         shared::parse_expanded(&data)
+    }
+
+    /// Reads the raw data of a Windows Registry value.
+    ///
+    /// An empty `name` reads the default value of the key.
+    ///
+    /// On 64-bit Windows, paths below `SOFTWARE` lead to the 32-bit view (`WOW6432Node`), which is
+    /// where TwinCAT keeps its settings. Use [`get_registry_values`](Self::get_registry_values)
+    /// if the type of the value is needed too.
+    ///
+    /// # Errors
+    ///
+    /// The System Service answers with a Windows error code instead of an ADS one. A value that
+    /// does not exist, or is larger than 64 KiB, is reported as
+    /// [`ErrNoRtime`](tcads_core::AdsReturnCode::ErrNoRtime) (`2`), and a key that does not exist
+    /// as [`ErrInternal`](tcads_core::AdsReturnCode::ErrInternal) (`1`).
+    pub async fn get_registry_value(
+        &self,
+        hive: WinRegistryHive,
+        key: impl AsRef<str>,
+        name: impl AsRef<str>,
+    ) -> crate::Result<Vec<u8>> {
+        let (key, name) = (key.as_ref(), name.as_ref());
+
+        // Without a name, the System Service would list the subkeys instead.
+        if name.is_empty() {
+            return self
+                .get_registry_values(hive, key)
+                .await?
+                .into_iter()
+                .find(|value| value.name().is_empty())
+                .map(|value| value.data().to_vec())
+                .ok_or(AdsReturnCode::ErrNoRtime.into());
+        }
+
+        self.device
+            .read_write(
+                self.target,
+                hive.index_group(),
+                IndexOffset::ZERO,
+                shared::MAX_ENTRY_LEN,
+                shared::build_registry_request(&[key, name]),
+            )
+            .await
+    }
+
+    /// Lists the names of the subkeys of a Windows Registry key.
+    ///
+    /// One round trip for each subkey. See [`get_registry_value`](Self::get_registry_value) for
+    /// how paths and errors work.
+    pub async fn get_registry_keys(
+        &self,
+        hive: WinRegistryHive,
+        key: impl AsRef<str>,
+    ) -> crate::Result<Vec<String>> {
+        let entries = self
+            .enum_registry(
+                hive,
+                key.as_ref(),
+                IndexOffset::SYSTEM_SERVICE_REG_ENUM_KEYS,
+                shared::MAX_STRING_LEN,
+            )
+            .await?;
+        Ok(entries.iter().map(|data| shared::c_string(data)).collect())
+    }
+
+    /// Lists the values of a Windows Registry key with their types and data.
+    ///
+    /// One round trip for each value. See [`get_registry_value`](Self::get_registry_value) for
+    /// how paths and errors work.
+    pub async fn get_registry_values(
+        &self,
+        hive: WinRegistryHive,
+        key: impl AsRef<str>,
+    ) -> crate::Result<Vec<WinRegistryValue>> {
+        self.enum_registry(
+            hive,
+            key.as_ref(),
+            IndexOffset::SYSTEM_SERVICE_REG_ENUM_VALUE_VTD,
+            shared::MAX_ENTRY_LEN,
+        )
+        .await?
+        .iter()
+        .map(|data| Ok(WinRegistryValue::try_from_slice(data).map_err(AdsError::from)?))
+        .collect()
+    }
+
+    async fn enum_registry(
+        &self,
+        hive: WinRegistryHive,
+        key: &str,
+        what: IndexOffset,
+        max_len: u32,
+    ) -> crate::Result<Vec<Vec<u8>>> {
+        let request = shared::build_registry_request(&[key]);
+        let mut entries = Vec::new();
+
+        loop {
+            let result = self
+                .device
+                .read_write(
+                    self.target,
+                    hive.index_group(),
+                    what | entries.len() as u32,
+                    max_len,
+                    request.as_slice(),
+                )
+                .await;
+
+            match shared::end_of_list(result, AdsReturnCode::AdsErrDeviceNotFound)? {
+                Some(data) => entries.push(data),
+                None => return Ok(entries),
+            }
+        }
     }
 }
 

@@ -4,6 +4,8 @@ use tcads_core::{
 };
 
 /// The buffer size for reading a name.
+///
+/// The names of registry subkeys are reported as not found if the buffer is as large as 64 KiB.
 pub const MAX_STRING_LEN: u32 = 1024;
 
 /// The buffer size for reading an entry of unknown length.
@@ -219,9 +221,24 @@ fn after_len(data: &[u8]) -> crate::Result<&[u8]> {
     Ok(rest)
 }
 
+/// Builds the write payload for a registry request: each part followed by a null terminator.
+pub fn build_registry_request(parts: &[&str]) -> Vec<u8> {
+    let mut data = Vec::new();
+    for part in parts {
+        data.extend_from_slice(part.as_bytes());
+        data.push(0);
+    }
+    data
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn encodes_registry_request() {
+        assert_eq!(build_registry_request(&["A\\B", "C"]), b"A\\B\0C\0");
+    }
 
     #[test]
     fn parses_env_vars() {
