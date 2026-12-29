@@ -193,6 +193,11 @@ impl IndexGroup {
     /// latency. (`0x1`)
     pub const R0_REALTIME_DEVICE_INFO: Self = Self(0x1);
 
+    /// Read the contexts of a port, one for each task that calls it. (`0xF0B0`)
+    pub const DEVICE_CONTEXT_DATA: Self = Self(0xF0B0);
+    /// Read the cycle count and CPU time of a real-time task from its own port. (`0xF200`)
+    pub const TASK_DATA: Self = Self(0xF200);
+
     /// Read the AMS router's status. (`1`)
     pub const ROUTER_SYSTEM_INFO: Self = Self(1);
     /// Read the ports registered on the AMS router. (`2`)

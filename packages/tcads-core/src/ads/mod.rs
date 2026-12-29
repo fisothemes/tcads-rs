@@ -37,6 +37,7 @@ pub mod symbol;
 pub mod system_state;
 pub mod system_state_flags;
 pub mod target_info;
+pub mod task_account;
 pub mod trans_mode;
 pub mod windows_registry;
 
@@ -51,8 +52,8 @@ pub use error::{
     AdsNotificationHandleError, AdsPortInfoError, AdsProductVersionError, AdsR0CpuLatencyError,
     AdsR0CpuSettingsError, AdsRemoteInfoError, AdsReturnCodeError, AdsRouteInfoError,
     AdsRouterInfoError, AdsStateError, AdsStringError, AdsSymbolInfoError,
-    AdsSymbolUploadInfoError, AdsSystemStateError, AdsTransModeError, AdsTypeInfoError,
-    GuidParseError, LogEntryError, LogMessageTypeError, StateFlagError, SumError,
+    AdsSymbolUploadInfoError, AdsSystemStateError, AdsTaskAccountError, AdsTransModeError,
+    AdsTypeInfoError, GuidParseError, LogEntryError, LogMessageTypeError, StateFlagError, SumError,
     WinRegistryValueError, WindowsFileTimeError,
 };
 pub use ethercat::{
@@ -105,6 +106,7 @@ pub use symbol::{
 pub use system_state::{AdsOsType, AdsPlatform, AdsSystemState};
 pub use system_state_flags::AdsSystemStateFlags;
 pub use target_info::AdsTargetType;
+pub use task_account::AdsTaskAccount;
 pub use trans_mode::AdsTransMode;
 pub use windows_registry::{WinRegistryHive, WinRegistryValue, WinRegistryValueType};
 

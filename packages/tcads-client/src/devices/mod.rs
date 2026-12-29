@@ -8,6 +8,7 @@ pub mod realtime;
 pub mod router;
 pub mod runtime;
 pub mod system_service;
+pub mod task;
 
 #[cfg(feature = "blocking")]
 pub mod blocking {
@@ -24,6 +25,7 @@ pub mod blocking {
         WriteMultiValues,
     };
     pub use super::system_service::blocking::AdsSystemService;
+    pub use super::task::blocking::AdsTask;
     pub use crate::AdsNotification;
     pub use crate::notification::channel::blocking::NotificationReceiver;
 }
@@ -43,6 +45,7 @@ pub mod tokio {
         WriteMultiValues,
     };
     pub use super::system_service::tokio::AdsSystemService;
+    pub use super::task::tokio::AdsTask;
     pub use crate::AdsNotification;
     pub use crate::notification::channel::tokio::NotificationReceiver;
 }

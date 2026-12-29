@@ -22,6 +22,7 @@
 //!     processes, the Windows registry, and the system clock.
 //!   - `AdsRouter` reads the AMS router's memory use, registered ports, and connections on port 1.
 //!   - `AdsRealtime` reads CPU settings, load and latency of the real-time core on port 200.
+//!   - `AdsTask` reads the CPU time and cycle time of a real-time task on its own port, such as 350.
 //!   - `AdsIo` lists the devices of the I/O configuration on port 300, and `AdsEtherCatMaster` reads
 //!     and changes EtherCAT states on port 65535. Both were only tested in simulation.
 //!   - `AdsAmsLogger` starts and stops captures of ADS traffic on port 10502.

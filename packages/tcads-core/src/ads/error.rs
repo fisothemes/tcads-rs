@@ -103,6 +103,9 @@ pub enum AdsError {
     /// Invalid license check format or content.
     #[error("Invalid license check: {0}")]
     InvalidAdsLicenseCheck(#[from] AdsLicenseCheckError),
+    /// Invalid task account format or content.
+    #[error("Invalid task account: {0}")]
+    InvalidAdsTaskAccount(#[from] AdsTaskAccountError),
     /// Invalid ADS data length format or content (not header or return code).
     #[error("Unexpected data length: expected {expected} bytes, got {got} bytes")]
     UnexpectedDataLength { expected: usize, got: usize },
@@ -382,6 +385,13 @@ pub enum WinRegistryValueError {
 /// Error returned when parsing an [`AdsLicenseCheck`](super::AdsLicenseCheck) fails.
 #[derive(Debug, Clone, thiserror::Error, PartialEq, Eq)]
 pub enum AdsLicenseCheckError {
+    #[error("Unexpected length: expected {expected} bytes, got {got}")]
+    UnexpectedLength { expected: usize, got: usize },
+}
+
+/// Error returned when parsing an [`AdsTaskAccount`](super::AdsTaskAccount) fails.
+#[derive(Debug, Clone, thiserror::Error, PartialEq, Eq)]
+pub enum AdsTaskAccountError {
     #[error("Unexpected length: expected {expected} bytes, got {got}")]
     UnexpectedLength { expected: usize, got: usize },
 }

@@ -88,6 +88,10 @@ impl IndexOffset {
     /// (`13`)
     pub const R0_REALTIME_CPU_SETTINGS: Self = Self(13);
 
+    /// Offset for [`IndexGroup::DEVICE_CONTEXT_DATA`](super::IndexGroup::DEVICE_CONTEXT_DATA)
+    /// requests reading the cycle time of each context. (`2`)
+    pub const DEVICE_CONTEXT_CYCLE_TIMES: Self = Self(2);
+
     /// Offset for [`IndexGroup::ROUTER_SYSTEM_INFO`](super::IndexGroup::ROUTER_SYSTEM_INFO)
     /// requests reading the router status. (`1`)
     pub const ROUTER_STATUS: Self = Self(1);
