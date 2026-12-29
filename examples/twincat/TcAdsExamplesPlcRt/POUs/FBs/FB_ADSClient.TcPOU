@@ -1,0 +1,100 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1" ProductVersion="3.1.4024.16">
+  <POU Name="FB_ADSClient" Id="{b285357e-3aea-4e4e-9a34-06f04531ce56}" SpecialFunc="None">
+    <Declaration><![CDATA[// Reads from and writes to an ADS device.
+{attribute 'no_explicit_call' := 'direct call for this function block is not allowed'}
+FUNCTION_BLOCK FB_ADSClient
+VAR
+	_fbRead		: ADSREAD;
+	_fbWrite	: ADSWRITE;
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[]]></ST>
+    </Implementation>
+    <Method Name="FB_init" Id="{05e55a22-1ede-4789-87f1-0aa0fd4d5f17}">
+      <Declaration><![CDATA[METHOD FB_init : BOOL
+VAR_INPUT
+	bInitRetains	: BOOL;
+	bInCopyCode		: BOOL;
+	AmsNetId		: T_AmsNetId;
+	AmsPort			: T_AmsPort;
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[THIS^._fbRead.NETID := THIS^._fbWrite.NETID := AmsNetId;
+THIS^._fbRead.PORT	:= THIS^._fbWrite.PORT	:= AmsPort;]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="ReadBuffer" Id="{2866ec3b-0737-4366-89c0-fc2aa9ca206f}">
+      <Declaration><![CDATA[// Reads data into a buffer. Call it until bBusy is FALSE.
+METHOD ReadBuffer
+VAR_INPUT
+	nIdxGrp		: UDINT;
+	nIdxOffs	: UDINT;
+	pBuffer		: PVOID; // Where to put the data.
+	cbBuffer	: UDINT; // Size of the buffer in bytes.
+END_VAR
+VAR_OUTPUT
+	bBusy		: BOOL;
+	nErrorId	: UDINT; // ADS error of the last request, 0 if it succeeded.
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[// Finish a request to another address first, so that its result is not taken for this one.
+IF THIS^._fbRead.BUSY AND (THIS^._fbRead.IDXGRP <> nIdxGrp OR THIS^._fbRead.IDXOFFS <> nIdxOffs) THEN
+	THIS^._fbRead(READ := FALSE);
+	bBusy := TRUE;
+	RETURN;
+END_IF
+
+// Starts a request on a rising edge of READ, and updates BUSY while it is FALSE.
+THIS^._fbRead(
+	IDXGRP	:= nIdxGrp,
+	IDXOFFS	:= nIdxOffs,
+	LEN		:= cbBuffer,
+	DESTADDR:= pBuffer,
+	READ	:= NOT THIS^._fbRead.BUSY
+);
+
+bBusy		:= THIS^._fbRead.BUSY;
+nErrorId	:= THIS^._fbRead.ERRID;]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="WriteBuffer" Id="{f0eaa4d9-b038-4570-98bd-57703c001230}">
+      <Declaration><![CDATA[// Writes the data of a buffer. Call it until bBusy is FALSE.
+METHOD WriteBuffer
+VAR_INPUT
+	nIdxGrp		: UDINT;
+	nIdxOffs	: UDINT;
+	pBuffer		: PVOID; // The data to write.
+	cbBuffer	: UDINT; // Size of the buffer in bytes.
+END_VAR
+VAR_OUTPUT
+	bBusy		: BOOL;
+	nErrorId	: UDINT; // ADS error of the last request, 0 if it succeeded.
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[// Finish a request to another address first, so that its result is not taken for this one.
+IF THIS^._fbWrite.BUSY AND (THIS^._fbWrite.IDXGRP <> nIdxGrp OR THIS^._fbWrite.IDXOFFS <> nIdxOffs) THEN
+	THIS^._fbWrite(WRITE := FALSE);
+	bBusy := TRUE;
+	RETURN;
+END_IF
+
+// Starts a request on a rising edge of WRITE, and updates BUSY while it is FALSE.
+THIS^._fbWrite(
+	IDXGRP	:= nIdxGrp,
+	IDXOFFS	:= nIdxOffs,
+	LEN		:= cbBuffer,
+	SRCADDR	:= pBuffer,
+	WRITE	:= NOT THIS^._fbWrite.BUSY
+);
+
+bBusy		:= THIS^._fbWrite.BUSY;
+nErrorId	:= THIS^._fbWrite.ERRID;]]></ST>
+      </Implementation>
+    </Method>
+  </POU>
+</TcPlcObject>

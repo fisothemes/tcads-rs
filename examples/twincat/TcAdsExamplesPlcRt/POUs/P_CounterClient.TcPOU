@@ -1,0 +1,31 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1" ProductVersion="3.1.4024.15">
+  <POU Name="P_CounterClient" Id="{ce9e50df-db17-41fd-b529-4d17f4a6ed9f}" SpecialFunc="None">
+    <Declaration><![CDATA[// Uses the counter of tcads-rs's example 46, an ADS server written in Rust.
+PROGRAM P_CounterClient
+VAR
+	bEnable			: BOOL; // Set to TRUE while the server is running.
+	bIncrement		: BOOL;
+	bDecrement		: BOOL;
+	nCount			: DINT;
+	
+	fbCounterClient	: FB_ADSClient(AmsNetId := '127.0.0.1.1.1', AmsPort := 26777);
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[RETURN(NOT bEnable);
+
+// Reads the count continuously.
+fbCounterClient.ReadBuffer(16#01, 0, ADR(nCount), SIZEOF(nCount));
+
+// The commands stay TRUE until the server has answered. Set only one at a time.
+IF bIncrement AND NOT bDecrement THEN
+	fbCounterClient.WriteBuffer(16#02, 0, 0, 0, bBusy => bIncrement);
+END_IF
+
+IF bDecrement AND NOT bIncrement THEN
+	fbCounterClient.WriteBuffer(16#03, 0, 0, 0, bBusy => bDecrement);
+END_IF]]></ST>
+    </Implementation>
+  </POU>
+</TcPlcObject>

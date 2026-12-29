@@ -1,4 +1,4 @@
-//! Example 28: Reading Installed Licenses.
+//! Example 26: Reading Installed Licenses.
 //! Run with: `cargo run --bin 26_license_info`
 //!
 //! This example demonstrates how to extract license information from the license server
