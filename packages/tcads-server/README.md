@@ -239,13 +239,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-Three things to know:
+Four things to know:
 
 - An empty sample means "this subscription has ended" to a client, so `notify` refuses empty data.
 - `notify` returns `Error::NotificationClosed` when only that subscription has ended. The server
   and its other subscriptions carry on, so do not let a `?` on it stop your main loop.
 - Samples are queued without a limit. Sending faster than the connection can carry uses more and
   more memory.
+- `Ok` from `notify` means that the sample is queued, not that it arrived. TwinCAT's router drops
+  messages without an error when too many wait to be delivered. In tests against a local router,
+  that took a call every 20 µs or faster, but a very busy CPU can make it happen sooner. For data
+  that fast, collect the samples and send a `NotificationBatch` every millisecond or slower.
 
 ### Sum commands
 

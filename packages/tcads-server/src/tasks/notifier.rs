@@ -123,6 +123,17 @@ impl Notifier {
     /// [`AdsNotificationAttrib::length`](tcads_core::AdsNotificationAttrib::length). How many
     /// you send is up to your server.
     ///
+    /// # Samples can get lost
+    ///
+    /// `Ok` means that the sample is queued, not that it arrived. TwinCAT's router drops messages
+    /// without an error when too many wait to be delivered.
+    ///
+    /// Samples for the same client that are still waiting to be sent are merged into one message,
+    /// so normal use stays well below that. In tests against a local router, samples got lost with
+    /// a call every 20 µs or faster, and none did with a call every 50 µs. A PC with a very busy
+    /// CPU can lose samples sooner. For data that fast, collect the samples and send a
+    /// [`NotificationBatch`](super::NotificationBatch) every millisecond or slower.
+    ///
     /// # Errors
     ///
     /// - [`Error::NotificationClosed`](crate::Error::NotificationClosed) if the subscription has
@@ -141,7 +152,8 @@ impl Notifier {
     /// Sends `data` to the client, stamped with `timestamp`.
     ///
     /// Use this when the data was captured earlier, or to give several clients the same
-    /// timestamp for one change. See [`notify`](Self::notify) for the errors.
+    /// timestamp for one change. See [`notify`](Self::notify) for the errors, and for when samples
+    /// can get lost.
     pub fn notify_at(
         &self,
         timestamp: WindowsFileTime,
