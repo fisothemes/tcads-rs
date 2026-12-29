@@ -107,7 +107,7 @@ impl Borrow<AmsFrame> for Ready {
 /// TwinCAT's router drops messages without an error when too many arrive together, so the samples
 /// between two other frames are packed together. In tests against a local router, it held about 400
 /// messages and delivered about 64 every millisecond, small or large. It also dropped some when they
-/// were 100 MB in total.
+/// were 10 MB or more in total.
 ///
 /// Nothing follows a `PortClose`, because it ends the connection.
 pub(crate) fn to_frames(outgoing: impl IntoIterator<Item = Outgoing>) -> Vec<Ready> {
