@@ -219,6 +219,9 @@ impl IndexGroup {
     /// Control the AMS logger and read its settings. (`0x1000`)
     pub const AMS_LOGGER: Self = Self(0x1000);
 
+    /// Read the target's network adapters and IP addresses via the System Service. (`701`)
+    pub const SYSTEM_SERVICE_IP_HELPER: Self = Self(701);
+
     /// Creates a new index group instance.
     pub const fn new(index_group: u32) -> Self {
         Self(index_group)

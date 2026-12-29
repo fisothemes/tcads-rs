@@ -1,4 +1,8 @@
-use tcads_core::AdsError;
+use std::net::Ipv4Addr;
+use tcads_core::{AdsError, AdsIpAddressInfo};
+
+/// The buffer size for reading network information.
+pub const MAX_NETWORK_LEN: u32 = 64 * 1024;
 
 /// Builds the write payload for a
 /// [`SYSTEM_SERVICE_START_PROCESS`](tcads_core::IndexGroup::SYSTEM_SERVICE_START_PROCESS)
@@ -69,9 +73,46 @@ pub fn decode_u32_le(data: &[u8]) -> crate::Result<u32> {
     Ok(u32::from_le_bytes([data[0], data[1], data[2], data[3]]))
 }
 
+/// Parses a contiguous buffer of back-to-back [`AdsIpAddressInfo`] entries.
+pub fn parse_ip_addresses(data: &[u8]) -> crate::Result<Vec<AdsIpAddressInfo>> {
+    data.chunks(AdsIpAddressInfo::LENGTH)
+        .map(|entry| Ok(AdsIpAddressInfo::try_from_slice(entry).map_err(AdsError::from)?))
+        .collect()
+}
+
+/// Decodes an IPv4 address in network byte order.
+pub fn decode_ipv4(data: &[u8]) -> crate::Result<Ipv4Addr> {
+    let octets: [u8; 4] = data
+        .try_into()
+        .map_err(|_| AdsError::UnexpectedDataLength {
+            expected: 4,
+            got: data.len(),
+        })?;
+    Ok(octets.into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_ip_addresses() {
+        let mut data = vec![0; 2 * AdsIpAddressInfo::LENGTH];
+        data[24..28].copy_from_slice(&[192, 0, 2, 10]);
+
+        let addresses = parse_ip_addresses(&data).unwrap();
+
+        assert_eq!(addresses.len(), 2);
+        assert_eq!(addresses[1].address(), Ipv4Addr::new(192, 0, 2, 10));
+        assert!(parse_ip_addresses(&data[..40]).is_err());
+    }
+
+    #[test]
+    fn decodes_ipv4_in_network_order() {
+        let address = decode_ipv4(&[192, 0, 2, 10]).unwrap();
+        assert_eq!(address, Ipv4Addr::new(192, 0, 2, 10));
+        assert!(decode_ipv4(&[192, 0]).is_err());
+    }
 
     #[test]
     fn encodes_header_and_null_terminated_strings() {

@@ -88,6 +88,9 @@ pub enum AdsError {
     /// Invalid EtherCAT master data format or content.
     #[error("Invalid EtherCAT data: {0}")]
     InvalidAdsEtherCat(#[from] AdsEtherCatError),
+    /// Invalid network adapter or IP address format or content.
+    #[error("Invalid network information: {0}")]
+    InvalidAdsNetworkInfo(#[from] AdsNetworkInfoError),
     /// Invalid ADS data length format or content (not header or return code).
     #[error("Unexpected data length: expected {expected} bytes, got {got} bytes")]
     UnexpectedDataLength { expected: usize, got: usize },
@@ -325,4 +328,18 @@ pub enum AdsRemoteInfoError {
 pub enum AdsEtherCatError {
     #[error("Unexpected length: expected {expected} bytes, got {got}")]
     UnexpectedLength { expected: usize, got: usize },
+}
+
+/// Error returned when parsing an [`AdsNetworkAdapter`](super::AdsNetworkAdapter) or an
+/// [`AdsIpAddressInfo`](super::AdsIpAddressInfo) fails.
+#[derive(Debug, Clone, thiserror::Error, PartialEq, Eq)]
+pub enum AdsNetworkInfoError {
+    #[error("Unexpected length: expected {expected} bytes, got {got}")]
+    UnexpectedLength { expected: usize, got: usize },
+    #[error("Payload too short: expected at least {expected} bytes, got {got}")]
+    TooShort { expected: usize, got: usize },
+    #[error("A list continues at position {0}, which was already read")]
+    InvalidPosition(usize),
+    #[error("Invalid IPv4 address: '{0}'")]
+    InvalidAddress(String),
 }

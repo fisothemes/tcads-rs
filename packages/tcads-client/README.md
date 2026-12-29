@@ -403,6 +403,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+### Reading the network settings
+
+`get_network_adapters` and `get_ip_addresses` show the network settings of a target, for example to
+find out which adapter has which address. `resolve_host_name` looks up a name from there.
+
+```rust
+use tcads_client::devices::blocking::AdsSystemService;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let system = AdsSystemService::connect_local(None)?;
+
+    for adapter in system.get_network_adapters()? {
+        println!("{}: {:?}", adapter.description(), adapter.ip_addresses());
+    }
+
+    Ok(())
+}
+```
+
 ### Raw ADS commands
 
 `AdsDevice` exposes the command set directly when no subsystem client fits, for example reading a

@@ -18,6 +18,7 @@ pub mod io_device;
 pub mod license_online_info;
 pub mod log_entry;
 pub mod logger_message_type;
+pub mod network;
 pub mod notification_attrib;
 pub mod notification_handle;
 pub mod port_flags;
@@ -42,12 +43,13 @@ pub use device_state::{AdsState, DeviceState};
 pub use device_version::AdsDeviceVersion;
 pub use error::{
     AdsCommandError, AdsDeviceVersionError, AdsError, AdsEtherCatError, AdsFileHandleError,
-    AdsFileStatusError, AdsHeaderError, AdsLicenseOnlineInfoError, AdsNotificationAttribError,
-    AdsNotificationHandleError, AdsPortInfoError, AdsProductVersionError, AdsR0CpuLatencyError,
-    AdsR0CpuSettingsError, AdsRemoteInfoError, AdsReturnCodeError, AdsRouterInfoError,
-    AdsStateError, AdsStringError, AdsSymbolInfoError, AdsSymbolUploadInfoError,
-    AdsSystemStateError, AdsTransModeError, AdsTypeInfoError, GuidParseError, LogEntryError,
-    LogMessageTypeError, StateFlagError, SumError, WindowsFileTimeError,
+    AdsFileStatusError, AdsHeaderError, AdsLicenseOnlineInfoError, AdsNetworkInfoError,
+    AdsNotificationAttribError, AdsNotificationHandleError, AdsPortInfoError,
+    AdsProductVersionError, AdsR0CpuLatencyError, AdsR0CpuSettingsError, AdsRemoteInfoError,
+    AdsReturnCodeError, AdsRouterInfoError, AdsStateError, AdsStringError, AdsSymbolInfoError,
+    AdsSymbolUploadInfoError, AdsSystemStateError, AdsTransModeError, AdsTypeInfoError,
+    GuidParseError, LogEntryError, LogMessageTypeError, StateFlagError, SumError,
+    WindowsFileTimeError,
 };
 pub use ethercat::{
     AdsEtherCatFrameCounters, AdsEtherCatIdentity, AdsEtherCatLinkFlags, AdsEtherCatSlaveState,
@@ -67,6 +69,7 @@ pub use io_device::AdsIoDevice;
 pub use license_online_info::{AdsLicenseOnlineInfo, AdsLicenseStatus};
 pub use log_entry::LogEntry;
 pub use logger_message_type::LogMessageType;
+pub use network::{AdsIpAddressInfo, AdsNetworkAdapter};
 pub use notification_attrib::AdsNotificationAttrib;
 pub use notification_handle::AdsNotificationHandle;
 pub use port_flags::AdsPortFlags;

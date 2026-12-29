@@ -137,6 +137,16 @@ impl IndexOffset {
     /// requests reading whether captures are saved. (`14`)
     pub const AMS_LOGGER_AUTO_SAVE: Self = Self(14);
 
+    /// Offset for [`IndexGroup::SYSTEM_SERVICE_IP_HELPER`](super::IndexGroup::SYSTEM_SERVICE_IP_HELPER)
+    /// requests reading the network adapters. (`1`)
+    pub const SYSTEM_SERVICE_IP_HELPER_ADAPTERS: Self = Self(1);
+    /// Offset for [`IndexGroup::SYSTEM_SERVICE_IP_HELPER`](super::IndexGroup::SYSTEM_SERVICE_IP_HELPER)
+    /// requests looking up the IPv4 address of a host name. (`4`)
+    pub const SYSTEM_SERVICE_IP_HELPER_RESOLVE_HOST_NAME: Self = Self(4);
+    /// Offset for [`IndexGroup::SYSTEM_SERVICE_IP_HELPER`](super::IndexGroup::SYSTEM_SERVICE_IP_HELPER)
+    /// requests reading the IPv4 addresses. (`6`)
+    pub const SYSTEM_SERVICE_IP_HELPER_ADDRESSES: Self = Self(6);
+
     /// Create a new index offset instance.
     pub const fn new(index_offset: u32) -> Self {
         Self(index_offset)

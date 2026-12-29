@@ -1,11 +1,12 @@
 use super::shared;
 use crate::devices::tokio::{AdsDevice, AdsDeviceExt};
 use chrono::{DateTime, NaiveDateTime, Utc};
+use std::net::Ipv4Addr;
 use std::time::Duration;
 use tcads_core::{
     AdsError, AdsFileFlags, AdsFileHandle, AdsFilePathType, AdsFileSeekOrigin, AdsFileStatus,
-    AdsProductVersion, AdsState, AdsSystemState, AdsTargetType, AmsAddr, AmsNetId, AmsPort, Guid,
-    IndexGroup, IndexOffset, WindowsFileTime,
+    AdsIpAddressInfo, AdsNetworkAdapter, AdsProductVersion, AdsState, AdsSystemState,
+    AdsTargetType, AmsAddr, AmsNetId, AmsPort, Guid, IndexGroup, IndexOffset, WindowsFileTime,
 };
 
 /// Interacts with the TwinCAT System Service (Port 10000).
@@ -647,6 +648,70 @@ impl AdsSystemService {
             )
             .await?;
         Ok(())
+    }
+
+    /// Reads the network adapters of the target with their IPv4 settings.
+    ///
+    /// Adapters that are not connected are included, without an address.
+    ///
+    /// Only tested on a Windows target. An adapter with several addresses has not been seen yet.
+    /// [`get_ip_addresses`](Self::get_ip_addresses) is the better choice if that matters.
+    pub async fn get_network_adapters(&self) -> crate::Result<Vec<AdsNetworkAdapter>> {
+        let data = self
+            .device
+            .read(
+                self.target,
+                IndexGroup::SYSTEM_SERVICE_IP_HELPER,
+                IndexOffset::SYSTEM_SERVICE_IP_HELPER_ADAPTERS,
+                shared::MAX_NETWORK_LEN,
+            )
+            .await?;
+
+        Ok(AdsNetworkAdapter::parse_all(&data).map_err(AdsError::from)?)
+    }
+
+    /// Reads the IPv4 addresses in use on the target, including the loopback address.
+    ///
+    /// Only tested on a Windows target.
+    pub async fn get_ip_addresses(&self) -> crate::Result<Vec<AdsIpAddressInfo>> {
+        let data = self
+            .device
+            .read(
+                self.target,
+                IndexGroup::SYSTEM_SERVICE_IP_HELPER,
+                IndexOffset::SYSTEM_SERVICE_IP_HELPER_ADDRESSES,
+                shared::MAX_NETWORK_LEN,
+            )
+            .await?;
+
+        shared::parse_ip_addresses(&data)
+    }
+
+    /// Looks up the IPv4 address of a host name from the target.
+    ///
+    /// The target asks its own DNS server, so the answer can differ from a lookup on this machine.
+    /// It returns a single address even if the name has several.
+    ///
+    /// # Errors
+    ///
+    /// Fails with [`AdsErrDeviceNotFound`](tcads_core::AdsReturnCode::AdsErrDeviceNotFound) if the
+    /// name is not known.
+    pub async fn resolve_host_name(&self, name: impl AsRef<str>) -> crate::Result<Ipv4Addr> {
+        let mut request = name.as_ref().as_bytes().to_vec();
+        request.push(0);
+
+        let data = self
+            .device
+            .read_write(
+                self.target,
+                IndexGroup::SYSTEM_SERVICE_IP_HELPER,
+                IndexOffset::SYSTEM_SERVICE_IP_HELPER_RESOLVE_HOST_NAME,
+                4,
+                request,
+            )
+            .await?;
+
+        shared::decode_ipv4(&data)
     }
 }
 
