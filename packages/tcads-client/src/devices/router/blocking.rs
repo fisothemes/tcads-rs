@@ -1,0 +1,177 @@
+use super::shared;
+use crate::devices::blocking::{AdsDevice, AdsDeviceExt};
+use std::time::Duration;
+use tcads_core::{
+    AdsError, AdsPortInfo, AdsRemoteInfo, AdsReturnCode, AdsRouterInfo, AmsAddr, AmsNetId, AmsPort,
+    IndexGroup, IndexOffset,
+};
+
+/// Reads the state of an AMS router (Port 1).
+///
+/// Reports the router's memory use, the ports registered on it, and the routers it is connected
+/// to.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct AdsRouter {
+    device: AdsDevice,
+    target: AmsAddr,
+}
+
+impl AdsRouter {
+    /// Connects to the AMS router (Port 1) of an ADS device with the specified `net_id` using the
+    /// local AMS router.
+    ///
+    /// Use this when targeting a specific device on the same router that has a different AMS Net ID
+    /// (e.g. a UMRT or specific PLC/IPC instance connected to the local AMS router).
+    ///
+    /// Performs a [`PortConnect`](tcads_core::protocol::PortConnectRequest) handshake
+    /// to obtain a dynamically assigned source address from the local router.
+    /// See [`AdsDevice::connect`] for more details.
+    pub fn connect(
+        net_id: impl Into<AmsNetId>,
+        timeout: impl Into<Option<Duration>>,
+    ) -> crate::Result<Self> {
+        let device = AdsDevice::connect(timeout)?;
+        let device = Self::new(device, net_id.into());
+        let _ = device.read_state()?;
+        Ok(device)
+    }
+
+    /// Connects to the AMS router (Port 1) of an ADS device using the local AMS router at
+    /// `127.0.0.1:48898` and the Net ID obtained using [`AdsDevice::get_local_net_id`].
+    ///
+    /// See [`AdsDevice::connect`] for more details.
+    pub fn connect_local(timeout: impl Into<Option<Duration>>) -> crate::Result<Self> {
+        let device = AdsDevice::connect(timeout)?;
+        let net_id = device.get_local_net_id()?;
+        let device = Self::new(device, net_id);
+        let _ = device.read_state()?;
+        Ok(device)
+    }
+
+    /// Connects to the AMS router (Port 1) of an ADS device on a remote AMS router.
+    ///
+    /// The `source` address must be pre-configured as a static route on the remote router.
+    /// The `net_id` is the Net ID of the remote target.
+    ///
+    /// The [`PortConnect`](tcads_core::protocol::PortConnectRequest) handshake
+    /// is **not** performed. See [`AdsDevice::connect_remote`] for details.
+    pub fn connect_remote(
+        addr: impl std::net::ToSocketAddrs,
+        source: impl Into<AmsAddr>,
+        net_id: impl Into<AmsNetId>,
+        timeout: impl Into<Option<Duration>>,
+    ) -> crate::Result<Self> {
+        let device = AdsDevice::connect_remote(addr, source, timeout)?;
+        let device = Self::new(device, net_id.into());
+        let _ = device.read_state()?;
+        Ok(device)
+    }
+
+    /// Shuts down the underlying connection.
+    ///
+    /// See [`AdsDevice::shutdown`] for more details.
+    pub fn shutdown(&self) -> crate::Result<()> {
+        self.device.shutdown()
+    }
+
+    /// Creates a client for the AMS router (Port 1) given a Net ID.
+    ///
+    /// Use this when sharing an existing connection with other device clients.
+    pub fn new(device: AdsDevice, net_id: AmsNetId) -> Self {
+        Self {
+            device,
+            target: AmsAddr::new(net_id, AmsPort::ADS_ROUTER),
+        }
+    }
+
+    /// Reads the router's memory use and the number of ports, drivers, and transports.
+    ///
+    /// Routers that can't report 64-bit memory sizes are asked again for 32-bit ones.
+    pub fn get_info(&self) -> crate::Result<AdsRouterInfo> {
+        let data = match self.read_info(AdsRouterInfo::LENGTH as u32) {
+            Err(crate::Error::AdsReturnCode(AdsReturnCode::AdsErrDeviceInvalidSize)) => {
+                self.read_info(AdsRouterInfo::LENGTH_32 as u32)?
+            }
+            result => result?,
+        };
+
+        Ok(AdsRouterInfo::try_from_slice(&data).map_err(AdsError::from)?)
+    }
+
+    /// Reads every port registered on the router, sorted by port number.
+    ///
+    /// Two round trips: one to read the number of ports, one to read the ports.
+    pub fn get_ports(&self) -> crate::Result<Vec<AdsPortInfo>> {
+        let mut capacity = shared::with_spare(self.get_info()?.ports());
+
+        loop {
+            let data = self.device.read(
+                self.target,
+                IndexGroup::ROUTER_PORTS,
+                IndexOffset::ROUTER_PORTS_ALL,
+                shared::read_len(capacity, AdsPortInfo::LENGTH)?,
+            )?;
+
+            let mut ports = shared::parse_entries(&data, AdsPortInfo::LENGTH, |entry| {
+                AdsPortInfo::try_from_slice(entry).map_err(AdsError::from)
+            })?;
+
+            // The router leaves out what doesn't fit without an error.
+            if ports.len() >= capacity as usize {
+                capacity = capacity.saturating_mul(2);
+                continue;
+            }
+
+            ports.sort_unstable_by_key(AdsPortInfo::port);
+            return Ok(ports);
+        }
+    }
+
+    /// Reads every router this router is connected to.
+    ///
+    /// Two round trips: one to read the number of remotes, one to read the remotes.
+    /// Returns an empty `Vec` if there are none.
+    pub fn get_remotes(&self) -> crate::Result<Vec<AdsRemoteInfo>> {
+        let count = self.device.read(
+            self.target,
+            IndexGroup::ROUTER_REMOTES,
+            IndexOffset::ROUTER_REMOTES_COUNT,
+            4,
+        )?;
+        let count = shared::decode_u32_le(&count)?;
+
+        if count == 0 {
+            return Ok(Vec::new());
+        }
+
+        let data = self.device.read(
+            self.target,
+            IndexGroup::ROUTER_REMOTES,
+            IndexOffset::ROUTER_REMOTES_ALL,
+            shared::read_len(shared::with_spare(count), AdsRemoteInfo::LENGTH)?,
+        )?;
+
+        shared::parse_entries(&data, AdsRemoteInfo::LENGTH, |entry| {
+            AdsRemoteInfo::try_from_slice(entry).map_err(AdsError::from)
+        })
+    }
+
+    fn read_info(&self, len: u32) -> crate::Result<Vec<u8>> {
+        self.device.read(
+            self.target,
+            IndexGroup::ROUTER_SYSTEM_INFO,
+            IndexOffset::ROUTER_STATUS,
+            len,
+        )
+    }
+}
+
+impl AdsDeviceExt for AdsRouter {
+    fn device(&self) -> &AdsDevice {
+        &self.device
+    }
+
+    fn target(&self) -> AmsAddr {
+        self.target
+    }
+}

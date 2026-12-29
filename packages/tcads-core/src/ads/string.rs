@@ -267,10 +267,30 @@ impl<'de, const N: usize> serde::Deserialize<'de> for AdsString<N> {
     }
 }
 
+/// Decodes the text before the first null, or all of `data` if there is none.
+///
+/// Text that is not valid UTF-8 is read as Windows-1252, the encoding TwinCAT uses otherwise.
+pub(crate) fn c_string(data: &[u8]) -> String {
+    let end = data.iter().position(|&b| b == 0).unwrap_or(data.len());
+    let data = &data[..end];
+    match std::str::from_utf8(data) {
+        Ok(text) => text.to_owned(),
+        Err(_) => WINDOWS_1252.decode(data).0.into_owned(),
+    }
+}
+
 #[cfg(test)]
 mod test {
     use super::*;
     use std::fmt::Write;
+
+    #[test]
+    fn c_string_stops_at_null_and_falls_back_to_windows_1252() {
+        assert_eq!(c_string(b"abc\0def"), "abc");
+        assert_eq!(c_string(b"abc"), "abc");
+        assert_eq!(c_string("gr\u{fc}n\0".as_bytes()), "gr\u{fc}n");
+        assert_eq!(c_string(b"gr\xFCn\0"), "gr\u{fc}n");
+    }
 
     #[test]
     fn test_encoding_roundtrip() {

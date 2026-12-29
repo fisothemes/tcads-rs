@@ -19,8 +19,8 @@ the TwinCAT log, query licenses, or drive the system service on the target IPC.
 - **RPC** - call methods on function blocks and interfaces with Rust tuples in and tuples out.
 - **Blocking and Tokio** - two implementations with the same shape, chosen with feature flags.
 - **Subsystem devices** - `AdsRuntime` (PLC ports 851, 801–899, 301–399), `AdsLogger` (port 100),
-  `AdsSystemService` (port 10000), `AdsLicense` (port 30), and `AdsDevice` for any port you want
-  to drive by hand. All of them implement `AdsDeviceExt` for shared state/info/read/write helpers.
+  `AdsSystemService` (port 10000), `AdsLicense` (port 30), `AdsRouter` (port 1), and
+  `AdsDevice` for any port you want to drive by hand. All of them implement `AdsDeviceExt` for shared state/info/read/write helpers.
 
 ## Feature Flags
 
@@ -41,6 +41,7 @@ tcads-client/
   │     ├── runtime/         # AdsRuntime: symbols, values, subscriptions, RPC
   │     ├── logger/          # AdsLogger: TwinCAT system log (port 100)
   │     ├── license/         # AdsLicense: license server (port 30)
+  │     ├── router/          # AdsRouter: AMS router status, ports, remotes (port 1)
   │     └── system_service/  # AdsSystemService: host OS, files, processes (port 10000)
   ├── tasks/                 # Reader, writer, and the dispatchers that route frames
   ├── notification/          # AdsNotification, its channels, and guards that delete on drop
@@ -344,6 +345,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "/C echo Hello from tcads-rs > hello.txt",
         true, // hidden from the user
     )?;
+
+    Ok(())
+}
+```
+
+### Inspecting the router
+
+`AdsRouter` shows what is registered on the AMS router, which helps to find out what port a device
+listens on.
+
+```rust
+use tcads_client::devices::blocking::AdsRouter;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let router = AdsRouter::connect_local(None)?;
+
+    for port in router.get_ports()? {
+        println!("{} {:?} {}", port.port(), port.port_type(), port.name());
+    }
 
     Ok(())
 }

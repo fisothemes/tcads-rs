@@ -20,6 +20,7 @@
 //!   - `AdsLicense` talks to the license server on port 30 (system ID, online license list, …).
 //!   - `AdsSystemService` drives the host machine on port 10000: TwinCAT mode, file I/O, host
 //!     processes, the Windows registry, and the system clock.
+//!   - `AdsRouter` reads the AMS router's memory use, registered ports, and connections on port 1.
 //!   - `AdsDeviceExt` is the trait every high-level device implements: `device` / `target`, plus
 //!     default methods such as `read_state`, `read_device_info`, `subscribe_state`,
 //!     `write_control`, `subscribe_router`, and target-free `read` / `write` / `read_write` /

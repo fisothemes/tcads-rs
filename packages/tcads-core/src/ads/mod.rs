@@ -17,8 +17,11 @@ pub mod log_entry;
 pub mod logger_message_type;
 pub mod notification_attrib;
 pub mod notification_handle;
+pub mod port_flags;
+pub mod port_info;
 pub mod product_version;
 pub mod return_codes;
+pub mod router_info;
 pub mod state_flag;
 pub mod string;
 pub mod sum;
@@ -35,11 +38,11 @@ pub use device_version::AdsDeviceVersion;
 pub use error::{
     AdsCommandError, AdsDeviceVersionError, AdsError, AdsFileHandleError, AdsFileStatusError,
     AdsHeaderError, AdsLicenseOnlineInfoError, AdsNotificationAttribError,
-    AdsNotificationHandleError, AdsProductVersionError, AdsR0CpuLatencyError,
-    AdsR0CpuSettingsError, AdsReturnCodeError, AdsStateError, AdsStringError, AdsSymbolInfoError,
-    AdsSymbolUploadInfoError, AdsSystemStateError, AdsTransModeError, AdsTypeInfoError,
-    GuidParseError, LogEntryError, LogMessageTypeError, StateFlagError, SumError,
-    WindowsFileTimeError,
+    AdsNotificationHandleError, AdsPortInfoError, AdsProductVersionError, AdsR0CpuLatencyError,
+    AdsR0CpuSettingsError, AdsRemoteInfoError, AdsReturnCodeError, AdsRouterInfoError,
+    AdsStateError, AdsStringError, AdsSymbolInfoError, AdsSymbolUploadInfoError,
+    AdsSystemStateError, AdsTransModeError, AdsTypeInfoError, GuidParseError, LogEntryError,
+    LogMessageTypeError, StateFlagError, SumError, WindowsFileTimeError,
 };
 pub use file_attributes::AdsFileAttributes;
 pub use file_flag::AdsFileFlags;
@@ -56,8 +59,11 @@ pub use log_entry::LogEntry;
 pub use logger_message_type::LogMessageType;
 pub use notification_attrib::AdsNotificationAttrib;
 pub use notification_handle::AdsNotificationHandle;
+pub use port_flags::AdsPortFlags;
+pub use port_info::{AdsPortInfo, AdsPortType, AdsRemoteInfo};
 pub use product_version::AdsProductVersion;
 pub use return_codes::AdsReturnCode;
+pub use router_info::AdsRouterInfo;
 pub use state_flag::StateFlag;
 pub use string::AdsString;
 pub use sum::{

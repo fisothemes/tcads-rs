@@ -191,6 +191,13 @@ impl IndexGroup {
     /// latency. (`0x1`)
     pub const R0_REALTIME_DEVICE_INFO: Self = Self(0x1);
 
+    /// Read the AMS router's status. (`1`)
+    pub const ROUTER_SYSTEM_INFO: Self = Self(1);
+    /// Read the ports registered on the AMS router. (`2`)
+    pub const ROUTER_PORTS: Self = Self(2);
+    /// Read the AMS router's connections to other routers. (`3`)
+    pub const ROUTER_REMOTES: Self = Self(3);
+
     /// Creates a new index group instance.
     pub const fn new(index_group: u32) -> Self {
         Self(index_group)

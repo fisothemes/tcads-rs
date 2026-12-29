@@ -85,6 +85,19 @@ impl IndexOffset {
     /// (`13`)
     pub const R0_REALTIME_CPU_SETTINGS: Self = Self(13);
 
+    /// Offset for [`IndexGroup::ROUTER_SYSTEM_INFO`](super::IndexGroup::ROUTER_SYSTEM_INFO)
+    /// requests reading the router status. (`1`)
+    pub const ROUTER_STATUS: Self = Self(1);
+    /// Offset for [`IndexGroup::ROUTER_PORTS`](super::IndexGroup::ROUTER_PORTS)
+    /// requests reading all ports. (`1`)
+    pub const ROUTER_PORTS_ALL: Self = Self(1);
+    /// Offset for [`IndexGroup::ROUTER_REMOTES`](super::IndexGroup::ROUTER_REMOTES)
+    /// requests reading all remotes. (`1`)
+    pub const ROUTER_REMOTES_ALL: Self = Self(1);
+    /// Offset for [`IndexGroup::ROUTER_REMOTES`](super::IndexGroup::ROUTER_REMOTES)
+    /// requests reading the number of remotes. (`2`)
+    pub const ROUTER_REMOTES_COUNT: Self = Self(2);
+
     /// Create a new index offset instance.
     pub const fn new(index_offset: u32) -> Self {
         Self(index_offset)

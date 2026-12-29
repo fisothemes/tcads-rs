@@ -76,6 +76,15 @@ pub enum AdsError {
     /// Invalid Ring 0 real-time CPU latency format or content.
     #[error("Invalid Ring 0 real-time CPU latency: {0}")]
     InvalidAdsR0CpuLatency(#[from] AdsR0CpuLatencyError),
+    /// Invalid router info format or content.
+    #[error("Invalid router info: {0}")]
+    InvalidAdsRouterInfo(#[from] AdsRouterInfoError),
+    /// Invalid port info format or content.
+    #[error("Invalid port info: {0}")]
+    InvalidAdsPortInfo(#[from] AdsPortInfoError),
+    /// Invalid remote info format or content.
+    #[error("Invalid remote info: {0}")]
+    InvalidAdsRemoteInfo(#[from] AdsRemoteInfoError),
     /// Invalid ADS data length format or content (not header or return code).
     #[error("Unexpected data length: expected {expected} bytes, got {got} bytes")]
     UnexpectedDataLength { expected: usize, got: usize },
@@ -282,4 +291,27 @@ pub enum AdsR0CpuSettingsError {
 pub enum AdsR0CpuLatencyError {
     #[error("Unexpected length: expected {expected} bytes, got {got}")]
     UnexpectedLength { expected: usize, got: usize },
+}
+
+/// Error returned when parsing an [`AdsRouterInfo`](super::AdsRouterInfo) fails.
+#[derive(Debug, Clone, thiserror::Error, PartialEq, Eq)]
+pub enum AdsRouterInfoError {
+    #[error("Unexpected length: expected {expected} bytes, got {got}")]
+    UnexpectedLength { expected: usize, got: usize },
+}
+
+/// Error returned when parsing an [`AdsPortInfo`](super::AdsPortInfo) fails.
+#[derive(Debug, Clone, thiserror::Error, PartialEq, Eq)]
+pub enum AdsPortInfoError {
+    #[error("Unexpected length: expected {expected} bytes, got {got}")]
+    UnexpectedLength { expected: usize, got: usize },
+}
+
+/// Error returned when parsing an [`AdsRemoteInfo`](super::AdsRemoteInfo) fails.
+#[derive(Debug, Clone, thiserror::Error, PartialEq, Eq)]
+pub enum AdsRemoteInfoError {
+    #[error("Unexpected length: expected {expected} bytes, got {got}")]
+    UnexpectedLength { expected: usize, got: usize },
+    #[error("Invalid port: {0}")]
+    InvalidPort(#[from] AdsPortInfoError),
 }
