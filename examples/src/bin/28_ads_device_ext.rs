@@ -1,46 +1,46 @@
-//! Example 28: Reaching Past a Client's API with `AdsDeviceExt`
+//! Example 28: Extensions with `AdsDeviceExt`
 //! Run with: `cargo run --bin 28_ads_device_ext`
 //!
-//! Every subsystem client (`AdsRuntime`, `AdsLogger`, `AdsSystemService`, `AdsLicense`, etc.)
-//! implements `AdsDeviceExt`. Alongside its own typed methods, each client therefore also
-//! exposes the raw ADS commands (`read_device_info`, `read_state`, `read`, `write`,
-//! `read_write`, `add_notification`, ...), already aimed at that client's port.
+//! Every client implements `AdsDeviceExt`. This trait has the ADS commands for the target of the
+//! client, such as `read`, `write` and `read_state`. Use it to add a feature that a client lacks.
 //!
-//! This is the escape hatch when a client doesn't wrap something you need. At the time this
-//! example was created, `AdsSystemService` had no method for retrieving the host OS's name, but
-//! the System Service device has that capability on index group 702. Through the trait, we
-//! can issue that read ourselves and decode the reply as a C string.
+//! This example adds a method to `AdsRealtime` that reads the CPU limit of the real-time core. The
+//! index group and offset are not documented by Beckhoff.
 //!
 //! ## PREREQUISITE
 //!
-//! The TwinCAT System Service must be running on the local machine (any mode).
+//! TwinCAT must be in Run mode on the target.
 
-use tcads::client::Result;
-use tcads::client::devices::blocking::{AdsDeviceExt, AdsSystemService};
-use tcads::core::{AmsNetId, IndexGroup, IndexOffset};
+use std::error::Error;
+use std::time::Duration;
+use tcads::client::devices::blocking::{AdsDeviceExt, AdsRealtime};
+use tcads::core::{IndexGroup, IndexOffset};
 
-fn main() -> Result<()> {
-    let sys_svc = AdsSystemService::connect(AmsNetId::local(), None)?;
+type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
-    // Plain ADS commands every client gets from the trait.
-    let (version, name) = sys_svc.read_device_info()?;
-    let (ads_state, _) = sys_svc.read_state()?;
-    println!("{name} v{version} on {}, {ads_state:?}", sys_svc.target());
-
-    // A raw read for something the client doesn't wrap. The reply is a null-terminated
-    // string, and 128 bytes is room to spare: the device sends back only what it has.
-    let bytes = sys_svc.read(IndexGroup::new(702), IndexOffset::ZERO, 128)?;
-    let host_name = c_string(&bytes);
-    println!("Host name: {host_name}");
-
-    Ok(())
+/// The feature that `AdsRealtime` lacks. As a trait, it can be called like any other method.
+trait LoadLimit {
+    /// Reads the highest load in percent that TwinCAT may put on the real-time core.
+    fn get_load_limit(&self) -> Result<u32>;
 }
 
-/// Reads a C string: everything up to the first null byte.
-///
-/// Uses a lossy conversion because Windows hosts may send non-UTF-8 (Windows-1252)
-/// characters, which shouldn't crash the example.
-fn c_string(bytes: &[u8]) -> String {
-    let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
-    String::from_utf8_lossy(&bytes[..end]).into_owned()
+impl LoadLimit for AdsRealtime {
+    fn get_load_limit(&self) -> Result<u32> {
+        // The answer is a little-endian `u32`.
+        let data = self.read(IndexGroup::new(1), IndexOffset::new(7), 4)?;
+        Ok(u32::from_le_bytes(data.as_slice().try_into()?))
+    }
+}
+
+fn main() -> Result<()> {
+    let realtime = AdsRealtime::connect_local(Duration::from_secs(5))?;
+
+    // Commands that every client gets from the trait
+    let (state, _) = realtime.read_state()?;
+    println!("{}: {state:?}", realtime.target());
+
+    println!("Load: {} %", realtime.get_load()?);
+    println!("Limit: {} %", realtime.get_load_limit()?);
+
+    Ok(())
 }
