@@ -40,6 +40,13 @@ use tcads_io::tokio::{AmsReader, AmsWriter, TcpAmsStream};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::mpsc::UnboundedReceiver as Receiver;
 use tokio::sync::mpsc::error::TryRecvError;
+use tokio::sync::{Semaphore, SemaphorePermit};
+
+/// The most ADS commands that wait for an answer at once on one connection.
+///
+/// TwinCAT drops requests without an error when too many arrive together. In tests against a local
+/// router that started at about 500.
+const MAX_IN_FLIGHT: usize = 128;
 
 /// Shared state for an [`AdsDevice`] connection.
 ///
@@ -60,6 +67,8 @@ pub struct AdsDeviceInner {
     pub invoke_id: AtomicU32,
     pub timeout: Option<Duration>,
     source: AmsAddr,
+    /// Has a permit for each command that may be in flight.
+    in_flight: Semaphore,
 }
 
 impl Drop for AdsDeviceInner {
@@ -133,6 +142,10 @@ impl Drop for AdsDeviceInner {
 /// It is also [`Send`] + [`Sync`], so multiple tasks can issue ADS commands
 /// concurrently. Responses are matched to their callers via Invoke ID with no
 /// global lock on the connection.
+///
+/// At most 128 commands wait for an answer at once, because TwinCAT drops requests when too many
+/// arrive together. Any further command waits for its turn, and that time counts towards the
+/// timeout.
 ///
 /// # Shutdown
 ///
@@ -374,6 +387,7 @@ impl AdsDevice {
                 invoke_id: AtomicU32::new(1),
                 timeout: timeout.into(),
                 source,
+                in_flight: Semaphore::new(MAX_IN_FLIGHT),
             }),
         }
     }
@@ -418,23 +432,15 @@ impl AdsDevice {
     /// [`Error::Disconnected`](crate::Error::Disconnected).
     pub async fn get_local_net_id(&self) -> crate::Result<AmsNetId> {
         let frame = GetLocalNetIdRequest::into_frame();
-        let mut rx = self
-            .inner
-            .ams_requests
-            .dispatch(AmsRequestDispatchKey::GetLocalNetId, frame)
-            .await?;
-        let resp = GetLocalNetIdResponse::try_from(self.wait(&mut rx).await?)?;
+        let answer = self.exchange(AmsRequestDispatchKey::GetLocalNetId, frame);
+        let resp = GetLocalNetIdResponse::try_from(self.with_timeout(answer).await?)?;
         Ok(resp.net_id())
     }
 
     async fn port_connect(&self) -> crate::Result<AmsAddr> {
         let frame = PortConnectRequest::default().into_frame();
-        let mut rx = self
-            .inner
-            .ams_requests
-            .dispatch(AmsRequestDispatchKey::PortConnect, frame)
-            .await?;
-        let resp = PortConnectResponse::try_from(self.wait(&mut rx).await?)?;
+        let answer = self.exchange(AmsRequestDispatchKey::PortConnect, frame);
+        let resp = PortConnectResponse::try_from(self.with_timeout(answer).await?)?;
         Ok(*resp.addr())
     }
 
@@ -643,8 +649,6 @@ impl AdsDevice {
     ) -> crate::Result<(Receiver<AdsNotification>, AdsNotificationHandle)> {
         let invoke_id = self.next_invoke_id();
 
-        let rx = self.inner.ads_notifs.pre_register(invoke_id).await;
-
         let frame = AdsAddDeviceNotificationRequest::new(
             target,
             self.source(),
@@ -655,7 +659,16 @@ impl AdsDevice {
         )
         .into_frame();
 
-        let frame = self.send_and_wait(frame, invoke_id).await?;
+        let (rx, frame) = self
+            .with_timeout(async {
+                // Register when it is our turn, so a call that gives up before that leaves
+                // nothing behind.
+                let _permit = self.wait_for_turn().await?;
+                let rx = self.inner.ads_notifs.pre_register(invoke_id).await;
+                let key = AmsRequestDispatchKey::AdsCommand(invoke_id);
+                Ok((rx, self.exchange(key, frame).await?))
+            })
+            .await?;
 
         let (header, payload) =
             parse_ads_frame(&frame, AdsCommand::AdsAddDeviceNotification, false)?;
@@ -758,6 +771,8 @@ impl AdsDevice {
     /// The caller is also responsible for ensuring the `InvokeId` embedded in the
     /// [`AdsHeader`] is unique among all in-flight requests on this connection.
     /// A duplicate `InvokeId` will cause the wrong caller to receive the response.
+    ///
+    /// The frame does not count towards the 128 commands that may be in flight at once.
     pub async unsafe fn write_frame(&self, frame: AmsFrame) -> crate::Result<Receiver<AmsFrame>> {
         let key = match frame.header().command() {
             AmsCommand::AdsCommand => {
@@ -800,22 +815,42 @@ impl AdsDevice {
         self.inner.invoke_id.fetch_add(1, Ordering::Relaxed)
     }
 
+    /// Sends an ADS command when it is its turn, and waits for the answer.
     async fn send_and_wait(&self, frame: AmsFrame, invoke_id: InvokeId) -> crate::Result<AmsFrame> {
-        let mut rx = self
-            .inner
-            .ams_requests
-            .dispatch(AmsRequestDispatchKey::AdsCommand(invoke_id), frame)
-            .await?;
-        self.wait(&mut rx).await
+        self.with_timeout(async {
+            let _permit = self.wait_for_turn().await?;
+            self.exchange(AmsRequestDispatchKey::AdsCommand(invoke_id), frame)
+                .await
+        })
+        .await
     }
 
-    async fn wait(&self, rx: &mut Receiver<AmsFrame>) -> crate::Result<AmsFrame> {
+    /// Waits until fewer than [`MAX_IN_FLIGHT`] commands are in flight. The caller counts as one
+    /// until it drops the permit.
+    async fn wait_for_turn(&self) -> crate::Result<SemaphorePermit<'_>> {
+        let permit = self.inner.in_flight.acquire().await;
+        permit.map_err(|_| crate::Error::Disconnected)
+    }
+
+    /// Sends a frame right away and waits for the answer.
+    async fn exchange(
+        &self,
+        key: AmsRequestDispatchKey,
+        frame: AmsFrame,
+    ) -> crate::Result<AmsFrame> {
+        let mut rx = self.inner.ams_requests.dispatch(key, frame).await?;
+        rx.recv().await.ok_or(crate::Error::Disconnected)
+    }
+
+    async fn with_timeout<T>(
+        &self,
+        call: impl Future<Output = crate::Result<T>>,
+    ) -> crate::Result<T> {
         match self.inner.timeout {
-            Some(duration) => tokio::time::timeout(duration, rx.recv())
+            Some(duration) => tokio::time::timeout(duration, call)
                 .await
-                .map_err(|_| crate::Error::Timeout)?
-                .ok_or(crate::Error::Disconnected),
-            None => rx.recv().await.ok_or(crate::Error::Disconnected),
+                .map_err(|_| crate::Error::Timeout)?,
+            None => call.await,
         }
     }
 
@@ -1003,8 +1038,6 @@ impl AdsDevice {
         }
 
         let invoke_id = self.next_invoke_id();
-        let receivers = self.inner.ads_notifs.pre_register_batch(invoke_id, n).await;
-
         let mut write_buf = Vec::with_capacity(n * SumAddNotificationRequest::LENGTH);
         for req in requests {
             req.borrow().write_to(&mut write_buf);
@@ -1022,23 +1055,16 @@ impl AdsDevice {
         )
         .into_frame();
 
-        let mut rx = self
-            .inner
-            .ams_requests
-            .dispatch(AmsRequestDispatchKey::AdsCommand(invoke_id), frame)
+        let (receivers, frame) = self
+            .with_timeout(async {
+                let _permit = self.wait_for_turn().await?;
+                let receivers = self.inner.ads_notifs.pre_register_batch(invoke_id, n).await;
+                let key = AmsRequestDispatchKey::AdsCommand(invoke_id);
+                Ok((receivers, self.exchange(key, frame).await?))
+            })
             .await?;
 
-        let response_frame = match self.inner.timeout {
-            Some(duration) => {
-                let maybe_msg = tokio::time::timeout(duration, rx.recv())
-                    .await
-                    .map_err(|_| crate::Error::Timeout)?;
-                maybe_msg.ok_or(crate::Error::Disconnected)?
-            }
-            None => rx.recv().await.ok_or(crate::Error::Disconnected)?,
-        };
-
-        let (header, payload) = parse_ads_frame(&response_frame, AdsCommand::AdsReadWrite, false)?;
+        let (header, payload) = parse_ads_frame(&frame, AdsCommand::AdsReadWrite, false)?;
         Self::check_result(header.error_code())?;
 
         let (err_code, data) = AdsReadWriteResponse::parse_payload(payload)?;

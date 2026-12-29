@@ -4,6 +4,9 @@ use std::thread::{self, JoinHandle};
 use tcads_core::{AmsCommand, AmsFrame};
 use tcads_io::blocking::AmsWriter;
 
+/// The most frames that are sent in one go.
+const MAX_GROUPED_FRAMES: usize = 64;
+
 /// Spawns a dedicated writer thread for serializing [AMS frames](AmsFrame) onto a byte stream.
 ///
 /// Returns a [`Sender`] for enqueuing frames and a [`JoinHandle`] for awaiting
@@ -17,6 +20,9 @@ use tcads_io::blocking::AmsWriter;
 ///
 /// Dropping the last [`Sender`] also drops the [`Receiver`] and invalidates all
 /// remaining [`Sender`] clones, causing future [`send`](Sender::send) calls to return [`Err`].
+///
+/// Frames that are already waiting are sent together, so a busy connection makes fewer system
+/// calls. A frame never waits for another one to arrive.
 pub struct AmsRequestWriter;
 
 impl AmsRequestWriter {
@@ -35,13 +41,26 @@ impl AmsRequestWriter {
         rx: Receiver<AmsFrame>,
     ) -> JoinHandle<()> {
         thread::spawn(move || {
-            for frame in rx {
-                let is_close = frame.header().command() == AmsCommand::PortClose;
-                if writer.write_frame(&frame).is_err() {
-                    break;
+            while let Ok(first) = rx.recv() {
+                let mut is_close = first.header().command() == AmsCommand::PortClose;
+                if writer.queue_frame(&first).is_err() {
+                    return;
                 }
-                if is_close {
-                    break;
+
+                // Take whatever else is already waiting. Nothing is sent after a `PortClose`.
+                for _ in 1..MAX_GROUPED_FRAMES {
+                    if is_close {
+                        break;
+                    }
+                    let Ok(next) = rx.try_recv() else { break };
+                    is_close = next.header().command() == AmsCommand::PortClose;
+                    if writer.queue_frame(&next).is_err() {
+                        return;
+                    }
+                }
+
+                if writer.flush().is_err() || is_close {
+                    return;
                 }
             }
         })

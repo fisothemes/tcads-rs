@@ -376,14 +376,19 @@ Two differences worth knowing: async receivers take `&mut self` in `recv`, and t
 `AdsDevice::connect` splits the socket into a reader half and a writer half, then spawns one
 background worker for each: threads under `blocking`, tasks under `tokio`.
 
-- **Writer** takes frames from a channel and writes them in FIFO order. Callers never hold a lock
-  on the socket.
+- **Writer** takes frames from a channel and writes them in FIFO order. Frames that are already
+  waiting are sent together, up to 64 at a time. Callers never hold a lock on the socket.
 - **Reader** parses each incoming frame and hands it to one of three dispatchers, keyed by AMS
   command: `AmsRequestDispatcher` for command responses and the `PortConnect` and `GetLocalNetId`
   handshakes, `AdsNotificationDispatcher` for device notification samples, and
   `RouterNotificationDispatcher` for router state changes.
-- **Invoke IDs** match responses to their callers, so any number of threads or tasks can have
-  requests in flight at once.
+- **Invoke IDs** match responses to their callers, so many threads or tasks can have requests in
+  flight at once.
+
+TwinCAT drops requests without an error when too many arrive together. In tests against a local
+router that started at about 500. So the `tokio` client has at most 128 commands in flight on one
+connection, and any further command waits for its turn. That time counts towards the timeout. The
+`blocking` client has no such limit, because each thread only has one command in flight.
 
 A notification subscription registers before its request goes out, keyed by invoke ID, then moves
 to the notification handle when the response arrives, before the reader looks at the next frame. A

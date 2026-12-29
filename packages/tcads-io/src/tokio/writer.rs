@@ -33,10 +33,23 @@ impl<W: AsyncWrite + Unpin> AmsWriter<W> {
     /// 1. Queues the header and payload into the internal buffer using vectored writes.
     /// 2. Calls [`flush`](AsyncWriteExt::flush) to send the packet immediately.
     pub async fn write_frame(&mut self, frame: &AmsFrame) -> io::Result<()> {
+        self.queue_frame(frame).await?;
+        self.flush().await
+    }
+
+    /// Puts a frame in the buffer without sending it.
+    ///
+    /// Use this to send several frames together: queue each one, then call
+    /// [`flush`](Self::flush). When the buffer is full, the frames in it are sent early.
+    pub async fn queue_frame(&mut self, frame: &AmsFrame) -> io::Result<()> {
         let header_bytes = frame.header().to_bytes();
         let mut bufs = [IoSlice::new(&header_bytes), IoSlice::new(frame.payload())];
 
-        WriteAllVectored::write_all_vectored(&mut self.writer, &mut bufs).await?;
+        WriteAllVectored::write_all_vectored(&mut self.writer, &mut bufs).await
+    }
+
+    /// Sends the frames that are still in the buffer.
+    pub async fn flush(&mut self) -> io::Result<()> {
         self.writer.flush().await
     }
 

@@ -4,6 +4,9 @@ use tokio::io::AsyncWrite;
 use tokio::sync::mpsc::{self, UnboundedReceiver as Receiver, UnboundedSender as Sender};
 use tokio::task::JoinHandle;
 
+/// The most frames that are sent in one go.
+const MAX_GROUPED_FRAMES: usize = 64;
+
 /// Spawns a dedicated writer task for serializing [`AmsFrame`]s onto an async byte stream.
 ///
 /// Returns a [`Sender`] for enqueuing frames and a [`JoinHandle`] for awaiting
@@ -13,6 +16,9 @@ use tokio::task::JoinHandle;
 /// Dropping the last [`Sender`] also exits the task cleanly, which closes the
 /// underlying write half of the TCP stream. The read half will subsequently return
 /// EOF, causing the reader task to exit and clear all dispatchers.
+///
+/// Frames that are already waiting are sent together, so a busy connection makes fewer system
+/// calls. A frame never waits for another one to arrive.
 pub struct AmsRequestWriter;
 
 impl AmsRequestWriter {
@@ -27,13 +33,26 @@ impl AmsRequestWriter {
     }
 
     async fn proc<W: AsyncWrite + Unpin>(mut writer: AmsWriter<W>, mut rx: Receiver<AmsFrame>) {
-        while let Some(frame) = rx.recv().await {
-            let is_close = frame.header().command() == AmsCommand::PortClose;
-            if writer.write_frame(&frame).await.is_err() {
-                break;
+        while let Some(first) = rx.recv().await {
+            let mut is_close = first.header().command() == AmsCommand::PortClose;
+            if writer.queue_frame(&first).await.is_err() {
+                return;
             }
-            if is_close {
-                break;
+
+            // Take whatever else is already waiting. Nothing is sent after a `PortClose`.
+            for _ in 1..MAX_GROUPED_FRAMES {
+                if is_close {
+                    break;
+                }
+                let Ok(next) = rx.try_recv() else { break };
+                is_close = next.header().command() == AmsCommand::PortClose;
+                if writer.queue_frame(&next).await.is_err() {
+                    return;
+                }
+            }
+
+            if writer.flush().await.is_err() || is_close {
+                return;
             }
         }
     }
