@@ -7,7 +7,7 @@ use tcads_core::{
     IndexOffset,
 };
 
-/// Reads the parameters of an EtherCAT device through CoE (CANopen over EtherCAT).
+/// Reads and writes the parameters of an EtherCAT device through CoE (CANopen over EtherCAT).
 ///
 /// The parameters are kept in an object dictionary. Each object has an index and one or more entries
 /// with a subindex, usually written as `0x1018:01`. The manual of the device lists them.
@@ -114,6 +114,43 @@ impl AdsCoe {
                 IndexGroup::COE_SDO,
                 shared::entry_offset(index, 0) | IndexOffset::COE_COMPLETE_ACCESS,
                 max_len,
+            )
+            .await
+    }
+
+    /// Writes an entry. `data` must have the length of the entry, and numbers are in little-endian.
+    ///
+    /// **Know what the entry does before you write to it.** It can change how a machine behaves, and
+    /// some devices store it permanently. [`get_entry_info`](Self::get_entry_info) says in which
+    /// EtherCAT states it can be written.
+    pub async fn write_entry(
+        &self,
+        index: u16,
+        subindex: u8,
+        data: impl AsRef<[u8]>,
+    ) -> crate::Result<()> {
+        self.device
+            .write(
+                self.target,
+                IndexGroup::COE_SDO,
+                shared::entry_offset(index, subindex),
+                data.as_ref(),
+            )
+            .await
+    }
+
+    /// Writes all entries of an object at once (complete access), in the layout that
+    /// [`read_object`](Self::read_object) returns.
+    ///
+    /// The warning of [`write_entry`](Self::write_entry) applies here as well. Not every device supports
+    /// this.
+    pub async fn write_object(&self, index: u16, data: impl AsRef<[u8]>) -> crate::Result<()> {
+        self.device
+            .write(
+                self.target,
+                IndexGroup::COE_SDO,
+                shared::entry_offset(index, 0) | IndexOffset::COE_COMPLETE_ACCESS,
+                data.as_ref(),
             )
             .await
     }
