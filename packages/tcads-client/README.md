@@ -19,7 +19,8 @@ the TwinCAT log, query licenses, or drive the system service on the target IPC.
 - **RPC** - call methods on function blocks and interfaces with Rust tuples in and tuples out.
 - **Blocking and Tokio** - two implementations with the same shape, chosen with feature flags.
 - **Subsystem devices** - `AdsRuntime` (PLC ports 851, 801–899, 301–399), `AdsLogger` (port 100),
-  `AdsSystemService` (port 10000), `AdsLicense` (port 30), `AdsRouter` (port 1), and
+  `AdsSystemService` (port 10000), `AdsLicense` (port 30), `AdsRouter` (port 1),
+  `AdsIo` (port 300), `AdsEtherCatMaster` (port 65535), and
   `AdsDevice` for any port you want to drive by hand. All of them implement `AdsDeviceExt` for shared state/info/read/write helpers.
 
 ## Feature Flags
@@ -42,6 +43,8 @@ tcads-client/
   │     ├── logger/          # AdsLogger: TwinCAT system log (port 100)
   │     ├── license/         # AdsLicense: license server (port 30)
   │     ├── router/          # AdsRouter: AMS router status, ports, remotes (port 1)
+  │     ├── io/              # AdsIo: devices of the I/O configuration (port 300)
+  │     ├── ethercat_master/ # AdsEtherCatMaster: EtherCAT states and slaves (port 65535)
   │     └── system_service/  # AdsSystemService: host OS, files, processes (port 10000)
   ├── tasks/                 # Reader, writer, and the dispatchers that route frames
   ├── notification/          # AdsNotification, its channels, and guards that delete on drop
@@ -364,6 +367,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     for port in router.get_ports()? {
         println!("{} {:?} {}", port.port(), port.port_type(), port.name());
+    }
+
+    Ok(())
+}
+```
+
+### Looking at the I/O
+
+`AdsIo` lists the I/O devices of a target, and `AdsEtherCatMaster` shows the state of an EtherCAT
+master and its slaves.
+
+> Both were only tested in simulation, without real I/O hardware. State changes in particular have
+> never been seen working. Try them somewhere safe first.
+
+```rust
+use tcads_client::devices::blocking::{AdsEtherCatMaster, AdsIo};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let io = AdsIo::connect_local(None)?;
+
+    for device in io.get_devices()? {
+        println!("{} {}", device.net_id(), device.name());
+
+        // Fails for devices that are not EtherCAT masters.
+        if let Ok(master) = AdsEtherCatMaster::connect(device.net_id(), None) {
+            println!("{:?}, {} slaves", master.get_state()?, master.get_slave_count()?);
+        }
     }
 
     Ok(())

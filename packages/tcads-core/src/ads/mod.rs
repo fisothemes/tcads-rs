@@ -2,6 +2,7 @@ pub mod command;
 pub mod device_state;
 pub mod device_version;
 pub mod error;
+pub mod ethercat;
 pub mod file_attributes;
 pub mod file_flag;
 pub mod file_handle;
@@ -12,6 +13,7 @@ pub mod filetime;
 pub mod header;
 pub mod index_group;
 pub mod index_offset;
+pub mod io_device;
 pub mod license_online_info;
 pub mod log_entry;
 pub mod logger_message_type;
@@ -36,13 +38,17 @@ pub use command::AdsCommand;
 pub use device_state::{AdsState, DeviceState};
 pub use device_version::AdsDeviceVersion;
 pub use error::{
-    AdsCommandError, AdsDeviceVersionError, AdsError, AdsFileHandleError, AdsFileStatusError,
-    AdsHeaderError, AdsLicenseOnlineInfoError, AdsNotificationAttribError,
+    AdsCommandError, AdsDeviceVersionError, AdsError, AdsEtherCatError, AdsFileHandleError,
+    AdsFileStatusError, AdsHeaderError, AdsLicenseOnlineInfoError, AdsNotificationAttribError,
     AdsNotificationHandleError, AdsPortInfoError, AdsProductVersionError, AdsR0CpuLatencyError,
     AdsR0CpuSettingsError, AdsRemoteInfoError, AdsReturnCodeError, AdsRouterInfoError,
     AdsStateError, AdsStringError, AdsSymbolInfoError, AdsSymbolUploadInfoError,
     AdsSystemStateError, AdsTransModeError, AdsTypeInfoError, GuidParseError, LogEntryError,
     LogMessageTypeError, StateFlagError, SumError, WindowsFileTimeError,
+};
+pub use ethercat::{
+    AdsEtherCatFrameCounters, AdsEtherCatIdentity, AdsEtherCatLinkFlags, AdsEtherCatSlaveState,
+    AdsEtherCatState,
 };
 pub use file_attributes::AdsFileAttributes;
 pub use file_flag::AdsFileFlags;
@@ -54,6 +60,7 @@ pub use filetime::WindowsFileTime;
 pub use header::AdsHeader;
 pub use index_group::IndexGroup;
 pub use index_offset::IndexOffset;
+pub use io_device::AdsIoDevice;
 pub use license_online_info::{AdsLicenseOnlineInfo, AdsLicenseStatus};
 pub use log_entry::LogEntry;
 pub use logger_message_type::LogMessageType;

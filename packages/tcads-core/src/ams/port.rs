@@ -51,6 +51,11 @@ impl AmsPort {
     /// Port number of the AMS logger.
     pub const AMS_LOGGER: Self = Self(10502);
 
+    /// Port number of the TwinCAT I/O driver.
+    pub const IO: Self = Self(300);
+    /// Port number of an EtherCAT master, under the Net ID of its I/O device.
+    pub const ETHERCAT_MASTER: Self = Self(0xFFFF);
+
     /// Port number of the TwinCAT system service.
     pub const SYSTEM_SERVICE: Self = Self(10000);
 

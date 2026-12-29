@@ -198,6 +198,24 @@ impl IndexGroup {
     /// Read the AMS router's connections to other routers. (`3`)
     pub const ROUTER_REMOTES: Self = Self(3);
 
+    /// Read which devices are in the I/O configuration. Add the ID of a device to read its details. (`0x5000`)
+    pub const IO_DEVICES: Self = Self(0x5000);
+
+    /// Read the EtherCAT master's state, or request a new one. The index offset of a request is the
+    /// requested state. (`0x0003`)
+    pub const ETHERCAT_MASTER_STATE: Self = Self(0x0003);
+    /// Read the number of configured EtherCAT slaves. (`0x0006`)
+    pub const ETHERCAT_SLAVE_COUNT: Self = Self(0x0006);
+    /// Read the addresses of all configured EtherCAT slaves. (`0x0007`)
+    pub const ETHERCAT_SLAVE_ADDRESSES: Self = Self(0x0007);
+    /// Read the state of the EtherCAT slave whose address is the index offset, or of all slaves with
+    /// offset `0`. Write to request a new state. (`0x0009`)
+    pub const ETHERCAT_SLAVE_STATE: Self = Self(0x0009);
+    /// Read how many frames the EtherCAT master sent and lost. (`0x000C`)
+    pub const ETHERCAT_FRAME_COUNTERS: Self = Self(0x000C);
+    /// Read the identity of the EtherCAT slave whose address is the index offset. (`0x0011`)
+    pub const ETHERCAT_SLAVE_IDENTITY: Self = Self(0x0011);
+
     /// Creates a new index group instance.
     pub const fn new(index_group: u32) -> Self {
         Self(index_group)

@@ -98,6 +98,26 @@ impl IndexOffset {
     /// requests reading the number of remotes. (`2`)
     pub const ROUTER_REMOTES_COUNT: Self = Self(2);
 
+    /// Offset for [`IndexGroup::IO_DEVICES`](super::IndexGroup::IO_DEVICES)
+    /// requests reading the IDs of all devices. (`1`)
+    pub const IO_DEVICE_IDS: Self = Self(1);
+    /// Offset for [`IndexGroup::IO_DEVICES`](super::IndexGroup::IO_DEVICES)
+    /// requests reading the number of devices. (`2`)
+    pub const IO_DEVICE_COUNT: Self = Self(2);
+    /// Offset for [`IndexGroup::IO_DEVICES`](super::IndexGroup::IO_DEVICES)
+    /// requests with a device ID, reading the name of the device. (`1`)
+    pub const IO_DEVICE_NAME: Self = Self(1);
+    /// Offset for [`IndexGroup::IO_DEVICES`](super::IndexGroup::IO_DEVICES)
+    /// requests with a device ID, reading the Net ID of the device. (`5`)
+    pub const IO_DEVICE_NET_ID: Self = Self(5);
+    /// Offset for [`IndexGroup::IO_DEVICES`](super::IndexGroup::IO_DEVICES)
+    /// requests with a device ID, reading the type of the device. (`7`)
+    pub const IO_DEVICE_TYPE: Self = Self(7);
+
+    /// Offset for [`IndexGroup::ETHERCAT_MASTER_STATE`](super::IndexGroup::ETHERCAT_MASTER_STATE)
+    /// requests reading the current state. (`0x0100`)
+    pub const ETHERCAT_MASTER_CURRENT_STATE: Self = Self(0x0100);
+
     /// Create a new index offset instance.
     pub const fn new(index_offset: u32) -> Self {
         Self(index_offset)

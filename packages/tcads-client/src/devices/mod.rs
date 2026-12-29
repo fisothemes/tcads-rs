@@ -1,4 +1,6 @@
 pub mod ads_device;
+pub mod ethercat_master;
+pub mod io;
 pub mod license;
 pub mod logger;
 pub mod router;
@@ -8,6 +10,8 @@ pub mod system_service;
 #[cfg(feature = "blocking")]
 pub mod blocking {
     pub use super::ads_device::blocking::{AdsDevice, AdsDeviceExt, StateReceiver};
+    pub use super::ethercat_master::blocking::AdsEtherCatMaster;
+    pub use super::io::blocking::AdsIo;
     pub use super::license::blocking::AdsLicense;
     pub use super::logger::blocking::{AdsLogger, LogEntryReceiver};
     pub use super::router::blocking::AdsRouter;
@@ -23,6 +27,8 @@ pub mod blocking {
 #[cfg(feature = "tokio")]
 pub mod tokio {
     pub use super::ads_device::tokio::{AdsDevice, AdsDeviceExt, StateReceiver};
+    pub use super::ethercat_master::tokio::AdsEtherCatMaster;
+    pub use super::io::tokio::AdsIo;
     pub use super::license::tokio::AdsLicense;
     pub use super::logger::tokio::{AdsLogger, LogEntryReceiver};
     pub use super::router::tokio::AdsRouter;

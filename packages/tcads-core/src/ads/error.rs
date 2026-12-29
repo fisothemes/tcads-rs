@@ -85,6 +85,9 @@ pub enum AdsError {
     /// Invalid remote info format or content.
     #[error("Invalid remote info: {0}")]
     InvalidAdsRemoteInfo(#[from] AdsRemoteInfoError),
+    /// Invalid EtherCAT master data format or content.
+    #[error("Invalid EtherCAT data: {0}")]
+    InvalidAdsEtherCat(#[from] AdsEtherCatError),
     /// Invalid ADS data length format or content (not header or return code).
     #[error("Unexpected data length: expected {expected} bytes, got {got} bytes")]
     UnexpectedDataLength { expected: usize, got: usize },
@@ -314,4 +317,12 @@ pub enum AdsRemoteInfoError {
     UnexpectedLength { expected: usize, got: usize },
     #[error("Invalid port: {0}")]
     InvalidPort(#[from] AdsPortInfoError),
+}
+
+/// Error returned when parsing data of an EtherCAT master, such as
+/// [`AdsEtherCatSlaveState`](super::AdsEtherCatSlaveState), fails.
+#[derive(Debug, Clone, thiserror::Error, PartialEq, Eq)]
+pub enum AdsEtherCatError {
+    #[error("Unexpected length: expected {expected} bytes, got {got}")]
+    UnexpectedLength { expected: usize, got: usize },
 }
