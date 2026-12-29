@@ -88,8 +88,10 @@ impl fmt::Debug for SampleQueue {
 
 /// Turns what waits to be sent into as few frames as possible.
 ///
-/// TwinCAT's router drops messages without an error when too many arrive together, and what counts
-/// is their number, not their size. So the samples between two other frames are packed together.
+/// TwinCAT's router drops messages without an error when too many arrive together, so the samples
+/// between two other frames are packed together. In tests against a local router, it held about 400
+/// messages and delivered about 64 every millisecond, small or large. It also dropped some when they
+/// were 100 MB in total.
 pub(crate) fn to_frames(outgoing: impl IntoIterator<Item = Outgoing>) -> Vec<AmsFrame> {
     let mut frames = Vec::new();
     let mut samples = Vec::new();

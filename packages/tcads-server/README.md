@@ -249,8 +249,9 @@ Four things to know:
   `Notifier::set_limit` changes how many are held.
 - `Ok` from `notify` means that the sample is queued, not that it arrived. TwinCAT's router drops
   messages without an error when too many wait to be delivered. In tests against a local router,
-  that took a call every 20 µs or faster, but a very busy CPU can make it happen sooner. For data
-  that fast, collect the samples and send a `NotificationBatch` every millisecond or slower.
+  that took a call every 20 µs or faster, or a burst of 100 MB. A very busy CPU can make it happen
+  sooner. For fast data, collect the samples and send a `NotificationBatch` every millisecond or
+  slower.
 
 ### Sum commands
 
@@ -431,6 +432,7 @@ An `AdsDevice` has one connection to the router and two threads (Tokio: two task
   |----------------------------------------------------------|--------------------------------|
   | Ends a subscription                                      | `Ok`, and you are told         |
   | Ends a subscription of another client, or an unknown one | `AdsErrDeviceNotifyHndInvalid` |
+  | Any other request, while 10,000 are without an answer    | `AdsErrDeviceBusy`             |
   | Does not parse, or carries an error or the response flag | `AdsErrDeviceInvalidParm`      |
   | A sum read whose answer would not fit in a frame         | `AdsErrDeviceInvalidSize`      |
   | An unknown command                                       | `AdsErrDeviceSrvNotSupp`       |

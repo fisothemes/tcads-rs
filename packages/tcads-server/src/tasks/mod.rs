@@ -22,6 +22,7 @@
 //!   [`AdsRequest::NotificationClosed`]. A sum delete gets one result per handle.
 //! - `AdsErrDeviceNotifyHndInvalid` for a request to end a subscription that does not exist or
 //!   belongs to another client.
+//! - `AdsErrDeviceBusy` for any other request while 10,000 requests are without an answer.
 //! - `AdsErrDeviceSrvNotSupp` for a command the server does not handle yet.
 //! - `AdsErrDeviceInvalidSize` for a sum read whose answer would not fit in one frame.
 //! - `AdsErrDeviceInvalidParm` for a request whose body does not parse, a request sent with

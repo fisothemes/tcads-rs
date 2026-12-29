@@ -127,9 +127,10 @@ impl Notifier {
     ///
     /// Samples for the same client that are still waiting to be sent are merged into one message,
     /// so normal use stays well below that. In tests against a local router, samples got lost with
-    /// a call every 20 µs or faster, and none did with a call every 50 µs. A PC with a very busy
-    /// CPU can lose samples sooner. For data that fast, collect the samples and send a
-    /// [`NotificationBatch`](super::NotificationBatch) every millisecond or slower.
+    /// a call every 20 µs or faster, and none did with a call every 50 µs. Some also got lost in a
+    /// burst of 100 MB. A PC with a very busy CPU can lose samples sooner. For fast data, collect
+    /// the samples and send a [`NotificationBatch`](super::NotificationBatch) every millisecond or
+    /// slower.
     ///
     /// # Errors
     ///

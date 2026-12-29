@@ -90,6 +90,13 @@ fn dispatch_ads(
         return Ok(());
     }
 
+    // Ending a subscription is always possible. It gives the server less to do.
+    let is_delete = header.command_id() == AdsCommand::AdsDeleteDeviceNotification;
+    if registry.is_busy() && !is_delete {
+        reject(&header, AdsReturnCode::AdsErrDeviceBusy, registry);
+        return Ok(());
+    }
+
     match to_request(frame, &header, registry) {
         Ok(request) => deliver(request)?,
         Err(code) => reject(&header, code, registry),

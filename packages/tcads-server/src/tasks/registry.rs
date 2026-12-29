@@ -14,6 +14,9 @@ use tcads_core::{
     WindowsFileTime,
 };
 
+/// The most requests that can be without an answer at once.
+const MAX_PENDING: usize = 10_000;
+
 /// Tracks the unanswered requests and open subscriptions of one connection, and queues every
 /// frame the server sends.
 ///
@@ -132,6 +135,11 @@ impl Registry {
             inner.pending.insert(id, request);
         }
         id
+    }
+
+    /// Whether so many requests are without an answer that the server refuses new ones.
+    pub(crate) fn is_busy(&self) -> bool {
+        self.lock().pending.len() >= MAX_PENDING
     }
 
     /// Whether a request still needs an answer.
