@@ -220,8 +220,8 @@ If your transport has separate halves for reading and writing, give them to `Ams
   first, so compare the invoke ID.
 - **Close the connection after a read timeout**, because a part of a frame may be lost. The async `AmsReader`
   doesn't have this problem: the next `read_frame` carries on with the same frame.
-- **A connection can end in the middle of a frame.** `incoming` then ends without an error, as if the
-  connection was closed normally.
+- **A connection can end in the middle of a frame.** You then get an `UnexpectedEof` error. `incoming` only
+  ends without an error if the last frame was complete.
 - **Frames can have up to 64 MiB of data.** Reading a larger one gives an error.
 - **Turn off Nagle's algorithm** with `set_nodelay(true)` if you give your own `TcpStream` to
   `AmsStream::new`. It delays small frames. `connect` does this for you.

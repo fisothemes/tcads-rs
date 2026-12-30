@@ -53,7 +53,20 @@ impl<R: Read> AmsReader<R> {
         Ok(AmsFrame::from_parts(header, payload))
     }
 
+    /// Reads the next frame, or returns [`None`] if the connection was closed after the last one.
+    fn next_frame(&mut self) -> Option<io::Result<AmsFrame>> {
+        match self.reader.fill_buf() {
+            Ok([]) => None,
+            Ok(_) => Some(self.read_frame()),
+            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => None,
+            Err(e) => Some(Err(e)),
+        }
+    }
+
     /// Returns an iterator over incoming frames.
+    ///
+    /// It ends when the connection is closed. If that happens in the middle of a frame, it returns
+    /// an [`UnexpectedEof`](io::ErrorKind::UnexpectedEof) error first.
     ///
     /// This is analogous to [`TcpListener::incoming()`](std::net::TcpListener::incoming), but for AMS frames.
     ///
@@ -175,12 +188,7 @@ impl<R: Read> Iterator for AmsIncoming<R> {
     type Item = io::Result<AmsFrame>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        match self.reader.read_frame() {
-            Ok(frame) => Some(Ok(frame)),
-            // EOF is expected when the connection is closed
-            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => None,
-            Err(e) => Some(Err(e)),
-        }
+        self.reader.next_frame()
     }
 }
 
@@ -193,11 +201,7 @@ impl<'a, R: Read> Iterator for AmsIncomingMut<'a, R> {
     type Item = io::Result<AmsFrame>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        match self.reader.read_frame() {
-            Ok(frame) => Some(Ok(frame)),
-            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => None,
-            Err(e) => Some(Err(e)),
-        }
+        self.reader.next_frame()
     }
 }
 
@@ -245,6 +249,28 @@ mod tests {
         assert_eq!(f2.payload(), &[0xBB, 0xCC]);
 
         assert!(iter.next().is_none(), "Iterator should end on EOF");
+    }
+
+    #[test]
+    fn incoming_returns_an_error_for_a_part_of_a_frame() {
+        let frame = AmsFrame::new(AmsCommand::AdsCommand, [1, 2, 3, 4]).to_vec();
+
+        // Cut in the header, right after it, and in the data.
+        for length in [1, 5, 6, 9] {
+            let data = [&frame[..], &frame[..length]].concat();
+            let mut reader = AmsReader::new(Cursor::new(data));
+
+            let results: Vec<_> = reader.incoming_mut().collect();
+            assert_eq!(results.len(), 2, "cut after {length} bytes");
+            assert!(results[0].is_ok());
+            let error = results[1].as_ref().unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+        }
+    }
+
+    #[test]
+    fn incoming_is_empty_for_a_closed_connection() {
+        assert!(AmsReader::new(io::empty()).incoming().next().is_none());
     }
 
     #[test]
