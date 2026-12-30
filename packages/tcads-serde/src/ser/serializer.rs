@@ -2,10 +2,11 @@ use super::access::{
     AdsArraySerializer, AdsMapSerializer, AdsRpcFieldSerializer, AdsStructSerializer,
     AdsTupleSerializer, unsupported_serialize_methods,
 };
-use crate::Number;
 use crate::TypeProvider;
 use crate::resolvers::{ResolvedField, resolve_alias, resolve_number_type};
 use crate::validators::{validate_exact_size, validate_type_category, validate_type_id};
+use crate::value::number::convert::lossy;
+use crate::{Float, Number};
 use serde::Serialize;
 use serde::ser::{Impossible, Serializer};
 use std::rc::Rc;
@@ -137,6 +138,22 @@ impl<'ser, P: TypeProvider> AdsSerializer<'ser, P> {
         Ok(())
     }
 
+    /// Converts a number to a `REAL`. An `f64` is rounded, because a `REAL` can't hold most decimal
+    /// numbers exactly, such as `0.1`. Whole numbers must still fit exactly.
+    fn to_real(number: Number) -> Result<f32, crate::Error> {
+        let Number::Float(Float::LReal(n)) = number else {
+            return f32::try_from(number);
+        };
+
+        let rounded = n as f32;
+        if rounded.is_infinite() && n.is_finite() {
+            return Err(lossy(n, "f32"));
+        }
+        Ok(rounded)
+    }
+
+    /// Writes a number in the type that the PLC stores it in. The value must stay the same, except
+    /// for an `f64` in a `REAL`, see [`to_real`](Self::to_real).
     fn write_number(self, number: impl Into<Number>) -> Result<(), crate::Error> {
         let ptr_size = self.provider.get_platform_ptr_size();
         let type_info = resolve_alias(self.type_info, self.provider, ptr_size)?;
@@ -164,7 +181,7 @@ impl<'ser, P: TypeProvider> AdsSerializer<'ser, P> {
                 Self::write_bytes(self.output, u64::try_from(number)?.to_le_bytes())
             }
             AdsTypeId::Real32 => {
-                Self::write_bytes(self.output, f32::try_from(number)?.to_le_bytes())
+                Self::write_bytes(self.output, Self::to_real(number)?.to_le_bytes())
             }
             AdsTypeId::Real64 => {
                 Self::write_bytes(self.output, f64::try_from(number)?.to_le_bytes())
@@ -561,8 +578,8 @@ impl<'ser, P: TypeProvider> Serializer for AdsRpcSerializer<'ser, P> {
     fn serialize_unit(self) -> Result<Self::Ok, Self::Error> {
         if !self.fields.is_empty() {
             return Err(crate::Error::ShapeMismatch {
-                expected: self.fields.len(),
-                got: 0,
+                expected: 0,
+                got: self.fields.len(),
             });
         }
         Ok(())
@@ -584,8 +601,8 @@ impl<'ser, P: TypeProvider> Serializer for AdsRpcSerializer<'ser, P> {
             && self.fields.len() != len
         {
             return Err(crate::Error::ShapeMismatch {
-                expected: self.fields.len(),
-                got: len,
+                expected: len,
+                got: self.fields.len(),
             });
         }
         Ok(AdsRpcFieldSerializer::new(
@@ -598,8 +615,8 @@ impl<'ser, P: TypeProvider> Serializer for AdsRpcSerializer<'ser, P> {
     fn serialize_tuple(self, len: usize) -> Result<Self::SerializeTuple, Self::Error> {
         if self.fields.len() != len {
             return Err(crate::Error::ShapeMismatch {
-                expected: self.fields.len(),
-                got: len,
+                expected: len,
+                got: self.fields.len(),
             });
         }
         Ok(AdsRpcFieldSerializer::new(
@@ -624,8 +641,8 @@ impl<'ser, P: TypeProvider> Serializer for AdsRpcSerializer<'ser, P> {
     ) -> Result<Self::SerializeStruct, Self::Error> {
         if self.fields.len() != len {
             return Err(crate::Error::ShapeMismatch {
-                expected: self.fields.len(),
-                got: len,
+                expected: len,
+                got: self.fields.len(),
             });
         }
         Ok(AdsRpcFieldSerializer::new(
@@ -639,5 +656,185 @@ impl<'ser, P: TypeProvider> Serializer for AdsRpcSerializer<'ser, P> {
         Self::not_supported =>
         bool i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 char str bytes none some
         unit_struct unit_variant newtype_variant tuple_variant map struct_variant
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::resolvers::ResolvedField;
+    use crate::{AdsTypeCache, Error, Value, from_bytes, from_rpc_fields, to_rpc_fields, to_vec};
+    use serde::Serialize;
+    use std::rc::Rc;
+    use tcads_core::{AdsTypeId, AdsTypeInfo};
+
+    /// Describes a number type, the way the PLC does.
+    fn number_type(name: &str, type_id: AdsTypeId, size: u32) -> AdsTypeInfo {
+        let mut entry = vec![0u8; 42];
+        entry[4..8].copy_from_slice(&1u32.to_le_bytes()); // Version
+        entry[16..20].copy_from_slice(&size.to_le_bytes());
+        entry[24..28].copy_from_slice(&type_id.to_bytes());
+        entry[28..32].copy_from_slice(&1u32.to_le_bytes()); // Flags: data type
+        entry[32..34].copy_from_slice(&(name.len() as u16).to_le_bytes());
+        entry.extend_from_slice(name.as_bytes());
+        entry.extend_from_slice(&[0; 3]); // Ends of the name, type name and comment
+
+        let length = entry.len() as u32;
+        entry[..4].copy_from_slice(&length.to_le_bytes());
+        AdsTypeInfo::try_from_slice(&entry).unwrap().0
+    }
+
+    fn write_real(value: impl Serialize) -> crate::Result<f32> {
+        let real = number_type("REAL", AdsTypeId::Real32, 4);
+        let bytes = to_vec(value, &real, &AdsTypeCache::new(8))?;
+        Ok(f32::from_le_bytes(bytes.try_into().unwrap()))
+    }
+
+    #[test]
+    fn f64_is_rounded_to_real() {
+        assert_eq!(write_real(0.1f64).unwrap(), 0.1f32);
+        assert_eq!(write_real(-65.3f64).unwrap(), -65.3f32);
+        assert_eq!(write_real(0.5f64).unwrap(), 0.5f32);
+        assert_eq!(write_real(Value::from(0.1f64)).unwrap(), 0.1f32);
+    }
+
+    #[test]
+    fn f64_too_large_for_real_is_an_error() {
+        for value in [1e300f64, -1e300, f64::MAX] {
+            assert!(matches!(
+                write_real(value),
+                Err(Error::LossyConversion { .. })
+            ));
+        }
+        assert_eq!(write_real(f32::MAX as f64).unwrap(), f32::MAX);
+    }
+
+    #[test]
+    fn infinity_and_nan_are_kept_in_real() {
+        assert_eq!(write_real(f64::INFINITY).unwrap(), f32::INFINITY);
+        assert_eq!(write_real(f64::NEG_INFINITY).unwrap(), f32::NEG_INFINITY);
+        assert!(write_real(f64::NAN).unwrap().is_nan());
+    }
+
+    #[test]
+    fn integers_must_fit_exactly_in_real() {
+        assert_eq!(write_real(1u32).unwrap(), 1.0);
+        assert_eq!(write_real(16_777_216u32).unwrap(), 16_777_216.0);
+        assert!(matches!(
+            write_real(16_777_217u32),
+            Err(Error::LossyConversion { .. })
+        ));
+    }
+
+    #[test]
+    fn floats_must_fit_exactly_in_integers() {
+        let dint = number_type("DINT", AdsTypeId::Int32, 4);
+        let types = AdsTypeCache::new(8);
+        assert_eq!(to_vec(1.0f64, &dint, &types).unwrap(), 1i32.to_le_bytes());
+        assert!(matches!(
+            to_vec(1.5f64, &dint, &types),
+            Err(Error::LossyConversion { .. })
+        ));
+    }
+
+    /// Otherwise reading a struct and writing it back could change a value.
+    #[test]
+    fn reading_lreal_as_f32_is_not_rounded() {
+        let lreal = number_type("LREAL", AdsTypeId::Real64, 8);
+        let types = AdsTypeCache::new(8);
+        assert!(matches!(
+            from_bytes::<f32, _>(&0.1f64.to_le_bytes(), &lreal, &types),
+            Err(Error::LossyConversion { .. })
+        ));
+        assert_eq!(
+            from_bytes::<f32, _>(&0.5f64.to_le_bytes(), &lreal, &types).unwrap(),
+            0.5
+        );
+    }
+
+    /// The error names the Rust count first, and the PLC count second.
+    #[test]
+    fn wrong_number_of_rpc_values_is_reported_the_right_way_round() {
+        let dint = number_type("DINT", AdsTypeId::Int32, 4);
+        let types = AdsTypeCache::new(8);
+        let fields: Rc<[_]> = [0, 4]
+            .map(|offset| ResolvedField::new(offset, 4, &dint))
+            .into();
+        let write = |value: &dyn Fn(&mut [u8]) -> crate::Result<()>| value(&mut [0; 8]);
+
+        #[derive(Serialize)]
+        struct Three(i32, i32, i32);
+        #[derive(Serialize)]
+        struct Named {
+            only: i32,
+        }
+
+        for (result, rust_count) in [
+            (
+                write(&|b| to_rpc_fields((1, 2, 3), b, fields.clone(), &types)),
+                3,
+            ),
+            (
+                write(&|b| to_rpc_fields(vec![1; 5], b, fields.clone(), &types)),
+                5,
+            ),
+            (
+                write(&|b| to_rpc_fields(Three(1, 2, 3), b, fields.clone(), &types)),
+                3,
+            ),
+            (
+                write(&|b| to_rpc_fields(Named { only: 1 }, b, fields.clone(), &types)),
+                1,
+            ),
+            (write(&|b| to_rpc_fields((), b, fields.clone(), &types)), 0),
+            (
+                from_rpc_fields::<(i32, i32, i32), _>(&[0; 8], fields.clone(), &types).map(drop),
+                3,
+            ),
+            (from_rpc_fields::<(), _>(&[0; 8], fields.clone(), &types), 0),
+        ] {
+            assert_shape(result, rust_count, 2);
+        }
+    }
+
+    /// Serializes as a list without a known length.
+    struct Unsized(usize);
+
+    impl Serialize for Unsized {
+        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            use serde::ser::SerializeSeq;
+            let mut seq = serializer.serialize_seq(None)?;
+            for _ in 0..self.0 {
+                seq.serialize_element(&1u8)?;
+            }
+            seq.end()
+        }
+    }
+
+    #[test]
+    fn wrong_array_length_is_reported_the_right_way_round() {
+        // ARRAY [0..7] OF BYTE
+        let entry = [
+            96, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 17, 0, 0, 0,
+            129, 0, 0, 0, 20, 0, 4, 0, 0, 0, 1, 0, 0, 0, 65, 82, 82, 65, 89, 32, 91, 48, 46, 46,
+            55, 93, 32, 79, 70, 32, 66, 89, 84, 69, 0, 66, 89, 84, 69, 0, 0, 0, 0, 0, 0, 8, 0, 0,
+            0, 133, 93, 86, 254, 123, 146, 8, 45, 16, 67, 18, 79, 95, 146, 30, 53, 0, 0, 0,
+        ];
+        let array = AdsTypeInfo::try_from_slice(&entry).unwrap().0;
+        let mut types = AdsTypeCache::new(8);
+        types.insert(number_type("BYTE", AdsTypeId::UInt8, 1));
+
+        assert_eq!(to_vec(Unsized(8), &array, &types).unwrap(), [1; 8]);
+        assert_shape(to_vec(Unsized(5), &array, &types).map(drop), 5, 8);
+        assert_shape(to_vec(Unsized(9), &array, &types).map(drop), 9, 8);
+        assert_shape(to_vec(vec![1u8; 5], &array, &types).map(drop), 5, 8);
+    }
+
+    fn assert_shape(result: crate::Result<()>, rust_count: usize, plc_count: usize) {
+        match result {
+            Err(Error::ShapeMismatch { expected, got }) => {
+                assert_eq!((expected, got), (rust_count, plc_count));
+            }
+            other => panic!("expected ShapeMismatch, got {other:?}"),
+        }
     }
 }
