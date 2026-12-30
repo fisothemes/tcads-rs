@@ -2,11 +2,11 @@
 //! Run with: `cargo run --bin 25_system_service_remote_process`
 //!
 //! This example uses the System Service (Port 10000) to print the time of the target and to start `cmd.exe`.
-//! The command writes the file `tcads_process_test.txt` to `C:\TwinCAT\3.1\Boot`. The file stays there.
+//! The command writes the file `tcads_process_test.txt` to `C:\Windows\Temp`. The file stays there.
 //!
 //! ## PREREQUISITE
 //!
-//! TwinCAT must be running on this computer, in either Config or Run mode. The folder must exist.
+//! TwinCAT must be running on this computer, in either Config or Run mode. It must be a Windows computer.
 
 use std::time::Duration;
 use tcads::client::Result;
@@ -24,7 +24,7 @@ fn main() -> Result<()> {
     println!("Spawning background process on target host OS...");
     device.start_process_on_host(
         r#"C:\Windows\System32\cmd.exe"#,
-        r#"C:\TwinCAT\3.1\Boot"#,
+        r#"C:\Windows\Temp"#,
         r#"/C echo Process started by tcads-rs > tcads_process_test.txt"#,
         true, // hidden process
     )?;

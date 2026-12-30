@@ -2,11 +2,12 @@
 //! Run with: `cargo run --bin 24_system_service_file_io`
 //!
 //! This example uses the System Service (Port 10000) to create the file `tcads_example_test.txt` in
-//! `C:\TwinCAT\3.1\Boot`. It writes to the file, reads it back, prints its size, and deletes it again.
+//! the boot folder of TwinCAT. It writes to the file, reads it back, prints its size, and deletes it
+//! again.
 //!
 //! ## PREREQUISITE
 //!
-//! TwinCAT must be running on this computer, in either Config or Run mode. The folder must exist.
+//! TwinCAT must be running on this computer, in either Config or Run mode.
 
 use std::time::Duration;
 use tcads::client::devices::blocking::AdsSystemService;
@@ -18,12 +19,14 @@ fn main() -> Result<()> {
     println!("Connecting to local System Service (Port 10000)...");
     let device = AdsSystemService::connect_local(Duration::from_secs(5))?;
 
-    let test_path = r#"C:\TwinCAT\3.1\Boot\tcads_example_test.txt"#;
+    // `BootPath` is the boot folder, wherever TwinCAT is installed. Use `Generic` for a full path.
+    let path_type = AdsFilePathType::BootPath;
+    let test_path = "tcads_example_test.txt";
 
     // 1. Open a new file for writing
     println!("1. Creating remote file: {}", test_path);
     let flags = AdsFileFlags::APPEND | AdsFileFlags::PLUS; // Append to existing file, create if not exists
-    let handle = device.open_file(test_path, AdsFilePathType::Generic, flags)?;
+    let handle = device.open_file(test_path, path_type, flags)?;
 
     // 2. Write data to the remote file
     let message = b"Hello from tcads-rs System Service client!";
@@ -48,13 +51,13 @@ fn main() -> Result<()> {
 
     // 6. Inspect file status and attributes
     println!("6. Reading file status metadata...");
-    let status = device.get_file_status(test_path, AdsFilePathType::Generic)?;
+    let status = device.get_file_status(test_path, path_type)?;
     println!("   File Size: {} bytes", status.size());
     println!("   Attributes: {:#X}", status.attributes());
 
     // 7. Delete the test file
     println!("7. Cleaning up remote test file...");
-    device.delete_file(test_path, AdsFilePathType::Generic)?;
+    device.delete_file(test_path, path_type)?;
     println!("   File deleted successfully.");
 
     Ok(())
