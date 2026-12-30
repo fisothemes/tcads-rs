@@ -15,11 +15,10 @@ servers. The [ADS specification][specification] lists the other ports.
 ```toml
 [dependencies]
 tcads-server = "0.2.0-alpha.2"
-tcads-core = "0.2.0-alpha.2"
 ```
 
-`tcads-core` has the types that both clients and servers use, such as `IndexGroup`. Both crates are also
-part of [`tcads`](https://docs.rs/tcads), as `tcads::server` and `tcads::core`.
+The types from [`tcads-core`](https://docs.rs/tcads-core), such as `IndexGroup`, are included as
+`tcads_server::core`. This crate is also part of [`tcads`](https://docs.rs/tcads), as `tcads::server`.
 
 | Feature    | Default | Adds                                                 |
 |------------|---------|------------------------------------------------------|
@@ -32,7 +31,7 @@ This server has a counter that clients can read and write:
 
 ```rust,no_run
 use std::time::Duration;
-use tcads_core::{AdsReturnCode, IndexGroup};
+use tcads_server::core::{AdsReturnCode, IndexGroup};
 use tcads_server::devices::blocking::AdsDevice;
 use tcads_server::tasks::AdsRequest;
 
@@ -93,7 +92,7 @@ Clients can ask any ADS device for its name, version and state, and ask it to ch
 
 ```rust,no_run
 use std::time::Duration;
-use tcads_core::{AdsDeviceVersion, AdsReturnCode, AdsState};
+use tcads_server::core::{AdsDeviceVersion, AdsReturnCode, AdsState};
 use tcads_server::devices::blocking::AdsDevice;
 use tcads_server::tasks::AdsRequest;
 
@@ -205,7 +204,7 @@ item. One item can fail while the others succeed:
 
 ```rust,no_run
 use std::time::Duration;
-use tcads_core::{AdsReturnCode, IndexOffset};
+use tcads_server::core::{AdsReturnCode, IndexOffset};
 use tcads_server::devices::blocking::AdsDevice;
 use tcads_server::tasks::AdsRequest;
 
@@ -253,7 +252,7 @@ another thread to answer it there:
 use std::fs;
 use std::thread;
 use std::time::Duration;
-use tcads_core::AdsReturnCode;
+use tcads_server::core::AdsReturnCode;
 use tcads_server::devices::blocking::AdsDevice;
 use tcads_server::tasks::AdsRequest;
 
@@ -282,7 +281,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 use std::io;
 use std::thread;
 use std::time::Duration;
-use tcads_core::AdsState;
+use tcads_server::core::AdsState;
 use tcads_server::devices::blocking::AdsDevice;
 use tcads_server::tasks::AdsRequest;
 
@@ -315,7 +314,7 @@ With the `tokio` feature, `bind`, `recv` and `join` are async. `ok`, `err` and `
 
 ```rust,no_run
 use std::time::Duration;
-use tcads_core::AdsState;
+use tcads_server::core::AdsState;
 use tcads_server::devices::tokio::AdsDevice;
 use tcads_server::tasks::AdsRequest;
 
