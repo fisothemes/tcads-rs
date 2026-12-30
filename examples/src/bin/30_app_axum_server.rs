@@ -209,7 +209,7 @@ impl From<SerdeError> for AppError {
             ),
             SerdeError::ShapeMismatch { expected, got } => Self::new(
                 StatusCode::UNPROCESSABLE_ENTITY,
-                format!("expected {expected} fields, got {got}"),
+                format!("expected {got} values, got {expected}"),
             ),
             other => Self::new(StatusCode::UNPROCESSABLE_ENTITY, other.to_string()),
         }
