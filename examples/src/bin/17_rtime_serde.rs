@@ -7,7 +7,7 @@
 //!
 //! Because the high-level `read_value` and `write_value` wrappers are not yet used here,
 //! this example shows the raw pipeline: fetching type metadata, explicitly invoking
-//! `tcads_serde::to_vec`, writing the bytes, and reading them back for deserialization.
+//! `tcads_serde::to_bytes`, writing the bytes, and reading them back for deserialization.
 //!
 //! ## PREREQUISITE
 //!
@@ -74,8 +74,12 @@ fn main() -> Result<()> {
     };
 
     // 5. Serialize the Rust struct into PLC bytes.
+    // `FB_Recipe` is a function block, so it also stores pointers that the PLC needs. Reading the
+    // current bytes first and serializing into them keeps those pointers. `to_vec` would replace
+    // them with zeros.
     println!("Serializing Recipe to PLC byte layout...");
-    let write_buf = tcads::serde::to_vec(&recipe, type_info, &provider)?;
+    let mut write_buf = device.read_bytes_by_info(&sym_info)?;
+    tcads::serde::to_bytes(&recipe, &mut write_buf, type_info, &provider)?;
 
     // 6. Write the payload to the PLC.
     println!("Writing Recipe to '{}'...", symbol_name);
