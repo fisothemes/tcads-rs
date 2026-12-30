@@ -3,6 +3,23 @@
 All crates in this repository have the same version. Until version 1.0, each release can have breaking
 changes.
 
+## Unreleased
+
+### Breaking changes
+
+**`tcads-serde`**
+
+- A map, such as JSON or a `Value`, has to name every field of a struct or function block. Otherwise you get
+  the new `Error::MissingField`. Before, the missing fields of a struct were overwritten with zeros without
+  an error. A union still needs only one field.
+
+### Fixes
+
+- `LTIME` can be read and written on 32-bit PLCs.
+- `find_files` works on Beckhoff RT Linux and TwinCAT/BSD. On Windows CE, it searches in the right folder.
+- `get_os_version` works on user mode runtimes, Beckhoff RT Linux and TwinCAT/BSD.
+- Reading many variables for the first time at once no longer makes the PLC run out of memory.
+
 ## 0.3.0-alpha.1
 
 `tcads-server` now has notifications, sum commands and a Tokio version, and `tcads-client` has eight new
