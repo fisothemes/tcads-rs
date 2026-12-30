@@ -593,8 +593,8 @@ impl<'de, P: TypeProvider> Deserializer<'de> for AdsRpcDeserializer<'de, P> {
     {
         if !self.fields.is_empty() {
             return Err(crate::Error::ShapeMismatch {
-                expected: self.fields.len(),
-                got: 0,
+                expected: 0,
+                got: self.fields.len(),
             });
         }
         visitor.visit_unit()
@@ -617,8 +617,8 @@ impl<'de, P: TypeProvider> Deserializer<'de> for AdsRpcDeserializer<'de, P> {
     {
         if self.fields.len() != len {
             return Err(crate::Error::ShapeMismatch {
-                expected: self.fields.len(),
-                got: len,
+                expected: len,
+                got: self.fields.len(),
             });
         }
         visitor.visit_seq(AdsRpcFieldAccess::new(

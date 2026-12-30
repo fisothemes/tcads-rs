@@ -6,6 +6,7 @@ use tcads_core::ads::{AdsSymbolInfoError, AdsTypeInfoError};
 pub enum Error {
     #[error("Type mismatch: expected {expected}")]
     TypeMismatch { expected: String },
+    /// The Rust type has `expected` fields or elements, but the PLC has `got`.
     #[error(
         "Shape mismatch: Rust struct expected {expected} fields, but PLC type has {got} fields"
     )]

@@ -100,8 +100,8 @@ impl<'ser, P: TypeProvider> AdsArraySerializer<'ser, P> {
     {
         if self.index >= self.count {
             return Err(crate::Error::ShapeMismatch {
-                expected: self.count,
-                got: self.index + 1,
+                expected: self.index + 1,
+                got: self.count,
             });
         }
 
@@ -135,8 +135,8 @@ impl<'ser, P: TypeProvider> AdsArraySerializer<'ser, P> {
     fn finish(self) -> Result<(), crate::Error> {
         if self.index != self.count {
             return Err(crate::Error::ShapeMismatch {
-                expected: self.count,
-                got: self.index,
+                expected: self.index,
+                got: self.count,
             });
         }
         Ok(())
