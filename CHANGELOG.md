@@ -3,7 +3,7 @@
 All crates in this repository have the same version. Until version 1.0, each release can have breaking
 changes.
 
-## 0.3.0-alpha.1 (unreleased)
+## 0.3.0-alpha.1
 
 `tcads-server` now has notifications, sum commands and a Tokio version, and `tcads-client` has eight new
 clients. All READMEs and guides are rewritten.
