@@ -126,9 +126,9 @@ impl AmsStream<TcpStream> {
     /// # Example
     ///
     /// ```no_run
-    /// use tcads_io::blocking::AmsStream;
+    /// use tcads_io::blocking::TcpAmsStream;
     ///
-    /// let stream = AmsStream::connect("127.0.0.1:48898").unwrap();
+    /// let stream = TcpAmsStream::connect("127.0.0.1:48898").unwrap();
     /// ```
     pub fn connect<A: std::net::ToSocketAddrs>(addr: A) -> io::Result<Self> {
         let stream = TcpStream::connect(addr)?;

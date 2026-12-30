@@ -202,11 +202,11 @@ impl AmsStream<TcpStream> {
     /// # Example
     ///
     /// ```no_run
-    /// use tcads_io::tokio::AmsStream;
+    /// use tcads_io::tokio::TcpAmsStream;
     ///
     /// # #[tokio::main(flavor = "current_thread")]
     /// # async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    /// let stream = AmsStream::connect("127.0.0.1:851").await.unwrap();
+    /// let stream = TcpAmsStream::connect("127.0.0.1:48898").await.unwrap();
     /// # Ok(())
     /// # }
     /// ```
