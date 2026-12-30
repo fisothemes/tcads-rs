@@ -313,3 +313,155 @@ impl SharedSymbolCache {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::test_types::{dint, structure};
+    use super::*;
+    use crate::Error;
+
+    const HANDLE: SymbolHandle = SymbolHandle::new(1);
+    const OTHER_HANDLE: SymbolHandle = SymbolHandle::new(2);
+
+    fn cache() -> SymbolCache {
+        let cache = SymbolCache::new(8);
+        cache.insert_types([dint()]).unwrap();
+        cache
+    }
+
+    fn entry(cache: &SymbolCache) -> SymbolEntry {
+        cache.resolve_entry("DINT", 4).unwrap()
+    }
+
+    fn handle(cache: &SymbolCache, path: &str) -> Option<SymbolHandle> {
+        cache.get(path).unwrap().unwrap().read().unwrap().handle()
+    }
+
+    #[test]
+    fn paths_ignore_case() {
+        let cache = cache();
+        cache.store("MAIN.nCount", entry(&cache)).unwrap();
+
+        assert!(cache.set_handle("main.NCOUNT", HANDLE).unwrap());
+        assert_eq!(handle(&cache, "Main.ncount"), Some(HANDLE));
+        assert!(cache.remove("MAIN.NCOUNT").unwrap().is_some());
+        assert!(cache.get("MAIN.nCount").unwrap().is_none());
+    }
+
+    #[test]
+    fn insert_replaces_an_entry() {
+        let cache = cache();
+        let with = |handle| entry(&cache).with_handle(handle);
+        assert!(cache.insert("a".into(), with(HANDLE)).unwrap().is_none());
+
+        let previous = cache.insert("A".into(), with(OTHER_HANDLE)).unwrap();
+        assert_eq!(previous.unwrap().read().unwrap().handle(), Some(HANDLE));
+        assert_eq!(handle(&cache, "a"), Some(OTHER_HANDLE));
+    }
+
+    #[test]
+    fn store_never_replaces_a_handle() {
+        let cache = cache();
+        let first = cache.store("a", entry(&cache)).unwrap();
+
+        // The first entry takes over a handle if it has none, and then keeps it.
+        for new in [HANDLE, OTHER_HANDLE] {
+            let stored = cache.store("a", entry(&cache).with_handle(new)).unwrap();
+            assert!(Arc::ptr_eq(&first, &stored));
+            assert_eq!(handle(&cache, "a"), Some(HANDLE));
+        }
+    }
+
+    #[test]
+    fn set_handle_needs_an_entry() {
+        assert!(!cache().set_handle("unknown", HANDLE).unwrap());
+    }
+
+    #[test]
+    fn method_handles_belong_to_one_symbol() {
+        let mut first = entry(&cache());
+        first.set_method_handle("Reset", HANDLE);
+        assert_eq!(first.method_handle("Reset"), Some(HANDLE));
+        assert_eq!(first.method_handle("Start"), None);
+        assert_eq!(entry(&cache()).method_handle("Reset"), None);
+    }
+
+    #[test]
+    fn missing_types_are_found_level_by_level() {
+        let cache = SymbolCache::new(8);
+        assert_eq!(cache.missing_types("ST_Outer").unwrap(), ["ST_Outer"]);
+
+        let outer = structure("ST_Outer", 4, &[("inner", "ST_Inner", 0)]);
+        cache.insert_types([outer]).unwrap();
+        assert_eq!(cache.missing_types("ST_Outer").unwrap(), ["ST_Inner"]);
+
+        let inner = structure("ST_Inner", 4, &[("value", "DINT", 0)]);
+        cache.insert_types([inner, dint()]).unwrap();
+        assert!(cache.missing_types("ST_Outer").unwrap().is_empty());
+        assert!(cache.contains_type("ST_Inner").unwrap());
+    }
+
+    #[test]
+    fn symbols_of_one_type_share_its_description() {
+        let cache = cache();
+        let (a, b) = (entry(&cache), entry(&cache));
+        assert!(Arc::ptr_eq(a.type_info(), b.type_info()));
+        assert_eq!((a.size(), a.handle()), (4, None));
+    }
+
+    #[test]
+    fn resolving_an_unknown_type_is_an_error() {
+        let cache = SymbolCache::new(8);
+        assert!(matches!(
+            cache.resolve_entry("DINT", 4),
+            Err(Error::Serde(tcads_serde::Error::TypeNotFound(name))) if name == "DINT"
+        ));
+    }
+
+    /// A function block stores a pointer in front of its fields, and a write must keep it.
+    #[test]
+    fn only_types_with_a_function_block_are_read_before_a_write() {
+        let cache = cache();
+        cache
+            .insert_types([
+                structure("ST_Plain", 4, &[("value", "DINT", 0)]),
+                structure("FB_Block", 12, &[("value", "DINT", 8)]),
+                structure("ST_WithBlock", 12, &[("block", "FB_Block", 0)]),
+            ])
+            .unwrap();
+
+        for (name, expected) in [
+            ("DINT", false),
+            ("ST_Plain", false),
+            ("FB_Block", true),
+            ("ST_WithBlock", true),
+        ] {
+            let entry = cache.resolve_entry(name, 12).unwrap();
+            assert_eq!(entry.requires_rmw(), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_retired_cache_is_replaced_for_all_clones() {
+        let shared = SharedSymbolCache::default();
+        assert!(shared.get().unwrap().is_none());
+
+        let first = shared.get_or_create(8).unwrap();
+        first.insert_types([dint()]).unwrap();
+        first.store("a", entry(&first)).unwrap();
+        let clone = shared.clone();
+        assert!(Arc::ptr_eq(&first, &clone.get().unwrap().unwrap()));
+
+        first.retire();
+        first.retire();
+        let second = clone.get().unwrap().unwrap();
+        assert!(!Arc::ptr_eq(&first, &second));
+        assert!(!second.is_retired());
+        assert_eq!(second.types().unwrap().get_platform_ptr_size(), 8);
+        assert!(second.get("a").unwrap().is_none());
+        assert!(Arc::ptr_eq(&second, &shared.get().unwrap().unwrap()));
+
+        // Whoever still has the old one can go on using it.
+        assert!(first.get("a").unwrap().is_some());
+    }
+}

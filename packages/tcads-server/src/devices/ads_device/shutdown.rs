@@ -71,3 +71,46 @@ impl Drop for ShutdownOnDrop {
         self.0.shutdown();
     }
 }
+
+#[cfg(all(test, feature = "blocking"))]
+mod tests {
+    use super::*;
+    use std::sync::mpsc::channel;
+    use tcads_core::protocol::PortCloseRequest;
+
+    fn token() -> (
+        ShutdownToken,
+        std::sync::mpsc::Receiver<crate::tasks::Outgoing>,
+    ) {
+        let (tx, queue) = channel();
+        (
+            ShutdownToken::new(Registry::new(tx), AmsPort::new(26777)),
+            queue,
+        )
+    }
+
+    /// The only thing that was sent is a request to close the port.
+    fn assert_closed(queue: std::sync::mpsc::Receiver<crate::tasks::Outgoing>) {
+        let sent: Vec<_> = queue.iter().collect();
+        let expected = PortCloseRequest::new(26777).into_frame();
+        assert!(
+            matches!(&sent[..], [crate::tasks::Outgoing::Frame(frame)] if *frame == expected),
+            "{sent:?}"
+        );
+    }
+
+    #[test]
+    fn a_shutdown_closes_the_port_once() {
+        let (token, queue) = token();
+        token.clone().shutdown();
+        token.shutdown();
+        assert_closed(queue);
+    }
+
+    #[test]
+    fn dropping_the_device_closes_the_port() {
+        let (token, queue) = token();
+        drop(ShutdownOnDrop(token));
+        assert_closed(queue);
+    }
+}

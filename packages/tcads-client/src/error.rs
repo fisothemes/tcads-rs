@@ -122,4 +122,18 @@ mod tests {
         let err = Error::from(mutex.lock().unwrap_err());
         assert!(matches!(err, Error::PoisonedLock));
     }
+
+    #[test]
+    fn a_timeout_is_not_a_lost_connection() {
+        assert!(matches!(
+            Error::from(RecvTimeoutError::Timeout),
+            Error::Timeout
+        ));
+        assert!(matches!(
+            Error::from(RecvTimeoutError::Disconnected),
+            Error::Disconnected
+        ));
+        assert!(matches!(Error::from(RecvError), Error::Disconnected));
+        assert!(matches!(Error::from(SendError(1)), Error::Disconnected));
+    }
 }

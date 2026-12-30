@@ -68,3 +68,70 @@ fn sum_add_notification_results(
         _ => Vec::new(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tcads_core::{AdsCommand, AmsCommand, StateFlag};
+
+    #[test]
+    fn a_frame_is_dropped_once_its_caller_is_gone() {
+        let frame = AmsFrame::empty(AmsCommand::AdsCommand);
+        let caller = Arc::new(());
+
+        let queued = QueuedFrame::for_caller(frame.clone(), &caller);
+        assert_eq!(queued.into_frame(), Some(frame.clone()));
+
+        let queued = QueuedFrame::for_caller(frame.clone(), &caller);
+        drop(caller);
+        assert_eq!(queued.into_frame(), None);
+
+        assert_eq!(QueuedFrame::from(frame.clone()).into_frame(), Some(frame));
+    }
+
+    fn results(
+        header_code: AdsReturnCode,
+        payload: &[u8],
+    ) -> Vec<Result<AdsNotificationHandle, AdsReturnCode>> {
+        let address = "1.2.3.4.1.1:851".parse().unwrap();
+        let header = AdsHeader::new(
+            address,
+            address,
+            AdsCommand::AdsReadWrite,
+            StateFlag::tcp_ads_response(),
+            payload.len() as u32,
+            header_code,
+            1,
+        );
+        sum_add_notification_results(&header, payload)
+    }
+
+    #[test]
+    fn each_item_of_a_sum_add_notification_has_its_own_result() {
+        let refused = AdsReturnCode::AdsErrDeviceInvalidOffset;
+        let data = [
+            &AdsReturnCode::Ok.to_bytes()[..],
+            &5u32.to_le_bytes(),
+            &refused.to_bytes(),
+            &0u32.to_le_bytes(),
+        ]
+        .concat();
+        let ok = AdsReturnCode::Ok.to_bytes();
+        let payload = [&ok[..], &(data.len() as u32).to_le_bytes(), &data].concat();
+
+        assert_eq!(
+            results(AdsReturnCode::Ok, &payload),
+            [Ok(AdsNotificationHandle::new(5)), Err(refused)]
+        );
+        // An error in the header is about the whole request.
+        assert!(results(AdsReturnCode::ErrTargetPortNotFound, &payload).is_empty());
+    }
+
+    #[test]
+    fn a_failed_or_broken_reply_has_no_results() {
+        let failed = AdsReturnCode::AdsErrDeviceSrvNotSupp.to_bytes();
+        let payload = [&failed[..], &0u32.to_le_bytes()].concat();
+        assert!(results(AdsReturnCode::Ok, &payload).is_empty());
+        assert!(results(AdsReturnCode::Ok, &[1, 2]).is_empty());
+    }
+}

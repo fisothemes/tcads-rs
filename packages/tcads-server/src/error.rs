@@ -97,3 +97,38 @@ impl From<RecvTimeoutError> for Error {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_timeout_is_not_a_lost_connection() {
+        assert!(matches!(
+            Error::from(RecvTimeoutError::Timeout),
+            Error::Timeout
+        ));
+        assert!(matches!(
+            Error::from(RecvTimeoutError::Disconnected),
+            Error::Disconnected
+        ));
+        assert!(matches!(Error::from(RecvError), Error::Disconnected));
+        assert!(matches!(Error::from(SendError(1)), Error::Disconnected));
+    }
+
+    #[test]
+    fn io_errors_keep_their_kind() {
+        let error = Error::from(io::Error::from(io::ErrorKind::ConnectionReset));
+        assert!(matches!(error, Error::Io(e) if e.kind() == io::ErrorKind::ConnectionReset));
+    }
+
+    #[test]
+    fn a_refused_port_is_named() {
+        let port = AmsPort::new(26777);
+        let error = Error::PortConnectClosed { port }.to_string();
+        assert!(
+            error.contains("26777") && error.contains("in use"),
+            "{error}"
+        );
+    }
+}

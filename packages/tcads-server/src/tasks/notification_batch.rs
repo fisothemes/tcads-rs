@@ -237,3 +237,133 @@ impl FrameBuilder {
         AdsDeviceNotificationOwned::new(self.client, self.source, stamps).into_frame()
     }
 }
+
+#[cfg(all(test, feature = "blocking"))]
+mod tests {
+    use super::*;
+    use crate::tasks::test_util::{Connection, client, samples, server};
+    use tcads_core::protocol::AdsDeviceNotification;
+
+    fn sample(port: u16, handle: u32, order: u64, time: u64, data: Vec<u8>) -> Sample {
+        Sample {
+            handle: AdsNotificationHandle::new(handle),
+            client: client(port),
+            source: server(),
+            timestamp: WindowsFileTime::from_raw(time),
+            order,
+            data,
+        }
+    }
+
+    #[test]
+    fn each_client_gets_one_frame() {
+        let frames = pack(vec![
+            sample(1, 1, 1, 10, vec![1]),
+            sample(2, 2, 2, 20, vec![2]),
+            sample(1, 3, 3, 30, vec![3]),
+        ]);
+        let sent: Vec<_> = frames.iter().map(samples).collect();
+        assert_eq!(
+            sent,
+            [
+                (client(1), vec![(1, vec![1]), (3, vec![3])]),
+                (client(2), vec![(2, vec![2])])
+            ]
+        );
+    }
+
+    #[test]
+    fn samples_with_the_same_time_share_a_stamp() {
+        let frames = pack(vec![
+            sample(1, 1, 1, 10, vec![1]),
+            sample(1, 2, 1, 10, vec![2]),
+            sample(1, 3, 2, 20, vec![3]),
+        ]);
+        let notification = AdsDeviceNotification::try_from(&frames[0]).unwrap();
+        assert_eq!(notification.stamps().len(), 2);
+        assert_eq!(notification.iter_samples().count(), 3);
+    }
+
+    #[test]
+    fn only_samples_of_one_batch_make_a_large_frame() {
+        let large = || vec![0; MAX_PACKED_LEN * 2 / 3];
+        let separate = vec![sample(1, 1, 1, 10, large()), sample(1, 1, 2, 20, large())];
+        assert_eq!(pack(separate).len(), 2);
+
+        let batch = vec![sample(1, 1, 1, 10, large()), sample(1, 2, 1, 10, large())];
+        assert_eq!(pack(batch).len(), 1);
+    }
+
+    #[test]
+    #[should_panic(expected = "Sample too large")]
+    fn a_sample_must_fit_in_a_frame() {
+        check_len(&vec![0; AMS_FRAME_MAX_LEN]);
+    }
+
+    #[test]
+    fn a_batch_sends_all_samples_with_one_time() {
+        let connection = Connection::new();
+        let (a, b) = (
+            connection.subscribe(client(1)),
+            connection.subscribe(client(1)),
+        );
+
+        let mut batch = NotificationBatch::new();
+        batch.push(&a, [1]).unwrap();
+        batch.push(&b, [2]).unwrap();
+        assert!(connection.sent().is_empty());
+        batch.send().unwrap();
+
+        let frame = connection.answer();
+        let notification = AdsDeviceNotification::try_from(&frame).unwrap();
+        assert_eq!(notification.stamps().len(), 1);
+        let expected = vec![
+            (a.handle().as_u32(), vec![1]),
+            (b.handle().as_u32(), vec![2]),
+        ];
+        assert_eq!(samples(&frame), (client(1), expected));
+    }
+
+    #[test]
+    fn an_empty_batch_sends_nothing() {
+        let connection = Connection::new();
+        let notifier = connection.subscribe(client(1));
+        let mut batch = NotificationBatch::default();
+        assert!(matches!(
+            batch.push(&notifier, []),
+            Err(crate::Error::EmptyNotification)
+        ));
+        batch.send().unwrap();
+        assert!(connection.sent().is_empty());
+    }
+
+    #[test]
+    fn a_batch_leaves_out_ended_subscriptions() {
+        let connection = Connection::new();
+        let (open, ended) = (
+            connection.subscribe(client(1)),
+            connection.subscribe(client(2)),
+        );
+        connection.registry.remove_client(client(2));
+
+        let mut batch = NotificationBatch::new();
+        batch.push(&ended, [1]).unwrap();
+        batch.push(&open, [2]).unwrap();
+        batch.send().unwrap();
+        let expected = vec![(open.handle().as_u32(), vec![2])];
+        assert_eq!(samples(&connection.answer()), (client(1), expected));
+    }
+
+    #[test]
+    fn a_lost_connection_does_not_stop_the_others() {
+        let (lost, working) = (Connection::new(), Connection::new());
+        let mut batch = NotificationBatch::new();
+        let (a, b) = (lost.subscribe(client(1)), working.subscribe(client(1)));
+        batch.push(&a, [1]).unwrap();
+        batch.push(&b, [2]).unwrap();
+        lost.registry.close();
+
+        assert!(matches!(batch.send(), Err(crate::Error::Disconnected)));
+        assert_eq!(working.sent().len(), 1);
+    }
+}

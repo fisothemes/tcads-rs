@@ -341,3 +341,159 @@ pub mod tokio {
         }
     }
 }
+
+#[cfg(test)]
+fn sample(value: u8) -> AdsNotification {
+    AdsNotification::new(tcads_core::WindowsFileTime::from_raw(0), vec![value])
+}
+
+#[cfg(all(test, feature = "blocking"))]
+mod blocking_tests {
+    use super::blocking::{NotificationReceiver, channel};
+    use super::sample;
+    use std::sync::mpsc::{RecvTimeoutError, TryRecvError};
+    use std::thread;
+    use std::time::Duration;
+
+    /// The value of each waiting sample, and how many were missed before it.
+    fn waiting(rx: &NotificationReceiver) -> Vec<(u8, u64)> {
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .map(|sample| (sample.value[0], sample.missed))
+            .collect()
+    }
+
+    #[test]
+    fn samples_arrive_in_order() {
+        let (tx, rx) = channel();
+        (1..=3).for_each(|value| assert!(tx.send(sample(value))));
+        assert_eq!(waiting(&rx), [(1, 0), (2, 0), (3, 0)]);
+    }
+
+    #[test]
+    fn a_full_channel_drops_the_oldest_samples_and_counts_them() {
+        let (tx, rx) = channel();
+        rx.set_limit(2);
+        (1..=5).for_each(|value| assert!(tx.send(sample(value))));
+        assert_eq!(waiting(&rx), [(4, 3), (5, 0)]);
+
+        // The count starts again after it was read.
+        tx.send(sample(6));
+        assert_eq!(waiting(&rx), [(6, 0)]);
+    }
+
+    #[test]
+    fn a_lower_limit_applies_from_the_next_sample() {
+        let (tx, rx) = channel();
+        (1..=5).for_each(|value| assert!(tx.send(sample(value))));
+        rx.set_limit(2);
+        tx.send(sample(6));
+        assert_eq!(waiting(&rx), [(5, 4), (6, 0)]);
+    }
+
+    #[test]
+    fn the_limit_is_at_least_one() {
+        let (tx, rx) = channel();
+        rx.set_limit(0);
+        tx.send(sample(1));
+        tx.send(sample(2));
+        assert_eq!(waiting(&rx), [(2, 1)]);
+    }
+
+    #[test]
+    fn waiting_samples_can_be_read_after_the_subscription_ended() {
+        let (tx, rx) = channel();
+        tx.send(sample(1));
+        assert!(matches!(rx.try_recv(), Ok(first) if first.value == [1]));
+        assert!(matches!(rx.try_recv(), Err(TryRecvError::Empty)));
+
+        tx.send(sample(2));
+        drop(tx);
+        assert_eq!(rx.recv().unwrap().value, [2]);
+        assert!(rx.recv().is_err());
+        assert!(matches!(rx.try_recv(), Err(TryRecvError::Disconnected)));
+        assert!(rx.iter().next().is_none());
+    }
+
+    #[test]
+    fn recv_timeout_tells_a_timeout_from_the_end() {
+        let (tx, rx) = channel();
+        let timeout = Duration::from_millis(1);
+        assert_eq!(rx.recv_timeout(timeout), Err(RecvTimeoutError::Timeout));
+        drop(tx);
+        assert_eq!(
+            rx.recv_timeout(timeout),
+            Err(RecvTimeoutError::Disconnected)
+        );
+    }
+
+    #[test]
+    fn send_returns_false_once_the_receiver_is_gone() {
+        let (tx, rx) = channel();
+        drop(rx);
+        assert!(!tx.send(sample(1)));
+    }
+
+    #[test]
+    fn a_waiting_receiver_is_woken() {
+        let (tx, rx) = channel();
+        let reader = thread::spawn(move || rx.iter().map(|sample| sample.value[0]).collect());
+        thread::sleep(Duration::from_millis(20));
+        tx.send(sample(1));
+        thread::sleep(Duration::from_millis(20));
+        drop(tx);
+        let values: Vec<u8> = reader.join().unwrap();
+        assert_eq!(values, [1]);
+    }
+}
+
+#[cfg(all(test, feature = "tokio"))]
+mod tokio_tests {
+    use super::sample;
+    use super::tokio::channel;
+    use tokio::sync::mpsc::error::TryRecvError;
+
+    #[tokio::test]
+    async fn a_full_channel_drops_the_oldest_samples_and_counts_them() {
+        let (tx, mut rx) = channel();
+        rx.set_limit(2);
+        (1..=5).for_each(|value| assert!(tx.send(sample(value))));
+
+        let first = rx.recv().await.unwrap();
+        assert_eq!((first.value, first.missed), (vec![4], 3));
+        let second = rx.recv().await.unwrap();
+        assert_eq!((second.value, second.missed), (vec![5], 0));
+    }
+
+    #[tokio::test]
+    async fn waiting_samples_can_be_read_after_the_subscription_ended() {
+        let (tx, mut rx) = channel();
+        assert!(matches!(rx.try_recv(), Err(TryRecvError::Empty)));
+
+        tx.send(sample(1));
+        drop(tx);
+        assert_eq!(rx.recv().await.unwrap().value, [1]);
+        assert!(rx.recv().await.is_none());
+        assert!(matches!(rx.try_recv(), Err(TryRecvError::Disconnected)));
+    }
+
+    #[tokio::test]
+    async fn send_returns_false_once_the_receiver_is_gone() {
+        let (tx, rx) = channel();
+        drop(rx);
+        assert!(!tx.send(sample(1)));
+    }
+
+    #[tokio::test]
+    async fn a_waiting_receiver_is_woken() {
+        let (tx, mut rx) = channel();
+        let reader = tokio::spawn(async move {
+            let first = rx.recv().await.map(|sample| sample.value);
+            (first, rx.recv().await.is_none())
+        });
+        tokio::task::yield_now().await;
+        tx.send(sample(1));
+        tokio::task::yield_now().await;
+        drop(tx);
+        assert_eq!(reader.await.unwrap(), (Some(vec![1]), true));
+    }
+}

@@ -49,6 +49,8 @@ pub mod registry;
 pub mod request;
 pub mod responder;
 pub mod sum;
+#[cfg(all(test, feature = "blocking"))]
+mod test_util;
 
 #[cfg(feature = "blocking")]
 pub mod blocking;

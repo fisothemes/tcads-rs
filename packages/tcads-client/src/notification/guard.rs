@@ -150,3 +150,78 @@ pub mod tokio {
         }
     }
 }
+
+#[cfg(all(test, feature = "blocking"))]
+mod tests {
+    use super::blocking::NotificationGuard;
+    use super::*;
+    use crate::devices::blocking::AdsDevice;
+    use std::io::pipe;
+    use std::thread::{self, JoinHandle};
+    use std::time::Duration;
+    use tcads_core::AdsReturnCode;
+    use tcads_core::protocol::{
+        AdsDeleteDeviceNotificationRequest, AdsDeleteDeviceNotificationResponse,
+    };
+    use tcads_io::blocking::{AmsReader, AmsWriter};
+
+    /// A guard for handle 5, and a thread that answers with `code` and collects the handles that
+    /// were deleted.
+    fn guard(code: AdsReturnCode) -> (NotificationGuard, JoinHandle<Vec<u32>>) {
+        let (from_client, to_server) = pipe().unwrap();
+        let (from_server, to_client) = pipe().unwrap();
+        let server = thread::spawn(move || {
+            let mut writer = AmsWriter::new(to_client);
+            let mut deleted = Vec::new();
+            for frame in AmsReader::new(from_client).incoming() {
+                let Ok(request) = AdsDeleteDeviceNotificationRequest::try_from(&frame.unwrap())
+                else {
+                    break; // The client closes its port at the end.
+                };
+                deleted.push(request.handle().as_u32());
+                let header = request.header();
+                let response = AdsDeleteDeviceNotificationResponse::new(
+                    *header.source(),
+                    *header.target(),
+                    header.invoke_id(),
+                    code,
+                );
+                writer.write_frame(&response.into_frame()).unwrap();
+            }
+            deleted
+        });
+
+        let device = AdsDevice::new(
+            AmsReader::new(from_server),
+            AmsWriter::new(to_server),
+            "1.2.3.4.1.1:33000".parse().unwrap(),
+            Duration::from_secs(5),
+        );
+        let target = "1.2.3.4.1.1:851".parse().unwrap();
+        let guard = NotificationGuard::new(AdsNotificationHandle::new(5), target, device);
+        (guard, server)
+    }
+
+    #[test]
+    fn dropping_the_guard_deletes_the_subscription() {
+        let (guard, server) = guard(AdsReturnCode::Ok);
+        assert_eq!(guard.handle(), AdsNotificationHandle::new(5));
+        drop(guard);
+        assert_eq!(server.join().unwrap(), [5]);
+    }
+
+    #[test]
+    fn cancel_deletes_the_subscription_only_once() {
+        let (guard, server) = guard(AdsReturnCode::Ok);
+        guard.cancel().unwrap();
+        assert_eq!(server.join().unwrap(), [5]);
+    }
+
+    #[test]
+    fn cancel_returns_the_error_of_the_device() {
+        let code = AdsReturnCode::AdsErrDeviceNotifyHndInvalid;
+        let (guard, server) = guard(code);
+        assert!(matches!(guard.cancel(), Err(crate::Error::AdsReturnCode(c)) if c == code));
+        assert_eq!(server.join().unwrap(), [5]);
+    }
+}

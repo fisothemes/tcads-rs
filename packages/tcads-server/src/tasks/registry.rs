@@ -450,3 +450,188 @@ impl Drop for CloseOnDrop {
         self.0.close();
     }
 }
+
+#[cfg(all(test, feature = "blocking"))]
+mod tests {
+    use super::*;
+    use crate::tasks::test_util::{Connection, client, header, samples, server};
+    use std::sync::mpsc::channel;
+    use tcads_core::AmsCommand;
+
+    fn pending(port: u16, invoke_id: InvokeId) -> PendingRequest {
+        PendingRequest {
+            target: client(port),
+            source: server(),
+            command: AdsCommand::AdsRead,
+            invoke_id,
+        }
+    }
+
+    fn frame() -> AmsFrame {
+        AmsFrame::empty(AmsCommand::AdsCommand)
+    }
+
+    #[test]
+    fn a_request_gets_exactly_one_answer() {
+        let connection = Connection::new();
+        let registry = &connection.registry;
+        let id = registry.register(pending(1, 1));
+        assert!(registry.is_pending(id));
+
+        registry.answer(id, frame()).unwrap();
+        assert!(!registry.is_pending(id));
+        assert_eq!(connection.sent(), [frame()]);
+
+        assert!(registry.answer(id, frame()).is_err());
+        registry.abort(id);
+        assert!(connection.sent().is_empty());
+    }
+
+    /// Clients choose the invoke IDs, so two requests can have the same one.
+    #[test]
+    fn requests_with_the_same_invoke_id_are_separate() {
+        let connection = Connection::new();
+        let registry = &connection.registry;
+        let (a, b) = (
+            registry.register(pending(1, 9)),
+            registry.register(pending(1, 9)),
+        );
+        registry.answer(a, frame()).unwrap();
+        assert!(registry.is_pending(b));
+    }
+
+    #[test]
+    fn an_aborted_request_is_refused() {
+        let connection = Connection::new();
+        let id = connection.registry.register(pending(3, 9));
+        connection.registry.abort(id);
+        connection.assert_refused(client(3), 9, AdsReturnCode::AdsErrDeviceAborted);
+    }
+
+    #[test]
+    fn handles_are_unique_and_never_zero() {
+        let connection = Connection::new();
+        let registry = &connection.registry;
+        let open = |count| -> Vec<u32> {
+            let id = registry.register(pending(1, 1));
+            let opened = registry.subscribe(id, count, |_| frame()).unwrap();
+            opened.iter().map(|(handle, _)| handle.as_u32()).collect()
+        };
+        assert_eq!(open(3), [1, 2, 3]);
+
+        // After the last number, it starts again and skips the ones that are still open.
+        registry.unsubscribe(AdsNotificationHandle::new(2));
+        registry.lock().last_handle = u32::MAX - 1;
+        assert_eq!(open(3), [u32::MAX, 2, 4]);
+    }
+
+    #[test]
+    fn a_client_can_only_end_its_own_subscriptions() {
+        let connection = Connection::new();
+        let registry = &connection.registry;
+        let notifier = connection.subscribe(client(1));
+        let handle = notifier.handle();
+
+        assert!(!registry.unsubscribe_client(handle, client(2), 5));
+        assert!(connection.sent().is_empty());
+        assert!(notifier.is_open());
+
+        assert!(registry.unsubscribe_client(handle, client(1), 5));
+        let answer = header(&connection.answer());
+        assert_eq!(answer.command_id(), AdsCommand::AdsDeleteDeviceNotification);
+        assert_eq!(
+            (answer.invoke_id(), answer.error_code()),
+            (5, AdsReturnCode::Ok)
+        );
+        assert!(!notifier.is_open());
+    }
+
+    #[test]
+    fn a_client_that_is_gone_loses_only_its_own_subscriptions() {
+        let connection = Connection::new();
+        let (a, b, other) = (
+            connection.subscribe(client(1)),
+            connection.subscribe(client(1)),
+            connection.subscribe(client(2)),
+        );
+        let mut removed = connection.registry.remove_client(client(1));
+        removed.sort_by_key(|handle| handle.as_u32());
+        assert_eq!(removed, [a.handle(), b.handle()]);
+        assert!(other.is_open());
+        assert!(connection.sent().is_empty());
+    }
+
+    #[test]
+    fn a_shutdown_tells_everyone_and_closes_the_port_last() {
+        let connection = Connection::new();
+        let registry = &connection.registry;
+        let answered = registry.register(pending(1, 1));
+        registry.register(pending(1, 2));
+        let notifier = connection.subscribe(client(3));
+        registry.answer(answered, frame()).unwrap();
+        notifier.notify([1]).unwrap();
+
+        registry.shutdown(AmsPort::new(26777));
+        let sent = connection.sent();
+        assert_eq!(sent.len(), 4);
+        assert_eq!(sent[0], frame());
+
+        // The last sample is empty, which ends the subscription.
+        let handle = notifier.handle().as_u32();
+        let last = vec![(handle, vec![1]), (handle, vec![])];
+        assert_eq!(samples(&sent[1]), (client(3), last));
+        let aborted = header(&sent[2]);
+        assert_eq!(aborted.error_code(), AdsReturnCode::AdsErrDeviceAborted);
+        assert_eq!(aborted.invoke_id(), 2);
+        assert_eq!(sent[3], PortCloseRequest::new(26777).into_frame());
+    }
+
+    #[test]
+    fn nothing_is_sent_after_a_shutdown() {
+        let connection = Connection::new();
+        let registry = &connection.registry;
+        let notifier = connection.subscribe(client(1));
+        registry.shutdown(AmsPort::new(26777));
+        connection.sent();
+
+        registry.shutdown(AmsPort::new(26777));
+        registry.close();
+        let id = registry.register(pending(1, 1));
+        assert!(!registry.is_pending(id));
+        assert!(matches!(
+            registry.answer(id, frame()),
+            Err(crate::Error::Disconnected)
+        ));
+        assert!(matches!(
+            notifier.notify([1]),
+            Err(crate::Error::Disconnected)
+        ));
+        assert!(connection.sent().is_empty());
+    }
+
+    #[test]
+    fn a_lost_writer_ends_everything() {
+        let (tx, queue) = channel();
+        let registry = Registry::new(tx);
+        let (a, b) = (
+            registry.register(pending(1, 1)),
+            registry.register(pending(1, 2)),
+        );
+        drop(queue);
+
+        assert!(matches!(
+            registry.answer(a, frame()),
+            Err(crate::Error::Disconnected)
+        ));
+        assert!(!registry.is_pending(b));
+    }
+
+    #[test]
+    fn the_registry_closes_when_the_reader_ends() {
+        let connection = Connection::new();
+        let id = connection.registry.register(pending(1, 1));
+        drop(CloseOnDrop(connection.registry.clone()));
+        assert!(!connection.registry.is_pending(id));
+        connection.assert_refused(client(1), 1, AdsReturnCode::AdsErrDeviceAborted);
+    }
+}

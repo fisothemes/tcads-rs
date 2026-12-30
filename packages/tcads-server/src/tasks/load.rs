@@ -100,3 +100,67 @@ pub(crate) fn request_bytes(command: AdsCommand, frame: &AmsFrame) -> usize {
     // Some clients ask for far more than they expect. No answer is larger than a frame.
     frame.payload().len() + (asked as usize).min(AMS_FRAME_MAX_LEN)
 }
+
+#[cfg(all(test, feature = "blocking"))]
+mod tests {
+    use super::*;
+    use crate::tasks::test_util::{client, read, sum};
+    use tcads_core::IndexGroup;
+
+    #[test]
+    fn too_many_requests_are_refused_and_then_ignored() {
+        let load = Arc::new(Load::default());
+        let mut slots: Vec<_> = (1..MAX_REQUESTS).map(|_| Slot::new(&load, 0)).collect();
+        assert_eq!(load.admit(0), Admission::Accept);
+
+        slots.push(Slot::new(&load, 0));
+        assert_eq!(load.admit(0), Admission::Refuse);
+
+        slots.extend((0..MAX_REQUESTS).map(|_| Slot::new(&load, 0)));
+        assert_eq!(load.admit(0), Admission::Ignore);
+
+        slots.truncate(MAX_REQUESTS - 1);
+        assert_eq!(load.admit(0), Admission::Accept);
+    }
+
+    #[test]
+    fn too_much_memory_is_refused_and_then_ignored() {
+        let load = Arc::new(Load::default());
+        assert_eq!(load.admit(MAX_BYTES), Admission::Accept);
+        assert_eq!(load.admit(MAX_BYTES + 1), Admission::Refuse);
+
+        let mut slot = Slot::new(&load, MAX_BYTES);
+        assert_eq!(load.admit(1), Admission::Refuse);
+        assert_eq!(load.admit(MAX_BYTES + 1), Admission::Ignore);
+
+        // The answer is smaller than the request allowed for.
+        slot.resize(10);
+        assert_eq!(load.admit(MAX_BYTES - 10), Admission::Accept);
+        assert_eq!(load.admit(MAX_BYTES - 9), Admission::Refuse);
+
+        drop(slot);
+        assert_eq!(load.admit(MAX_BYTES), Admission::Accept);
+    }
+
+    #[test]
+    fn a_request_takes_up_its_data_and_the_answer_it_asks_for() {
+        let frame = read(client(1), 1, 1000);
+        let carried = frame.payload().len();
+        assert_eq!(request_bytes(AdsCommand::AdsRead, &frame), carried + 1000);
+        assert_eq!(request_bytes(AdsCommand::AdsReadState, &frame), carried);
+
+        let frame = sum(IndexGroup::SUM_READ, 0, &[]);
+        let carried = frame.payload().len();
+        assert_eq!(
+            request_bytes(AdsCommand::AdsReadWrite, &frame),
+            carried + 1024
+        );
+    }
+
+    #[test]
+    fn no_answer_counts_more_than_a_frame() {
+        let frame = read(client(1), 1, u32::MAX);
+        let expected = frame.payload().len() + AMS_FRAME_MAX_LEN;
+        assert_eq!(request_bytes(AdsCommand::AdsRead, &frame), expected);
+    }
+}

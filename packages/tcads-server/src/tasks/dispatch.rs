@@ -231,3 +231,195 @@ fn reject(request: &AdsHeader, code: AdsReturnCode, registry: &Registry) {
         code,
     ));
 }
+
+#[cfg(all(test, feature = "blocking"))]
+mod tests {
+    use super::*;
+    use crate::tasks::test_util::{Connection, add_notification, client, header, read, server};
+    use tcads_core::protocol::RouterState;
+    use tcads_core::{AmsAddr, StateFlag};
+
+    /// A frame with any content.
+    fn frame(
+        command: AdsCommand,
+        source: AmsAddr,
+        flags: StateFlag,
+        code: AdsReturnCode,
+        data: &[u8],
+    ) -> AmsFrame {
+        let length = data.len() as u32;
+        let header = AdsHeader::new(server(), source, command, flags, length, code, 5);
+        AmsFrame::new(
+            AmsCommand::AdsCommand,
+            [&header.to_bytes()[..], data].concat(),
+        )
+    }
+
+    fn delete(source: AmsAddr, handle: u32) -> AmsFrame {
+        let command = AdsCommand::AdsDeleteDeviceNotification;
+        let flags = StateFlag::tcp_ads_request();
+        frame(
+            command,
+            source,
+            flags,
+            AdsReturnCode::Ok,
+            &handle.to_le_bytes(),
+        )
+    }
+
+    #[test]
+    fn the_fields_of_a_request_are_passed_on() {
+        let connection = Connection::new();
+        assert!(matches!(
+            connection.request(&read(client(1), 1, 4)),
+            AdsRequest::Read { index_group, index_offset, length: 4, .. }
+                if index_group == 1.into() && index_offset == 2.into()
+        ));
+        assert!(matches!(
+            connection.request(&add_notification(client(1), 1)),
+            AdsRequest::AddNotification { attributes, .. } if attributes.length() == 4
+        ));
+    }
+
+    #[test]
+    fn the_state_of_the_router_is_passed_on() {
+        let connection = Connection::new();
+        let state = u32::from(RouterState::Stop).to_le_bytes();
+        let frame = AmsFrame::new(AmsCommand::RouterNotification, state);
+        assert!(matches!(
+            connection.request(&frame),
+            AdsRequest::RouterState(RouterState::Stop)
+        ));
+        assert!(connection.sent().is_empty());
+    }
+
+    #[test]
+    fn a_port_close_ends_the_reader() {
+        let connection = Connection::new();
+        let frame = AmsFrame::empty(AmsCommand::PortClose);
+        let flow = dispatch(&frame, &connection.registry, |_| Ok(())).unwrap();
+        assert_eq!(flow, ControlFlow::Break(()));
+    }
+
+    #[test]
+    fn broken_requests_are_refused() {
+        let (request, response) = (StateFlag::tcp_ads_request(), StateFlag::tcp_ads_response());
+        let ok = AdsReturnCode::Ok;
+        let invalid = AdsReturnCode::AdsErrDeviceInvalidParm;
+        let code = AdsReturnCode::AdsErrDeviceError;
+        for (frame, expected) in [
+            // Data that is too short, a response, and a request with an error.
+            (
+                frame(AdsCommand::AdsRead, client(1), request, ok, &[1]),
+                invalid,
+            ),
+            (
+                frame(AdsCommand::AdsRead, client(1), response, ok, &[0; 12]),
+                invalid,
+            ),
+            (
+                frame(AdsCommand::AdsRead, client(1), request, code, &[0; 12]),
+                invalid,
+            ),
+            (
+                frame(AdsCommand::from(99), client(1), request, ok, &[]),
+                AdsReturnCode::AdsErrDeviceSrvNotSupp,
+            ),
+        ] {
+            let connection = Connection::new();
+            assert!(connection.receive(&frame).is_empty());
+            connection.assert_refused(client(1), 5, expected);
+        }
+    }
+
+    /// Answering an error could send errors back and forth forever.
+    #[test]
+    fn errors_and_unreadable_frames_get_no_answer() {
+        let connection = Connection::new();
+        let flags = StateFlag::tcp_ads_response();
+        let code = AdsReturnCode::ErrTargetPortNotFound;
+        for frame in [
+            frame(AdsCommand::AdsRead, client(1), flags, code, &[]),
+            AmsFrame::new(AmsCommand::AdsCommand, [1, 2, 3]),
+            AmsFrame::empty(AmsCommand::GetLocalNetId),
+        ] {
+            assert!(connection.receive(&frame).is_empty());
+            assert!(connection.sent().is_empty());
+        }
+    }
+
+    #[test]
+    fn a_client_can_end_its_subscription() {
+        let connection = Connection::new();
+        let notifier = connection.subscribe(client(1));
+        let handle = notifier.handle().as_u32();
+
+        // Not the one of another client, and not one that does not exist.
+        let invalid = AdsReturnCode::AdsErrDeviceNotifyHndInvalid;
+        for (source, handle) in [(client(2), handle), (client(1), handle + 1)] {
+            assert!(connection.receive(&delete(source, handle)).is_empty());
+            connection.assert_refused(source, 5, invalid);
+        }
+
+        assert!(matches!(
+            connection.request(&delete(client(1), handle)),
+            AdsRequest::NotificationClosed { handle, .. } if handle == notifier.handle()
+        ));
+        assert_eq!(header(&connection.answer()).error_code(), AdsReturnCode::Ok);
+        assert!(!notifier.is_open());
+    }
+
+    #[test]
+    fn a_notification_that_comes_back_ends_the_subscriptions_of_its_client() {
+        let connection = Connection::new();
+        let (gone, other) = (
+            connection.subscribe(client(1)),
+            connection.subscribe(client(2)),
+        );
+        let returned = |code| {
+            let flags = StateFlag::tcp_ads_request();
+            frame(
+                AdsCommand::AdsDeviceNotification,
+                client(1),
+                flags,
+                code,
+                &[],
+            )
+        };
+
+        // Other errors do not mean that the client is gone.
+        let busy = returned(AdsReturnCode::AdsErrDeviceBusy);
+        assert!(connection.receive(&busy).is_empty());
+        assert!(gone.is_open());
+
+        let not_found = returned(AdsReturnCode::ErrTargetPortNotFound);
+        assert!(matches!(
+            connection.request(&not_found),
+            AdsRequest::NotificationClosed { handle, .. } if handle == gone.handle()
+        ));
+        assert!(!gone.is_open() && other.is_open());
+        assert!(connection.sent().is_empty());
+    }
+
+    #[test]
+    fn a_busy_server_refuses_requests_but_ends_subscriptions() {
+        let connection = Connection::new();
+        let notifier = connection.subscribe(client(1));
+        // Each one waits for its answer.
+        let mut waiting: Vec<_> = (0..10_000)
+            .map(|id| connection.request(&read(client(1), id, 0)))
+            .collect();
+
+        assert!(connection.receive(&read(client(1), 5, 0)).is_empty());
+        connection.assert_refused(client(1), 5, AdsReturnCode::AdsErrDeviceBusy);
+
+        let delete = delete(client(1), notifier.handle().as_u32());
+        assert_eq!(connection.receive(&delete).len(), 1);
+        connection.sent();
+
+        // An answer that is sent makes room for one request.
+        waiting.pop();
+        connection.sent();
+        assert_eq!(connection.receive(&read(client(1), 5, 0)).len(), 1);
+    }
+}

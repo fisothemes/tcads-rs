@@ -51,3 +51,41 @@ impl From<TokioSender<Outgoing>> for FrameSender {
         Self::Tokio(tx)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tcads_core::{AmsCommand, AmsFrame};
+
+    fn frame() -> AmsFrame {
+        AmsFrame::empty(AmsCommand::PortClose)
+    }
+
+    #[cfg(feature = "blocking")]
+    #[test]
+    fn sending_fails_once_the_writer_thread_is_gone() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let sender = FrameSender::from(tx);
+        sender.send(frame()).unwrap();
+        assert!(matches!(rx.recv(), Ok(Outgoing::Frame(f)) if f == frame()));
+        drop(rx);
+        assert!(matches!(
+            sender.send(frame()),
+            Err(crate::Error::Disconnected)
+        ));
+    }
+
+    #[cfg(feature = "tokio")]
+    #[tokio::test]
+    async fn sending_fails_once_the_writer_task_is_gone() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let sender = FrameSender::from(tx);
+        sender.send(frame()).unwrap();
+        assert!(matches!(rx.recv().await, Some(Outgoing::Frame(f)) if f == frame()));
+        drop(rx);
+        assert!(matches!(
+            sender.send(frame()),
+            Err(crate::Error::Disconnected)
+        ));
+    }
+}

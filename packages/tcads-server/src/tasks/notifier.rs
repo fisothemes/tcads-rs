@@ -192,3 +192,81 @@ impl Drop for Notifier {
         self.registry.unsubscribe(self.handle);
     }
 }
+
+#[cfg(all(test, feature = "blocking"))]
+mod tests {
+    use crate::Error;
+    use crate::tasks::test_util::{Connection, client, samples};
+    use tcads_core::WindowsFileTime;
+    use tcads_core::protocol::AdsDeviceNotification;
+
+    #[test]
+    fn notify_sends_to_the_client_that_subscribed() {
+        let connection = Connection::new();
+        let notifier = connection.subscribe(client(7));
+        assert_eq!(notifier.client(), client(7));
+        assert!(notifier.is_open());
+
+        let time = WindowsFileTime::from_raw(123);
+        notifier.notify_at(time, [1, 2]).unwrap();
+        let frame = connection.answer();
+        let expected = vec![(notifier.handle().as_u32(), vec![1, 2])];
+        assert_eq!(samples(&frame), (client(7), expected));
+        let notification = AdsDeviceNotification::try_from(&frame).unwrap();
+        assert_eq!(notification.iter_samples().next().unwrap().0, time);
+    }
+
+    /// A client reads an empty sample as the end of its subscription.
+    #[test]
+    fn an_empty_sample_is_refused() {
+        let connection = Connection::new();
+        let notifier = connection.subscribe(client(1));
+        assert!(matches!(notifier.notify([]), Err(Error::EmptyNotification)));
+        assert!(connection.sent().is_empty());
+    }
+
+    #[test]
+    fn dropping_or_closing_a_notifier_ends_the_subscription() {
+        let connection = Connection::new();
+        for end in [drop, |notifier: super::Notifier| notifier.close()] {
+            let notifier = connection.subscribe(client(1));
+            let handle = notifier.handle();
+            notifier.notify([1]).unwrap();
+            end(notifier);
+
+            assert!(!connection.registry.is_subscribed(handle));
+            let handle = handle.as_u32();
+            let expected = vec![(handle, vec![1]), (handle, vec![])];
+            assert_eq!(samples(&connection.answer()), (client(1), expected));
+        }
+    }
+
+    #[test]
+    fn notify_fails_once_the_client_is_gone() {
+        let connection = Connection::new();
+        let notifier = connection.subscribe(client(1));
+        connection.registry.remove_client(client(1));
+
+        assert!(!notifier.is_open());
+        assert!(matches!(
+            notifier.notify([1]),
+            Err(Error::NotificationClosed)
+        ));
+        // The client is not told, because it is gone.
+        drop(notifier);
+        assert!(connection.sent().is_empty());
+    }
+
+    #[test]
+    fn unsent_samples_are_limited() {
+        let connection = Connection::new();
+        let notifier = connection.subscribe(client(1));
+        notifier.set_limit(2);
+        (1..=5).for_each(|value| notifier.notify([value]).unwrap());
+
+        assert_eq!(notifier.missed(), 3);
+        let handle = notifier.handle().as_u32();
+        let expected = vec![(handle, vec![4]), (handle, vec![5])];
+        assert_eq!(samples(&connection.answer()), (client(1), expected));
+    }
+}

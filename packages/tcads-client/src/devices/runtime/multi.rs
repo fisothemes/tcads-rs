@@ -377,3 +377,257 @@ pub fn decode<T: serde::de::DeserializeOwned>(
 ) -> crate::Result<T> {
     tcads_serde::from_bytes(bytes, type_info, &*cache.types()?).map_err(Into::into)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::test_types::{dint, structure, symbol, symbol_bytes};
+    use super::*;
+    use crate::Error;
+
+    fn handle(number: u32) -> SymbolHandle {
+        SymbolHandle::new(number)
+    }
+
+    /// A cache that knows `DINT`, a struct and a function block.
+    fn cache() -> SymbolCache {
+        let cache = SymbolCache::new(8);
+        cache
+            .insert_types([
+                dint(),
+                structure("ST_Pair", 8, &[("a", "DINT", 0), ("b", "DINT", 4)]),
+                structure("FB_Block", 12, &[("value", "DINT", 8)]),
+            ])
+            .unwrap();
+        cache
+    }
+
+    #[test]
+    fn a_batch_asks_for_eight_mebibytes_at_most() {
+        assert_eq!(entries_per_batch(SYMBOL_INFO_LEN), 8192);
+        assert_eq!(entries_per_batch(TYPE_INFO_LEN), 2048);
+        assert_eq!(entries_per_batch(MAX_ENTRY_LEN), 8);
+    }
+
+    #[test]
+    fn an_entry_that_did_not_fit_is_noticed() {
+        assert!(!is_cut_short(&Ok(&[5, 0, 0, 0, 1])));
+        assert!(is_cut_short(&Ok(&[6, 0, 0, 0, 1])));
+        assert!(!is_cut_short(&Ok(&[])));
+        assert!(is_cut_short(&Err(AdsReturnCode::AdsErrDeviceInvalidSize)));
+        assert!(!is_cut_short(&Err(
+            AdsReturnCode::AdsErrDeviceSymbolNotFound
+        )));
+    }
+
+    /// The reply to a sum read/write: the code and length of each item, then the data.
+    fn reply(items: &[(AdsReturnCode, &[u8])]) -> SumReadWriteResponseOwned {
+        let mut bytes = Vec::new();
+        for (code, data) in items {
+            bytes.extend(code.to_bytes());
+            bytes.extend((data.len() as u32).to_le_bytes());
+        }
+        items.iter().for_each(|(_, data)| bytes.extend(*data));
+        SumReadWriteResponseOwned::new(bytes, items.len())
+    }
+
+    #[test]
+    fn info_and_handle_are_independent() {
+        let info = symbol_bytes("MAIN.a", "DINT", 4);
+        let ok = AdsReturnCode::Ok;
+        let not_found = AdsReturnCode::AdsErrDeviceSymbolNotFound;
+
+        let (a, b) = parse_info_and_handle(&reply(&[(ok, &info), (ok, &[7, 0, 0, 0])]));
+        assert_eq!(a.unwrap().type_name(), "DINT");
+        assert_eq!(b.unwrap(), handle(7));
+
+        let (a, b) = parse_info_and_handle(&reply(&[(not_found, &[]), (ok, &[7, 0, 0, 0])]));
+        assert!(matches!(a, Err(Error::AdsReturnCode(code)) if code == not_found));
+        assert_eq!(b.unwrap(), handle(7));
+    }
+
+    #[test]
+    fn a_broken_reply_has_no_info_and_no_handle() {
+        let (a, b) = parse_info_and_handle(&reply(&[]));
+        assert!(a.is_err() && b.is_err());
+
+        let ok = AdsReturnCode::Ok;
+        let (a, b) = parse_info_and_handle(&reply(&[(ok, &[1]), (ok, &[7, 0])]));
+        assert!(a.is_err() && b.is_err());
+    }
+
+    #[test]
+    fn only_what_is_missing_is_fetched() {
+        let cache = cache();
+        let entry = || cache.resolve_entry("DINT", 4).unwrap();
+        cache
+            .store("complete", entry().with_handle(handle(1)))
+            .unwrap();
+        cache.store("no_handle", entry()).unwrap();
+
+        let paths = ["complete", "no_handle", "new", "new"];
+        let (infos, handles) = partition_missing(&cache, &paths).unwrap();
+        assert_eq!(infos.iter().collect::<Vec<_>>(), [&"new"]);
+        assert_eq!(handles.iter().collect::<Vec<_>>(), [&"no_handle", &"new"]);
+    }
+
+    #[test]
+    fn missing_types_are_listed_once() {
+        let infos = [
+            symbol("a", "ST_New", 4),
+            symbol("b", "ST_New", 4),
+            symbol("c", "DINT", 4),
+        ];
+        let missing = batch_missing_types(&cache(), &infos).unwrap();
+        assert_eq!(missing.iter().collect::<Vec<_>>(), ["ST_New"]);
+    }
+
+    /// A path can be asked for twice. Its data must not end up under another path.
+    #[test]
+    fn repeated_paths_get_their_own_data() {
+        let cache = cache();
+        cache
+            .store("known", cache.resolve_entry("DINT", 4).unwrap())
+            .unwrap();
+        let paths = ["a", "known", "b", "a"];
+        let (infos, handles) = partition_missing(&cache, &paths).unwrap();
+        assert_eq!(handles.iter().collect::<Vec<_>>(), [&"a", &"known", &"b"]);
+
+        let fetched = vec![symbol("a", "DINT", 4), symbol("b", "ST_Pair", 8)];
+        let new_handles = vec![handle(1), handle(2), handle(3)];
+        apply_resolved(&cache, &infos, &handles, fetched, new_handles).unwrap();
+
+        let entries = collect_entries(&cache, &paths).unwrap();
+        let found: Vec<_> = entries
+            .iter()
+            .map(|entry| {
+                let entry = entry.read().unwrap();
+                (entry.handle().unwrap(), entry.type_info().name().to_owned())
+            })
+            .collect();
+        let expected = [(1, "DINT"), (2, "DINT"), (3, "ST_Pair"), (1, "DINT")];
+        assert_eq!(
+            found,
+            expected.map(|(h, name)| (handle(h), name.to_owned()))
+        );
+    }
+
+    /// Entries for the given types, with the handles 1, 2, and so on.
+    fn entries(cache: &SymbolCache, types: &[(&str, u32)]) -> Vec<Arc<RwLock<SymbolEntry>>> {
+        types
+            .iter()
+            .zip(1..)
+            .map(|((name, size), number)| {
+                let entry = cache.resolve_entry(name, *size).unwrap();
+                Arc::new(RwLock::new(entry.with_handle(handle(number))))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_poisoned_entry_does_not_stop_the_others() {
+        let entries = entries(&cache(), &[("DINT", 4), ("DINT", 4)]);
+        let poisoned = entries[0].clone();
+        let _ = std::thread::spawn(move || {
+            let _guard = poisoned.write().unwrap();
+            panic!("poison the lock");
+        })
+        .join();
+
+        let (resolved, failures) = gather_resolved(&entries);
+        assert!(resolved[0].is_none());
+        assert!(matches!(failures[0], Some(Err(Error::PoisonedLock))));
+        assert_eq!(resolved[1].as_ref().unwrap().handle, handle(2));
+        assert!(failures[1].is_none());
+    }
+
+    #[test]
+    fn values_are_written_next_to_each_other() {
+        let cache = cache();
+        let entries = entries(&cache, &[("DINT", 4), ("FB_Block", 12), ("DINT", 4)]);
+        let (resolved, mut failures) = gather_resolved(&entries);
+
+        let (mut buf, slots) = plan_write_buffer(&resolved, &failures);
+        assert_eq!(slots, [Some((0, 4)), Some((4, 12)), Some((16, 4))]);
+        assert_eq!(buf, [0; 20]);
+
+        // The function block keeps the pointer in front of its field.
+        let (requests, indices) = collect_rmw_requests(&resolved, &failures);
+        assert_eq!((requests, indices), (vec![(handle(2), 12)], vec![1]));
+        apply_rmw_bytes(&mut buf, &slots, 1, &[0xAA; 12]);
+
+        let block = (0x0B0B_0B0Bi32,);
+        let serializers = vec![
+            make_serializer(&1i32),
+            make_serializer(&block),
+            make_serializer(&3i32),
+        ];
+        serialize_all(
+            serializers,
+            &resolved,
+            &slots,
+            &cache,
+            &mut buf,
+            &mut failures,
+        );
+        let block_bytes = [&[0xAA; 8][..], &[0x0B; 4]].concat();
+        let items = collect_write_items(&resolved, &failures, &slots, &buf);
+        assert_eq!(
+            items,
+            [
+                (handle(1), &[1, 0, 0, 0][..], 0),
+                (handle(2), &block_bytes[..], 1),
+                (handle(3), &[3, 0, 0, 0][..], 2)
+            ]
+        );
+        assert!(first_failure(failures).is_ok());
+    }
+
+    #[test]
+    fn a_failed_value_is_left_out() {
+        let cache = cache();
+        let entries = entries(&cache, &[("DINT", 4), ("FB_Block", 12), ("DINT", 4)]);
+        let (resolved, mut failures) = gather_resolved(&entries);
+        failures[1] = Some(Err(Error::Timeout));
+
+        let (mut buf, slots) = plan_write_buffer(&resolved, &failures);
+        assert_eq!(slots, [Some((0, 4)), None, Some((4, 4))]);
+        assert!(collect_rmw_requests(&resolved, &failures).0.is_empty());
+
+        // A text does not fit in a DINT.
+        let serializers = vec![
+            make_serializer("text"),
+            make_serializer(&2i32),
+            make_serializer(&3i32),
+        ];
+        serialize_all(
+            serializers,
+            &resolved,
+            &slots,
+            &cache,
+            &mut buf,
+            &mut failures,
+        );
+        let items = collect_write_items(&resolved, &failures, &slots, &buf);
+        assert_eq!(items, [(handle(3), &[3, 0, 0, 0][..], 2)]);
+
+        // The first failure in the order of the paths, not of time.
+        assert!(matches!(first_failure(failures), Err(Error::Serde(_))));
+    }
+
+    #[test]
+    fn decode_converts_with_the_types_of_the_cache() {
+        let cache = cache();
+        let entry = cache.resolve_entry("ST_Pair", 8).unwrap();
+        let bytes = [1, 0, 0, 0, 2, 0, 0, 0];
+        let pair: (i32, i32) = decode(&cache, &bytes, entry.type_info()).unwrap();
+        assert_eq!(pair, (1, 2));
+        assert!(decode::<(i32, i32)>(&cache, &bytes[..4], entry.type_info()).is_err());
+    }
+
+    #[test]
+    fn info_and_handle_are_asked_for_by_name() {
+        let [info, handle] = info_and_handle_requests("MAIN.a");
+        assert_eq!(info.index_group(), IndexGroup::SYMBOL_INFO_BY_NAME_EX);
+        assert_eq!(handle.index_group(), IndexGroup::SYMBOL_HANDLE_BY_NAME);
+    }
+}

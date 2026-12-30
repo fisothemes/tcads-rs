@@ -175,3 +175,127 @@ pub fn error_resp_frame(
     );
     AmsFrame::new(AmsCommand::AdsCommand, header.to_bytes())
 }
+
+#[cfg(all(test, feature = "blocking"))]
+mod tests {
+    use crate::Error;
+    use crate::tasks::AdsRequest;
+    use crate::tasks::test_util::{Connection, client, header, read, server};
+    use tcads_core::protocol::{
+        AdsReadDeviceInfoRequest, AdsReadDeviceInfoResponse, AdsReadResponse, AdsReadStateRequest,
+        AdsReadStateResponse, AdsWriteRequestOwned, AdsWriteResponse,
+    };
+    use tcads_core::{AdsDeviceVersion, AdsReturnCode, AdsState};
+
+    #[test]
+    fn an_answer_goes_back_to_the_client() {
+        let connection = Connection::new();
+        let AdsRequest::Read { responder, .. } = connection.request(&read(client(3), 9, 4)) else {
+            panic!("not a read");
+        };
+        assert_eq!(
+            (responder.target(), responder.source()),
+            (client(3), server())
+        );
+        assert_eq!(responder.invoke_id(), 9);
+
+        responder.ok([1, 2]).unwrap();
+        let frame = connection.answer();
+        let response = AdsReadResponse::try_from(&frame).unwrap();
+        assert_eq!(response.data(), [1, 2]);
+        assert_eq!(*response.header().target(), client(3));
+        assert_eq!(*response.header().source(), server());
+        assert_eq!(response.header().invoke_id(), 9);
+    }
+
+    #[test]
+    fn a_request_can_be_refused() {
+        // `Ok` is not an error, so the client must not take it for success.
+        for (code, sent) in [
+            (
+                AdsReturnCode::AdsErrDeviceInvalidOffset,
+                AdsReturnCode::AdsErrDeviceInvalidOffset,
+            ),
+            (AdsReturnCode::Ok, AdsReturnCode::AdsErrDeviceError),
+        ] {
+            let connection = Connection::new();
+            match connection.request(&read(client(1), 2, 4)) {
+                AdsRequest::Read { responder, .. } => responder.err(code).unwrap(),
+                request => panic!("unexpected {request:?}"),
+            }
+            connection.assert_refused(client(1), 2, sent);
+        }
+    }
+
+    #[test]
+    fn a_dropped_responder_refuses_the_request() {
+        let connection = Connection::new();
+        drop(connection.request(&read(client(1), 2, 4)));
+        connection.assert_refused(client(1), 2, AdsReturnCode::AdsErrDeviceAborted);
+    }
+
+    #[test]
+    fn answering_after_a_shutdown_is_an_error() {
+        let connection = Connection::new();
+        let request = connection.request(&read(client(1), 2, 4));
+        assert!(request.is_live());
+        connection.registry.close();
+        connection.sent();
+
+        assert!(!request.is_live());
+        let AdsRequest::Read { responder, .. } = request else {
+            panic!("not a read");
+        };
+        assert!(matches!(responder.ok([1]), Err(Error::Disconnected)));
+        assert!(connection.sent().is_empty());
+    }
+
+    #[test]
+    fn state_and_writes_are_answered() {
+        let connection = Connection::new();
+        let state = AdsReadStateRequest::new(server(), client(1), 1).into_frame();
+        match connection.request(&state) {
+            AdsRequest::ReadState(responder) => responder.ok(AdsState::Stop, 7).unwrap(),
+            request => panic!("unexpected {request:?}"),
+        }
+        let response = AdsReadStateResponse::try_from(&connection.answer()).unwrap();
+        assert_eq!(
+            (response.ads_state(), response.device_state()),
+            (AdsState::Stop, 7)
+        );
+
+        let write =
+            AdsWriteRequestOwned::new(server(), client(1), 2, 1.into(), 2.into(), [1, 2, 3]);
+        match connection.request(&write.into_frame()) {
+            AdsRequest::Write {
+                data, responder, ..
+            } => {
+                assert_eq!(data, [1, 2, 3]);
+                responder.ok().unwrap();
+            }
+            request => panic!("unexpected {request:?}"),
+        }
+        let response = AdsWriteResponse::try_from(&connection.answer()).unwrap();
+        assert_eq!(response.result(), AdsReturnCode::Ok);
+    }
+
+    #[test]
+    fn a_device_name_that_is_too_long_refuses_the_request() {
+        let connection = Connection::new();
+        let info = AdsReadDeviceInfoRequest::new(server(), client(1), 1).into_frame();
+        let answer = |name: &str| match connection.request(&info) {
+            AdsRequest::ReadDeviceInfo(responder) => {
+                responder.ok(AdsDeviceVersion::new(1, 2, 3), name)
+            }
+            request => panic!("unexpected {request:?}"),
+        };
+
+        answer("Rust Server").unwrap();
+        let response = AdsReadDeviceInfoResponse::try_from(&connection.answer()).unwrap();
+        assert_eq!(response.device_name().to_string(), "Rust Server");
+
+        assert!(answer("A name with more than 15 characters").is_err());
+        let code = header(&connection.answer()).error_code();
+        assert_eq!(code, AdsReturnCode::AdsErrDeviceAborted);
+    }
+}
