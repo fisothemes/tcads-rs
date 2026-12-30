@@ -143,6 +143,10 @@ impl AdsDevice {
     /// Performs a [`PortConnect`](PortConnectRequest) handshake to obtain a
     /// dynamically assigned source address.
     ///
+    /// On Unix, the Unix domain socket is tried first. If it does not exist or refuses the
+    /// connection, TCP is used instead. Any other error is returned, such as a socket that you are
+    /// not allowed to open.
+    ///
     /// # Note
     ///
     /// On Windows, connecting via `127.0.0.1` requires the
@@ -164,8 +168,14 @@ impl AdsDevice {
         let timeout = timeout.into();
 
         #[cfg(unix)]
-        if let Ok(device) = Self::connect_uds("/run/ams/tcsyssrv.ams.sock", timeout) {
-            return Ok(device);
+        match Self::connect_uds("/run/ams/tcsyssrv.ams.sock", timeout) {
+            Ok(device) => return Ok(device),
+            Err(crate::Error::Io(e))
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
+                ) => {}
+            Err(e) => return Err(e),
         }
 
         Self::connect_tcp("127.0.0.1:48898", timeout)
