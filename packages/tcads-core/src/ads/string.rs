@@ -3,6 +3,7 @@ use encoding_rs::WINDOWS_1252;
 use std::borrow::Cow;
 use std::fmt;
 use std::ops::{Index, IndexMut};
+use std::str::FromStr;
 
 /// A fixed-length ADS string.
 ///
@@ -194,10 +195,10 @@ impl<const N: usize> From<&[u8]> for AdsString<N> {
     }
 }
 
-impl<const N: usize> TryFrom<&str> for AdsString<N> {
-    type Error = AdsStringError;
+impl<const N: usize> FromStr for AdsString<N> {
+    type Err = AdsStringError;
 
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         let (encoded_bytes, _, has_errors) = WINDOWS_1252.encode(value);
 
         if has_errors {
@@ -215,6 +216,14 @@ impl<const N: usize> TryFrom<&str> for AdsString<N> {
         buf[..encoded_bytes.len()].copy_from_slice(&encoded_bytes);
 
         Ok(Self(buf))
+    }
+}
+
+impl<const N: usize> TryFrom<&str> for AdsString<N> {
+    type Error = AdsStringError;
+
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        value.parse()
     }
 }
 
@@ -297,6 +306,10 @@ mod test {
         // "€" is 0x80 in CP1252, but 3 bytes in UTF-8
         let input = "Cost: 5€";
         let s: AdsString<20> = AdsString::try_from(input).expect("Should fit");
+        assert_eq!(
+            input.parse::<AdsString<20>>().unwrap().as_bytes(),
+            s.as_bytes()
+        );
 
         assert_eq!(s.as_str(), input);
 
