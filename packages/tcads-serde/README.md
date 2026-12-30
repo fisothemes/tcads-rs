@@ -1,216 +1,373 @@
+[![Crates.io](https://img.shields.io/crates/v/tcads-serde.svg)](https://crates.io/crates/tcads-serde)
+[![Documentation](https://docs.rs/tcads-serde/badge.svg)](https://docs.rs/tcads-serde)
+[![License](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/fisothemes/tcads-rs/blob/master/LICENSE)
+
 # TwinCAT ADS Serde
 
-This crate provides a [`serde`](https://serde.rs) `Serializer`/`Deserializer` pair for
-**TwinCAT ADS** byte layouts, driven entirely by the PLC's own type metadata
-(`AdsTypeInfo`). Give it any `#[derive(serde::Serialize, serde::Deserialize)]` type and the
-type information for a PLC symbol, and it reads and writes the exact byte layout TwinCAT
-expects.
+This crate converts bytes from the PLC to Rust types and back, using [`serde`](https://serde.rs). It
+handles the offsets, padding, strings and nested types for you.
 
-For situations where you don't have, or don't want, a static Rust type, the crate also
-provides `Value`: a dynamically typed value that mirrors whatever PLC data you read
-without losing width or shape information.
+It works with any ADS library that can read and write bytes, including your own. If you use
+[`tcads-client`](https://docs.rs/tcads-client), `read_value` and `write_value` already do this for you.
 
-## Features
+## Installation
 
-- Read and write any `#[derive(serde::Serialize, serde::Deserialize)]` type directly
-  against raw ADS bytes: primitives, structs, tuples, tuple structs, arrays, `Option`
-  (with a caveat, see below), and unit-only enums.
-- Struct fields match the PLC type by declared position, not by name.
-- Static members and properties of a function block are left out, because the PLC does not store
-  them in the function block. Leave them out of your Rust struct too.
-- Arrays of any dimension are supported, including nested (`ARRAY[*] OF ARRAY[*]`) and
-  multi-dimensional (`ARRAY[*, *]`) declarations, of primitives, strings, structs, or
-  enums.
-- `STRING`/`WSTRING` are decoded and encoded automatically (Windows-1252 and UTF-16LE
-  respectively), with zero-copy reads for ASCII `STRING` values.
-- Aliases resolve automatically. A `TYPE Temperature : LREAL; END_TYPE` reads and writes
-  exactly like a plain `LREAL`.
-- `Value`'s numeric types remember whether they came from a `BYTE` or a `DWORD`, so
-  writing one back validates against the same field width it was read from.
-- Type metadata comes from the `TypeProvider` trait, so you can plug in your own source.
-  `AdsTypeCache` is included as a ready-made in-memory implementation.
-
-## Documentation
-
-Generate documentation with `cargo doc --open` and explore the API reference.
-
-## Crate Layout
-
-```text
-tcads-serde/
-  ├── de/              # AdsDeserializer + the access types (array/struct/map/enum) it drives
-  ├── ser/             # AdsSerializer + the access types it drives
-  ├── value/           # The dynamic `Value` type and its Number/Integer/Float model
-  ├── resolvers.rs     # Alias resolution, shared by ser and de
-  ├── validators.rs    # Type/size/category validation, shared by ser and de
-  ├── type_provider.rs # The `TypeProvider` trait
-  ├── type_cache.rs    # `AdsTypeCache`, a ready-made in-memory `TypeProvider`
-  └── error.rs
+```toml
+[dependencies]
+tcads-serde = "0.2.0-alpha.2"
+serde = { version = "1", features = ["derive"] }
 ```
 
-## Quick Start
+The types from [`tcads-core`](https://docs.rs/tcads-core) are included as `tcads_serde::core`. This crate is
+also part of [`tcads`](https://docs.rs/tcads), as `tcads::serde`.
 
-### Reading a symbol into a typed struct
+## Using your own types
+
+This function block holds a recipe:
+
+```iecst
+TYPE ST_RecipeStep :
+STRUCT
+    eCommand  : E_RecipeStepCommand;
+    fTarget   : LREAL;
+    tDuration : TIME;
+END_STRUCT
+END_TYPE
+
+FUNCTION_BLOCK FB_Recipe
+VAR
+    Id      : STRING(20);
+    arSteps : ARRAY[0..4] OF ST_RecipeStep;
+END_VAR
+```
+
+Write the same types in Rust:
 
 ```rust
-use tcads::client::devices::blocking::RuntimeDevice;
-use tcads::core::*;
-use tcads_serde::{AdsTypeCache, TypeProvider};
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
-pub struct LibVersion {
-  pub major: u16,
-  pub minor: u16,
-  pub build: u16,
-  pub revision: u16,
-  pub flags: u32,
-  pub version_string: String,
+#[derive(Debug, Serialize, Deserialize)]
+enum Command {
+    Idle,
+    Heat,
+    Cool,
+    Mix,
+    Pump,
 }
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Step {
+    command: Command,
+    target: f64,
+    duration_ms: u32,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Recipe {
+    id: String,
+    steps: Vec<Step>,
+}
+```
+
+Then convert the bytes that you read from the PLC:
+
+```rust,ignore
+let mut recipe: Recipe = from_bytes(bytes, recipe_type, types)?;
+```
+
+- **Structs** need the same number of fields as in the PLC, in the same order. The names can differ. Leave
+  out static variables and properties, because they are not part of the value.
+- **Enums** need the same variant names as in the PLC. See [Enums](#enums) for more.
+- **Extra fields** that the PLC doesn't have need `#[serde(skip)]`.
+
+## Getting the types from the PLC
+
+The PLC can describe all of its types. Get the descriptions with two ADS reads:
+
+| Index group | Index offset | Length    | Result                                              |
+|-------------|--------------|-----------|-----------------------------------------------------|
+| `0xF00F`    | `0`          | `64`      | The size of the descriptions, as a `u32` at byte 12 |
+| `0xF00E`    | `0`          | That size | The descriptions                                    |
+
+Put them in an `AdsTypeCache`:
+
+```rust
+use tcads_serde::AdsTypeCache;
+use tcads_serde::core::{AdsTypeInfo, AdsTypeInfoIteratorOwned};
+
+fn load_types(descriptions: Vec<u8>) -> Result<AdsTypeCache, Box<dyn std::error::Error>> {
+    let types: Vec<AdsTypeInfo> =
+        AdsTypeInfoIteratorOwned::new(descriptions).collect::<Result<_, _>>()?;
+
+    let mut cache = AdsTypeCache::new(8); // Pointer size: 8 bytes on a 64-bit PLC
+    cache.insert_all(types);
+    Ok(cache)
+}
+```
+
+`get_type_info` finds a type by its name, such as `FB_Recipe`. Load the types again when the PLC program
+changes. To store them in another way, implement the `TypeProvider` trait.
+
+## Changing a value
+
+This function changes one field of a recipe step. `bytes` is the value that you read from the PLC:
+
+```rust
+use serde::{Deserialize, Serialize};
+use tcads_serde::{AdsTypeCache, TypeProvider, from_bytes, to_bytes};
+
+#[derive(Debug, Serialize, Deserialize)]
+enum Command {
+    Idle,
+    Heat,
+    Cool,
+    Mix,
+    Pump,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Step {
+    command: Command,
+    target: f64,
+    duration_ms: u32,
+}
+
+fn set_target(
+    bytes: &mut [u8],
+    types: &AdsTypeCache,
+    target: f64,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let step_type = types.get_type_info("ST_RecipeStep").ok_or("unknown type")?;
+
+    let mut step: Step = from_bytes(bytes, step_type, types)?;
+    step.target = target;
+    to_bytes(&step, bytes, step_type, types)?;
+
+    Ok(())
+}
+```
+
+Then write `bytes` back to the PLC.
+
+`to_vec` returns new bytes instead. **Don't use it for function blocks**, or for types that contain them.
+A function block also stores pointers that the PLC needs, and `to_vec` replaces them with zeros. `to_bytes`
+keeps them, as long as you give it the bytes that you read.
+
+## Types
+
+| PLC type                                  | Rust type                             |
+|-------------------------------------------|---------------------------------------|
+| `BOOL`, `BIT`                             | `bool`                                |
+| `INT`, `UDINT`, `LREAL` and other numbers | Any number type                       |
+| `BYTE`, `WORD`, `DWORD`, `LWORD`          | Any number type                       |
+| `TIME`                                    | A number, in milliseconds             |
+| `DT`                                      | A number, in seconds since 1970       |
+| `STRING`, `WSTRING`                       | `String`                              |
+| `ARRAY`                                   | `Vec<T>` or `[T; N]`                  |
+| `ARRAY` with several dimensions           | `Vec<Vec<T>>` or `[[T; N]; M]`        |
+| `STRUCT`, `FUNCTION_BLOCK`                | A struct or a tuple                   |
+| Enum                                      | An enum or a number                   |
+| Alias                                     | The same as for the type it refers to |
+
+Numbers are converted for you, if the value stays exactly the same. For example, you can write `1u32` to a
+`DINT` or a `REAL`, but writing `-1` to a `UDINT` or `1.5` to a `DINT` gives an error. The one exception is
+an `f64` that you write to a `REAL`, which is rounded.
+
+## Enums
+
+Enums are matched by name, not by number. This Rust enum has only some of the PLC's names, and one of its
+own:
+
+```iecst
+TYPE E_RecipeStepCommand :
+(
+    Idle := 0,
+    Heat,
+    Cool,
+    Mix,
+    Pump
+) BYTE;
+END_TYPE
+```
+
+```rust
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Serialize, Deserialize)]
+enum Command {
+    #[serde(rename = "Idle")] // The name in the PLC
+    Off,
+    Heat,
+    Cool,
+    #[serde(other)] // All other names
+    Other,
+}
+```
+
+| Value in the PLC | As `Command` | As a number | As a `Value`   |
+|------------------|--------------|-------------|----------------|
+| `Idle`           | `Off`        | `0`         | `Enum("Idle")` |
+| `Heat`           | `Heat`       | `1`         | `Enum("Heat")` |
+| `Mix`            | `Other`      | `3`         | `Enum("Mix")`  |
+| `99`             | Error        | `99`        | A number, `99` |
+
+- **Names that your enum doesn't have** give an error, unless it has a variant with `#[serde(other)]`. You
+  can't write that variant, because the PLC doesn't know its name.
+- **A PLC variable can hold a number without a name**, such as `99` here. If that can happen, read it as a
+  number or a `Value`.
+- **Numbers in your Rust enum are ignored**, such as `Running = 99`. The PLC's numbers are always used.
+- **To match by number instead**, use the [`serde_repr`](https://docs.rs/serde_repr) crate.
+- **Variants can't contain data**, such as `Heat(f64)`, because PLC enums are only numbers.
+
+## Calling methods
+
+A method has a list of inputs and outputs instead of one type. This one has two inputs and two outputs:
+
+```iecst
+{attribute 'TcRpcEnable'}
+METHOD DivideValues : DINT
+VAR_INPUT
+    nNumerator, nDenominator : DINT;
+END_VAR
+VAR_OUTPUT
+    nRemainder : DINT;
+END_VAR
+```
+
+`to_rpc_fields` converts the inputs, and `from_rpc_fields` converts the outputs:
+
+```rust
+use std::rc::Rc;
+use tcads_serde::resolvers::{ResolvedField, resolve_indirection};
+use tcads_serde::{
+    AdsTypeCache, Error, Result, TypeProvider, from_rpc_fields, to_rpc_fields,
+};
+
+/// Finds the type and position of each input or output.
+fn fields<'a>(names: &[&str], types: &'a AdsTypeCache) -> Result<Rc<[ResolvedField<'a>]>> {
+    let mut offset = 0;
+    names
+        .iter()
+        .map(|&name| {
+            let type_info = types
+                .get_type_info(name)
+                .ok_or_else(|| Error::TypeNotFound(name.into()))?;
+            let type_info = resolve_indirection(type_info, types, types.get_platform_ptr_size())?;
+
+            let field = ResolvedField::new(offset, type_info.size(), type_info);
+            offset += type_info.size();
+            Ok(field)
+        })
+        .collect()
+}
+
+fn divide_inputs(numerator: i32, denominator: i32, types: &AdsTypeCache) -> Result<Vec<u8>> {
+    let mut bytes = vec![0; 8]; // Two DINTs
+    let inputs = fields(&["DINT", "DINT"], types)?;
+
+    to_rpc_fields((numerator, denominator), &mut bytes, inputs, types)?;
+    Ok(bytes)
+}
+
+fn divide_outputs(bytes: &[u8], types: &AdsTypeCache) -> Result<(i32, i32)> {
+    let outputs = fields(&["DINT", "DINT"], types)?;
+
+    from_rpc_fields(bytes, outputs, types)
+}
+```
+
+- **Inputs** are the `VAR_INPUT` and `VAR_IN_OUT` variables, in the order they are declared.
+- **Outputs** start with the return value, if there is one, followed by the `VAR_OUTPUT` and `VAR_IN_OUT`
+  variables in the order they are declared.
+- **Several values** are a tuple, an array or a struct. Only the order counts, not the names.
+- **One value** is a tuple with one element, such as `(100,)`.
+- **No values** are `()`.
+
+To call the method, send two ADS ReadWrite requests:
+
+| Index group | Index offset | Data to write              | Result                 |
+|-------------|--------------|----------------------------|------------------------|
+| `0xF003`    | `0`          | `MAIN.fbMath#DivideValues` | The handle, as a `u32` |
+| `0xF005`    | The handle   | The inputs                 | The outputs            |
+
+With `tcads-client`, this is one call:
+
+```rust,no_run
+use std::time::Duration;
+use tcads_client::devices::blocking::AdsRuntime;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-  let device = RuntimeDevice::connect(AmsAddr::from_local(851), None)?;
+    let plc = AdsRuntime::connect_local(851, Duration::from_secs(5))?;
 
-  let mut provider =
-          AdsTypeCache::new(device.get_upload_info()?.platform_ptr_size().unwrap_or(8));
-  provider.insert_all(device.get_all_type_infos()?.filter_map(|res| res.ok()));
+    let (quotient, remainder): (i32, i32) =
+        plc.rpc("MAIN.fbMath", "DivideValues", (100, 3))?;
+    println!("{quotient}, {remainder}"); // 33, 1
 
-  let sym_info = device.get_symbol_info("MAIN.stVersion")?;
-  let type_info = provider.get_type_info(sym_info.type_name()).unwrap();
-
-  let bytes = device.read_bytes_by_info(&sym_info)?;
-  let version: LibVersion = tcads_serde::from_bytes(&bytes, &type_info, &provider)?;
-
-  println!("{version:#?}");
-
-  Ok(())
+    Ok(())
 }
 ```
 
-Note that `LibVersion` doesn't try to match the PLC struct's field names at all. Only the
-field count, order, and types need to line up. That's the position-based matching
-mentioned above, not a coincidence.
+`rpc` finds the types of the inputs and outputs for you. It takes one value directly, such as `100` instead
+of `(100,)`.
 
-### Writing a value back
+## Reading without a Rust type
+
+`Value` can hold any PLC value, and keeps the names from the PLC. This function returns any variable as
+JSON, with the `serde_json` crate:
 
 ```rust
-use tcads_serde::to_vec;
+use tcads_serde::{AdsTypeCache, TypeProvider, Value, from_bytes};
 
-let bytes = to_vec(&version, &type_info, &provider)?;
-device.write_bytes_by_info(&sym_info, bytes)?;
+fn to_json(
+    bytes: &[u8],
+    type_name: &str,
+    types: &AdsTypeCache,
+) -> Result<String, Box<dyn std::error::Error>> {
+    let type_info = types.get_type_info(type_name).ok_or("unknown type")?;
+    let value: Value = from_bytes(bytes, type_info, types)?;
+
+    Ok(serde_json::to_string_pretty(&value)?)
+}
 ```
 
-`to_vec` allocates a fresh, zero-initialized buffer on every call. If you're writing
-repeatedly and want to reuse one buffer instead, use `to_bytes(&value, &type_info,
-&provider, &mut buf)`.
+Use the names to get a part of it, such as `value["arSteps"][0]["fTarget"]`. This panics if the name
+doesn't exist, and `get` returns `None` instead. You can also change a `Value` and convert it back with
+`to_bytes`.
 
-### Reading into a dynamic `Value`
+## Using it with `tcads-client`
 
-When you don't have, or don't want, a matching Rust type:
+`AdsRuntime` gets the types, reads the bytes and converts them:
 
-```rust
+```rust,no_run
+use std::time::Duration;
+use tcads_client::devices::blocking::AdsRuntime;
 use tcads_serde::Value;
 
-let value: Value = tcads_serde::from_bytes(&bytes, &type_info, &provider)?;
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let plc = AdsRuntime::connect_local(851, Duration::from_secs(5))?;
 
-println!("{:#?}", value);
-// version["iMajor"].as_number()  -> width-preserving access, e.g. Some(UInt(3))
-// version["sVersion"].as_str()   -> Some("3.4.5.0")
-```
+    let mut recipe: Value = plc.read_value("MAIN.fbCurrentRecipe")?;
+    recipe["Id"] = "BATCH_ID_02".into();
+    plc.write_value("MAIN.fbCurrentRecipe", &recipe)?;
 
-### Arrays
-
-```rust
-// ARRAY[0..4] OF LREAL
-let readings: Vec<f64> = tcads_serde::from_bytes(&bytes, &type_info, &provider)?;
-
-// ARRAY[0..2] OF ARRAY[0..3] OF INT
-let grid: Vec<Vec<i16>> = tcads_serde::from_bytes(&bytes, &type_info, &provider)?;
-
-// Fixed-size arrays work too, matched by declared length
-let readings: [f64; 5] = tcads_serde::from_bytes(&bytes, &type_info, &provider)?;
-```
-
-### Enums
-
-```rust
-#[derive(Debug, Serialize, Deserialize)]
-enum State {
-    Idle,
-    Running,
-    Faulted,
+    Ok(())
 }
 ```
 
-PLC enums carry no payload, so only unit variants are supported. `State::Idle` maps
-directly to the matching PLC enum member by name. Serializing or deserializing a variant
-with data (`Faulted(String)`) returns an error rather than silently dropping the payload.
+`write_value` keeps the pointers of function blocks.
 
-A PLC variable can hold a number that has no name in its enum. This happens, for example, when the
-enum has no member for `0` and the PLC program never sets the variable. A Rust enum can't represent
-that, so reading it returns an error. `Value` gives you the plain number instead, and you can also
-read the variable as an integer, such as `i16`.
+## Important notes
 
-> [!NOTE]
-> `Option<T>` has the same restriction in the other direction: PLC memory has no
-> representation for "no value," so `None` fails to serialize rather than being written as
-> a zero that would be indistinguishable from a real value on read-back. Model an
-> optional PLC value with an explicit presence field (a `BOOL`, a status/quality byte)
-> instead of `Option`.
+- **You can't write `None`**, because the PLC has no empty value.
+- **A `STRING` can only hold Windows-1252 characters.** Others are written as codes, such as `&#26085;`,
+  without an error. Use a `WSTRING` for them.
+- **The API can change** until version 1.0.
 
-## Renaming and skipping fields
+## Further reading
 
-A couple of serde's field and variant attributes are worth knowing about, since how they
-behave here depends on the position-based matching described above.
+- [Example 17][example], a recipe that is converted and written to the PLC
+- [`tcads-client`](https://docs.rs/tcads-client), to read and write PLC variables
+- [`tcads-core`](https://docs.rs/tcads-core), for the ADS messages and the type descriptions
+- The [`serde` documentation](https://serde.rs), for its attributes
 
-`#[serde(rename = "...")]` on an enum variant works exactly as you'd expect, since enum
-variants are already matched by name:
-
-```rust
-#[derive(Debug, Serialize, Deserialize)]
-enum State {
-    #[serde(rename = "eIdle")]
-    Idle,
-    #[serde(rename = "eRunning")]
-    Running,
-}
-```
-
-Struct fields work differently. Since matching is positional, `#[serde(rename = "...")]`
-on a struct field has no effect, matching depends only on position and type, never on a
-name. `#[serde(skip)]` still behaves as you'd hope, though: a skipped field is removed
-from the sequence entirely rather than leaving a gap behind, so you can add a Rust-only
-field anywhere in the struct without disturbing the PLC fields around it:
-
-```rust
-#[derive(Debug, Serialize, Deserialize)]
-struct Motor {
-    speed: f32,
-    #[serde(skip)]
-    last_seen: Option<std::time::Instant>,
-    running: bool,
-}
-```
-
-If you want to address struct fields by their actual PLC name instead, for example
-because your Rust and PLC field orders have drifted apart, deserialize into `Value`
-first. `Value::Struct` keeps the PLC's real field names as map keys, and from there you
-can bridge into a renamed, name-matched struct through any ordinary serde format:
-
-```rust
-#[derive(Debug, Serialize, Deserialize)]
-struct LibVersion {
-    #[serde(rename = "iMajor")]
-    major: u16,
-    #[serde(rename = "iMinor")]
-    minor: u16,
-    #[serde(rename = "sVersion")]
-    version_string: String,
-}
-
-let value: tcads_serde::Value = tcads_serde::from_bytes(&bytes, &type_info, &provider)?;
-let version: LibVersion = serde_json::from_value(serde_json::to_value(&value)?)?;
-```
-
-This costs an extra allocation and a JSON round trip (add `serde_json` as a dependency to
-use it), so it's worth reaching for only when position-based matching genuinely doesn't
-fit.
+[example]: https://github.com/fisothemes/tcads-rs/blob/master/examples/src/bin/17_rtime_serde.rs
