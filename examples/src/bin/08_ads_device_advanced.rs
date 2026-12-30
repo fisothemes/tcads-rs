@@ -1,14 +1,12 @@
-//! Example 8: Advanced AdsDevice (Multithreading & Notifications)
+//! Example 8: Sharing a Connection Between Threads
 //! Run with: `cargo run --bin 08_ads_device_advanced`
 //!
-//! This example demonstrates the `Send + Sync` capabilities of `AdsDevice`.
-//! It uses `std::thread` to spawn concurrent reader and writer threads
-//! that interact with the PLC simultaneously over the same multiplexed connection.
+//! This example uses one connection in two threads. One thread sets `MAIN.bIncrement` and
+//! `MAIN.bDecrement`, which change `MAIN.nCount`. The other one prints each new count.
 //!
 //! ## PREREQUISITE
 //!
-//! Open `examples/twincat/TcAdsExamples.sln` in TwinCAT XAE, activate
-//! the configuration on your local machine, and put the PLC into RUN mode.
+//! TwinCAT must run the project `twincat/TcAdsExamples.sln` on this computer, in Run mode.
 
 use std::thread;
 use std::time::Duration;

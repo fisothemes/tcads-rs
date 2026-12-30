@@ -14,6 +14,7 @@
 //!
 //! TwinCAT must be in Run mode, and the slave at least in PREOP.
 
+use std::time::Duration;
 use tcads::client::devices::blocking::AdsCoe;
 use tcads::core::{AdsCoeObjectKind, AdsCoeObjectList, AmsNetId};
 
@@ -28,7 +29,11 @@ fn main() -> Result<()> {
         return Err("usage: 45_coe_objects <NET_ID> <ADDRESS>".into());
     };
 
-    let coe = AdsCoe::connect(net_id.parse::<AmsNetId>()?, address.parse()?, None)?;
+    let coe = AdsCoe::connect(
+        net_id.parse::<AmsNetId>()?,
+        address.parse()?,
+        Duration::from_secs(5),
+    )?;
 
     for index in coe.get_objects(AdsCoeObjectList::All)? {
         let object = coe.get_object_info(index)?;

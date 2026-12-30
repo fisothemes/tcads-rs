@@ -1,12 +1,13 @@
-//! Example 11: Advanced Shared Logger
+//! Example 11: Using Two Clients on One Connection
 //! Run with: `cargo run --bin 11_logger_advanced`
 //!
-//! Demonstrates multiplexing: sharing a single AMS connection between a
-//! standard `AdsDevice` (for PLC control) and a `Logger` (for system monitoring).
+//! This example shares one connection between an `AdsDevice` and an `AdsLogger`. The first one sets
+//! `MAIN.bIncrement` three times. The PLC writes a message to the log each time, and the second one prints
+//! it.
 //!
 //! ## PREREQUISITE
 //!
-//! Open `examples/twincat/TcAdsExamples.sln` and put the PLC into RUN mode.
+//! TwinCAT must run the project `twincat/TcAdsExamples.sln` on this computer, in Run mode.
 
 use std::time::Duration;
 use tcads::client::devices::blocking::{AdsDevice, AdsLogger};

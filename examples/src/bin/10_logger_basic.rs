@@ -1,13 +1,12 @@
-//! Example 10: Basic TwinCAT System Logger
+//! Example 10: Reading and Writing the TwinCAT System Log
 //! Run with: `cargo run --bin 10_logger_basic`
 //!
-//! Demonstrates how to connect to the TwinCAT Event Logger (Port 100),
-//! subscribe to system messages, and write our own custom log messages.
+//! This example uses the TwinCAT System Logger (Port 100). It writes a message to the log and prints the
+//! entries that arrive, until it finds its own message or has printed three.
 //!
 //! ## PREREQUISITE
-//! Open `examples/twincat/TcAdsExamples.sln` and put the PLC into RUN mode.
-//! Toggle `MAIN.bIncrement` or `MAIN.bDecrement` manually to generate logs, or
-//! start/stop the PLC to see system state logs.
+//!
+//! TwinCAT must be running on this computer, in either Config or Run mode.
 
 use std::time::Duration;
 use tcads::client::devices::blocking::AdsLogger;

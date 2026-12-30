@@ -1,8 +1,12 @@
-//! Example 5: Real-Time CPU Settings
+//! Example 5: Reading the CPU Settings by Hand
 //! Run with: `cargo run --bin 05_rtime_cpu_settings`
 //!
-//! Demonstrates sending an ADS read request to the TwinCAT Real-Time system (Port 200)
-//! and manually parsing the raw little-endian bytes into a Rust struct.
+//! This example sends an ADS read request to the real-time system (Port 200) and parses the bytes of the
+//! response into a struct. Example 33 does the same with `AdsRealtime`.
+//!
+//! ## PREREQUISITE
+//!
+//! TwinCAT must be running on this computer, in either Config or Run mode.
 
 use tcads::core::protocol::{
     AdsReadRequest, AdsReadResponse, GetLocalNetIdRequest, GetLocalNetIdResponse,

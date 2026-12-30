@@ -1,7 +1,7 @@
-//! Example 31: A PLC Connection That Reconnects.
+//! Example 31: A PLC Connection That Reconnects
 //! Run with: `cargo run --bin 31_app_reconnect`
 //!
-//! This example demonstrates a small struct, `Plc`, for programs where the PLC is one of several
+//! This example has a small struct, `Plc`, for programs where the PLC is one of several
 //! instruments. It keeps the connection working, so the rest of the program can carry on.
 //!
 //! A task reads the PLC every second. It connects again when:
@@ -12,8 +12,7 @@
 //!
 //! ## PREREQUISITE
 //!
-//! Open `twincat/TcAdsExamples.sln` in TwinCAT XAE, activate the configuration
-//! on your local machine, and put the PLC into RUN mode.
+//! TwinCAT must run the project `twincat/TcAdsExamples.sln` on this computer, in Run mode.
 //!
 //! While this runs, try an online change, a login with download, or a restart of TwinCAT.
 

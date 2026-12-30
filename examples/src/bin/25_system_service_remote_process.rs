@@ -1,19 +1,20 @@
-//! Example 25: System Service Process Execution
+//! Example 25: Starting a Program on the Target
 //! Run with: `cargo run --bin 25_system_service_remote_process`
 //!
-//! This example demonstrates how to spawn a process on the host operating system
-//! via the TwinCAT System Service (Port 10000).
+//! This example uses the System Service (Port 10000) to print the time of the target and to start `cmd.exe`.
+//! The command writes the file `tcads_process_test.txt` to `C:\TwinCAT\3.1\Boot`. The file stays there.
 //!
 //! ## PREREQUISITE
 //!
-//! Ensure TwinCAT System Service is running on your local machine or target IPC.
+//! TwinCAT must be running on this computer, in either Config or Run mode. The folder must exist.
 
+use std::time::Duration;
 use tcads::client::Result;
 use tcads::client::devices::blocking::AdsSystemService;
 
 fn main() -> Result<()> {
     println!("Connecting to local System Service (Port 10000)...");
-    let device = AdsSystemService::connect_local(None)?;
+    let device = AdsSystemService::connect_local(Duration::from_secs(5))?;
 
     // 1. Query the target host's local system time
     let local_time = device.get_time_local()?;

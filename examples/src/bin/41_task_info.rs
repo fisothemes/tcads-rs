@@ -14,7 +14,7 @@ use tcads::client::devices::blocking::{AdsDevice, AdsRouter, AdsTask};
 use tcads::core::{AdsPortType, AmsAddr};
 
 fn main() -> Result<()> {
-    let device = AdsDevice::connect(None)?;
+    let device = AdsDevice::connect(Duration::from_secs(5))?;
     let net_id = device.get_local_net_id()?;
     let router = AdsRouter::new(device.clone(), net_id);
 

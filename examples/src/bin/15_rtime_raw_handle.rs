@@ -1,20 +1,17 @@
-//! Example 15: Reading and writing raw bytes using dynamic Handles.
+//! Example 15: Reading and Writing with a Handle
 //! Run with: `cargo run --bin 15_rtime_raw_handle`
 //!
-//! This example demonstrates how to ask the TwinCAT runtime device server for a dynamic handle
-//! to a variable, read its raw bytes, parse them manually using `from_le_bytes`, and write them
-//! back.
+//! This example asks the PLC for a handle to `MAIN.nCount`. It uses the handle to read the bytes of the
+//! variable and to write them back, increased by one.
 //!
-//! ## Note
-//!
-//!  - Handles are fast but must always be released to prevent PLC memory leaks!
-//!  - Handles automatically resolve PLC `REFERENCE TO` and `VAR_IN_OUT` variables under the hood.
+//! Release each handle that you no longer need, because the PLC keeps it in memory. `read_value` and
+//! `write_value` manage the handles for you, see example 19.
 //!
 //! ## PREREQUISITE
 //!
-//! Open `twincat/TcAdsExamples.sln` in TwinCAT XAE,
-//! activate the configuration on your local machine, and put the PLC into RUN mode.
+//! TwinCAT must run the project `twincat/TcAdsExamples.sln` on this computer, in Run mode.
 
+use std::time::Duration;
 use tcads::client::devices::blocking::AdsRuntime;
 use tcads::core::AmsAddr;
 
@@ -23,7 +20,7 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 fn main() -> Result<()> {
     println!("Connecting to the PLC runtime...");
     // 1. Connect to the local PLC runtime (Port 851)
-    let device = AdsRuntime::connect(AmsAddr::from_local(851), None)?;
+    let device = AdsRuntime::connect(AmsAddr::from_local(851), Duration::from_secs(5))?;
 
     // 2. Ask the server for a symbol handle.
     let symbol_name = "MAIN.nCount";

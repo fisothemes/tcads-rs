@@ -8,11 +8,12 @@
 //!
 //! TwinCAT must be running on the target.
 
+use std::time::Duration;
 use tcads::client::Result;
 use tcads::client::devices::blocking::AdsRealtime;
 
 fn main() -> Result<()> {
-    let realtime = AdsRealtime::connect_local(None)?;
+    let realtime = AdsRealtime::connect_local(Duration::from_secs(5))?;
 
     let cpu = realtime.get_cpu_settings()?;
     println!("Windows cores:   {}", cpu.windows_cpus());

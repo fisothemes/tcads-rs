@@ -11,11 +11,12 @@
 //! TwinCAT must be in Run mode with an I/O device in the active configuration. Simulated I/O works
 //! too, but then every slave is reported as not present.
 
+use std::time::Duration;
 use tcads::client::Result;
 use tcads::client::devices::blocking::{AdsDeviceExt, AdsEtherCatMaster, AdsIo};
 
 fn main() -> Result<()> {
-    let io = AdsIo::connect_local(None)?;
+    let io = AdsIo::connect_local(Duration::from_secs(5))?;
 
     for device in io.get_devices()? {
         println!(

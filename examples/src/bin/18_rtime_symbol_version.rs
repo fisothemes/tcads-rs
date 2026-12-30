@@ -1,20 +1,18 @@
-//! Example 18: Monitoring Symbol Version.
+//! Example 18: Noticing Downloads
 //! Run with: `cargo run --bin 18_rtime_symbol_version`
 //!
-//! This example demonstrates how to monitor the PLC's Symbol Version using
-//! the`RuntimeDevice`.
+//! This example prints the symbol version of the PLC, and each new one until you stop it with Ctrl+C.
 //!
-//! The Symbol Version is a 1-byte counter maintained by the TwinCAT Runtime ADS Server. It
-//! increments on a **Login with download**. It does *not* increment during a standard
-//! **Online Change**.
-//!
-//! By setting up a device notification, a client can detect these changes in real-time.
+//! The symbol version changes with each login with download, but not with an online change. Example 40
+//! notices both.
 //!
 //! ## PREREQUISITE
 //!
-//! Open `twincat/TcAdsExamples.sln` in TwinCAT XAE, activate the configuration
-//! on your local machine, and put the PLC into RUN mode.
+//! TwinCAT must run the project `twincat/TcAdsExamples.sln` on this computer, in Run mode.
+//!
+//! While the example runs, log in with a download to see a new version.
 
+use std::time::Duration;
 use tcads::client::devices::blocking::AdsRuntime;
 use tcads::core::AmsAddr;
 
@@ -23,7 +21,7 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 fn main() -> Result<()> {
     println!("Connecting to the PLC runtime...");
     // 1. Connect to the local PLC runtime (Port 851)
-    let device = AdsRuntime::connect(AmsAddr::from_local(851), None)?;
+    let device = AdsRuntime::connect(AmsAddr::from_local(851), Duration::from_secs(5))?;
 
     // 2. Fetch the symbol version.
     let version = device.get_symbol_version()?;

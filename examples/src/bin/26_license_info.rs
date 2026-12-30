@@ -1,29 +1,24 @@
-//! Example 26: Reading Installed Licenses.
+//! Example 26: Listing the Licenses
 //! Run with: `cargo run --bin 26_license_info`
 //!
-//! This example demonstrates how to extract license information from the license server
-//! (port 30) with `AdsLicense`:
-//! - Reading the target's system ID, platform ID, and volume number.
-//! - Listing every installed license with its order number, instance count,
-//!   status, expiry, and name.
-//! - Checking a single license by its ID.
+//! This example uses the license server (Port 30) to print the system ID, the platform ID and the volume
+//! number of the target, and to list its licenses. Then it checks one license by its ID. It only reads.
 //!
-//! The license list is printed in the same layout as Beckhoff's
-//! `adstool <netid> license onlineinfo`, so the two can be compared directly.
+//! The list has the same layout as `adstool <netid> license onlineinfo` from Beckhoff, so you can compare
+//! them. On a development computer, most licenses are 7-day trial licenses.
 //!
 //! ## PREREQUISITE
 //!
-//! TwinCAT must be running on the target, in either Config or Run mode. No PLC
-//! project is needed. On a development machine without purchased licenses,
-//! expect the list to contain 7-day trial licenses.
+//! TwinCAT must be running on this computer, in either Config or Run mode.
 
+use std::time::Duration;
 use tcads::client::Result;
 use tcads::client::devices::blocking::AdsLicense;
 use tcads::core::Guid;
 
 fn main() -> Result<()> {
     println!("Connecting to the license server...");
-    let license = AdsLicense::connect_local(None)?;
+    let license = AdsLicense::connect_local(Duration::from_secs(5))?;
 
     // System identity. The system ID is what Beckhoff licenses are bound to.
     println!("System ID:   {}", license.get_system_id()?);

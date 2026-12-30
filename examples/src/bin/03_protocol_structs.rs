@@ -1,5 +1,12 @@
-//! Example 3: Using Protocol Structs
+//! Example 3: Creating and Parsing Frames
 //! Run with: `cargo run --bin 03_protocol_structs`
+//!
+//! This example sends the same request as example 1, but with `PortConnectRequest` and
+//! `PortConnectResponse` instead of raw bytes. It prints the address that the router gives it.
+//!
+//! ## PREREQUISITE
+//!
+//! TwinCAT must be running on this computer, in either Config or Run mode.
 
 use tcads::core::protocol::{PortConnectRequest, PortConnectResponse};
 use tcads::io::blocking::TcpAmsStream;

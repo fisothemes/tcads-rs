@@ -1,17 +1,15 @@
-//! Example 19: High-level Reading and Writing with Serde.
+//! Example 19: Reading and Writing Structs
 //! Run with: `cargo run --bin 19_rtime_value_methods`
 //!
-//! This example demonstrates the `read_value` and `write_value` methods
-//! on the blocking `RuntimeDevice`. These methods automatically handle
-//! type resolution, handle caching, memory padding, and safe Read-Modify-Write
-//! cycles for complex nested types like Function Blocks.
+//! This example uses `read_value` and `write_value` with a Rust struct. It prints the recipe in
+//! `MAIN.fbCurrentRecipe`, then changes its ID and its first two steps.
 //!
 //! ## PREREQUISITE
 //!
-//! Open `twincat/TcAdsExamples.sln` in TwinCAT XAE, activate the configuration
-//! on your local machine, and put the PLC into RUN mode.
+//! TwinCAT must run the project `twincat/TcAdsExamples.sln` on this computer, in Run mode.
 
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
 use tcads::client::devices::blocking::AdsRuntime;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -19,7 +17,7 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 fn main() -> Result<()> {
     println!("Connecting to the PLC runtime...");
     // 1. Connect to the local PLC runtime (Port 851)
-    let device = AdsRuntime::connect_local(851, None)?;
+    let device = AdsRuntime::connect_local(851, Duration::from_secs(5))?;
     let symbol_name = "MAIN.fbCurrentRecipe";
 
     // 2. Read the value directly from the PLC

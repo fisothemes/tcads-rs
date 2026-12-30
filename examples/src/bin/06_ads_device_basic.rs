@@ -1,15 +1,14 @@
-//! Example 6: Basic AdsDevice Usage
+//! Example 6: Reading the Name and State of the PLC
 //! Run with: `cargo run --bin 06_ads_device_basic`
 //!
-//! This example shows the absolute basics of using the high-level `AdsDevice` client.
-//! Notice how it eliminates the need to manage TCP sockets,
-//! AMS headers, or manual byte packing!
+//! This example uses `AdsDevice`, which creates and parses the frames for you. It asks the PLC for its
+//! name, version and state. It only reads.
 //!
 //! ## PREREQUISITE
 //!
-//! Open `twincat/TcAdsExamples.sln` in TwinCAT XAE,
-//! activate the configuration on your local machine, and put the PLC into RUN mode.
+//! TwinCAT must run the project `twincat/TcAdsExamples.sln` on this computer, in Run mode.
 
+use std::time::Duration;
 use tcads::client::devices::blocking::AdsDevice;
 use tcads::core::AmsAddr;
 
@@ -21,7 +20,7 @@ fn main() -> Result<()> {
     // 1. Connect to the local AMS router (`127.0.0.1:48898`).
     // This automatically handles the PortConnect handshake and
     // spawns background threads to manage incoming and outgoing network traffic.
-    let device = AdsDevice::connect(None)?;
+    let device = AdsDevice::connect(Duration::from_secs(5))?;
 
     // 2. Ask the router for its Local Net ID
     let local_net_id = device.get_local_net_id()?;

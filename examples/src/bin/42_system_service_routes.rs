@@ -8,6 +8,7 @@
 //!
 //! TwinCAT must be running on the target, in either Config or Run mode.
 
+use std::time::Duration;
 use tcads::client::Result;
 use tcads::client::devices::blocking::AdsSystemService;
 use tcads::core::{AdsRouteFlags, AmsNetId};
@@ -15,7 +16,7 @@ use tcads::core::{AdsRouteFlags, AmsNetId};
 const NAME: &str = "tcads-example";
 
 fn main() -> Result<()> {
-    let system = AdsSystemService::connect_local(None)?;
+    let system = AdsSystemService::connect_local(Duration::from_secs(5))?;
 
     // Without NO_OVERRIDE, an existing route with this name would be replaced.
     system.add_route(

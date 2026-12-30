@@ -1,26 +1,28 @@
-//! Example 22: Remote Procedure Calls (RPC).
+//! Example 22: Calling Methods
 //! Run with: `cargo run --bin 22_rtime_rpc`
 //!
-//! This example demonstrates how to invoke methods on a TwinCAT Function Block
-//! using the `rpc` method. It showcases the "0, 1, N" arity rule for inputs
-//! and outputs:
-//! - 0 parameters: Use a unit type `()`
-//! - 1 parameter: Use a bare type (e.g., `i32`)
-//! - N parameters: Use a tuple `(i32, i32)` or any type that serializes as a fixed-length
-//!   sequence: a tuple struct, a named struct, `Vec<T>`, `[T; N]`, or a dynamic `PlcValue::Array`.
+//! This example calls the methods of the function block `MAIN.fbMath` with `rpc`:
+//!
+//! | Number of inputs or outputs | Use                                                  |
+//! |-----------------------------|------------------------------------------------------|
+//! | None                        | `()`                                                 |
+//! | One                         | The value itself, such as `100`                      |
+//! | Several                     | A tuple, such as `(50, 25)`, or a struct or an array |
+//!
+//! The outputs start with the return value, if there is one.
 //!
 //! ## PREREQUISITE
 //!
-//! Open `twincat/TcAdsExamples.sln` in TwinCAT XAE, activate the configuration
-//! on your local machine, and put the PLC into RUN mode.
+//! TwinCAT must run the project `twincat/TcAdsExamples.sln` on this computer, in Run mode.
 
+use std::time::Duration;
 use tcads::client::Result;
 use tcads::client::devices::blocking::AdsRuntime;
 use tcads::core::AmsAddr;
 
 fn main() -> Result<()> {
     println!("Connecting to the PLC runtime...");
-    let device = AdsRuntime::connect(AmsAddr::from_local(851), None)?;
+    let device = AdsRuntime::connect(AmsAddr::from_local(851), Duration::from_secs(5))?;
 
     let fb_path = "MAIN.fbMath";
 

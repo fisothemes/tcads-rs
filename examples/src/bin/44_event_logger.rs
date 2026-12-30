@@ -9,8 +9,8 @@
 //!
 //! ## PREREQUISITE
 //!
-//! Open `twincat/TcAdsExamples.sln` in TwinCAT XAE, activate the configuration, and put the PLC into
-//! RUN mode. Its event class `RecipeEvents` has the texts, and `P_EventsExample` creates the events.
+//! TwinCAT must run the project `twincat/TcAdsExamples.sln` on this computer, in Run mode.
+//! Its event class `RecipeEvents` has the texts, and `P_EventsExample` creates the events.
 
 use std::time::Duration;
 use tcads::client::devices::blocking::{AdsEventLogger, AdsEventReceiver, AdsRuntime};
@@ -25,8 +25,8 @@ const SOURCE_NAME: &str = "tcads-rs example";
 const ENGLISH: u32 = 1033;
 
 fn main() -> Result<()> {
-    let logger = AdsEventLogger::connect_local(None)?;
-    let runtime = AdsRuntime::connect_local(851, None)?;
+    let logger = AdsEventLogger::connect_local(Duration::from_secs(5))?;
+    let runtime = AdsRuntime::connect_local(851, Duration::from_secs(5))?;
 
     println!("Last logged events:");
     for event in logger.get_logged_events(5)? {

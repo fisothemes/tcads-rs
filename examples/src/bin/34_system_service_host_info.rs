@@ -9,11 +9,12 @@
 //!
 //! TwinCAT must be running on the target, in either Config or Run mode.
 
+use std::time::Duration;
 use tcads::client::Result;
 use tcads::client::devices::blocking::AdsSystemService;
 
 fn main() -> Result<()> {
-    let system = AdsSystemService::connect_local(None)?;
+    let system = AdsSystemService::connect_local(Duration::from_secs(5))?;
 
     println!("Host name:         {}", system.get_host_name()?);
     println!("Router address:    {}", system.get_router_socket_address()?);

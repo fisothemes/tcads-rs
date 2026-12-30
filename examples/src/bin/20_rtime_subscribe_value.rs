@@ -1,16 +1,15 @@
-//! Example 20: Subscribing to Symbol Value Changes with Tokio.
+//! Example 20: Subscribing to a Variable with Tokio
 //! Run with: `cargo run --bin 20_rtime_subscribe_value`
 //!
-//! This example demonstrates the asynchronous `subscribe_value` method on the
-//! `RuntimeDevice`. This method automatically handles symbol resolution, registers
-//! handles under the hood, and streams value updates via an async channel receiver.
-//! It also demonstrates what happens when a symbol version changes by surfacing a
-//! `HandleInvalidated` error and how to gracefully unsubscribe from a subscription.
+//! This example prints the next five values of `MAIN.nCount`, and stops after 30 seconds at the latest.
+//!
+//! A login with download ends the subscription, with the error `HandleInvalidated`.
 //!
 //! ## PREREQUISITE
 //!
-//! Open `twincat/TcAdsExamples.sln` in TwinCAT XAE, activate the configuration
-//! on your local machine, and put the PLC into RUN mode.
+//! TwinCAT must run the project `twincat/TcAdsExamples.sln` on this computer, in Run mode.
+//!
+//! While the example runs, set `MAIN.bIncrement` to `TRUE` to see new values.
 
 use std::time::Duration;
 use tcads::client::devices::tokio::AdsRuntime;
@@ -21,7 +20,7 @@ use tcads::core::*;
 async fn main() -> Result<()> {
     println!("Connecting to the PLC runtime...");
     // 1. Connect to the local PLC runtime (Port 851)
-    let device = AdsRuntime::connect(AmsAddr::from_local(851), None).await?;
+    let device = AdsRuntime::connect(AmsAddr::from_local(851), Duration::from_secs(5)).await?;
 
     let sym_name = "MAIN.nCount";
 

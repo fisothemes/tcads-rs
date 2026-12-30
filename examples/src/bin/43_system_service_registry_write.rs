@@ -9,6 +9,7 @@
 //!
 //! TwinCAT must be running on a Windows target, in either Config or Run mode.
 
+use std::time::Duration;
 use tcads::client::Result;
 use tcads::client::devices::blocking::AdsSystemService;
 use tcads::core::{WinRegistryHive, WinRegistryValueType};
@@ -17,7 +18,7 @@ const HIVE: WinRegistryHive = WinRegistryHive::LocalMachine;
 const KEY: &str = r"SOFTWARE\tcads-example";
 
 fn main() -> Result<()> {
-    let system = AdsSystemService::connect_local(None)?;
+    let system = AdsSystemService::connect_local(Duration::from_secs(5))?;
 
     if system
         .get_registry_keys(HIVE, "SOFTWARE")?

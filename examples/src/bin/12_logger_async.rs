@@ -1,12 +1,12 @@
-//! Example 12: Async TwinCAT System Logger
+//! Example 12: Reading and Writing the TwinCAT System Log with Tokio
 //! Run with: `cargo run --bin 12_logger_async`
 //!
-//! Demonstrates how to share a single AMS connection between an async `Logger`
-//! (for subscribing and writing) and a background listener task, using Tokio.
+//! This example prints the entries of the TwinCAT system log in one task, while another one writes three
+//! messages. Both use the same connection.
 //!
-//! This sits between examples 9 and 10 in complexity: like example 9 it uses
-//! only the Logger API without touching PLC symbol handles, but like example 10
-//! it shares a connection and runs concurrent tasks.
+//! ## PREREQUISITE
+//!
+//! TwinCAT must be running on this computer, in either Config or Run mode.
 
 use std::time::Duration;
 use tcads::client::devices::tokio::AdsLogger;

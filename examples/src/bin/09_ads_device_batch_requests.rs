@@ -1,14 +1,15 @@
-//! Example 09: Batch requests (Sum Commands).
+//! Example 9: Using Sum Commands
 //! Run with: `cargo run --bin 09_ads_device_batch_requests`
 //!
-//! This example demonstrates how to use the `SumDevice` to resolve multiple symbol
-//! handles, register them for notifications in a single network round-trip,
-//! stream the data in background threads, and gracefully tear everything down.
+//! A sum command has several reads, writes or subscriptions in one request. This example uses them to get
+//! the handles of `MAIN.bIncrement` and `MAIN.nCount`, and to subscribe to both. It prints their values for
+//! 5 seconds.
 //!
 //! ## PREREQUISITE
 //!
-//! Open `twincat/TcAdsExamples.sln` in TwinCAT XAE,
-//! activate the configuration on your local machine, and put the PLC into RUN mode.
+//! TwinCAT must run the project `twincat/TcAdsExamples.sln` on this computer, in Run mode.
+//!
+//! While the example runs, set `MAIN.bIncrement` to `TRUE` to see new values.
 
 use std::time::Duration;
 use tcads::client::devices::blocking::AdsDevice;

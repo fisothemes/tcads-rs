@@ -1,14 +1,12 @@
-//! Example 13: Advanced Runtime Type System Exploration
+//! Example 13: Listing the Types of the PLC
 //! Run with: `cargo run --bin 13_rtime_type_info_exploration`
 //!
-//! Demonstrates how to perform a deep-scan of a TwinCAT PLC's data type system.
-//! It shows how to classify types (Structs, FBs, Enums) dynamically based on the target
-//! platform's architecture.
+//! This example prints the size of one type, `ST_LibVersion`. Then it lists all types of the PLC with their
+//! category, size and number of fields, except numbers and aliases. It only reads.
 //!
 //! ## PREREQUISITE
 //!
-//! Open `twincat/TcAdsExamples.sln` in TwinCAT XAE,
-//! activate the configuration on your local machine, and put the PLC into RUN mode.
+//! TwinCAT must run the project `twincat/TcAdsExamples.sln` on this computer, in Run mode.
 
 use std::time::Duration;
 use tcads::client::devices::blocking::AdsRuntime;

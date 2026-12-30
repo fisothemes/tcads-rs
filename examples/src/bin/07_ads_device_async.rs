@@ -1,10 +1,13 @@
-//! Example 7: Basic Asynchronous AdsDevice (Tokio)
+//! Example 7: Reading the Name and State of the PLC with Tokio
 //! Run with: `cargo run --bin 07_ads_device_async`
 //!
-//! This example mirrors Example 6 exactly but utilizes the `tokio`
-//! asynchronous runtime. Notice how the API shape remains identical;
-//! you only need to change the import path and await the futures!
+//! This example does the same as example 6, with Tokio.
+//!
+//! ## PREREQUISITE
+//!
+//! TwinCAT must run the project `twincat/TcAdsExamples.sln` on this computer, in Run mode.
 
+use std::time::Duration;
 use tcads::client::devices::tokio::AdsDevice;
 use tcads::core::AmsAddr;
 
@@ -16,7 +19,7 @@ async fn main() -> Result<()> {
 
     // 1. Connect using the Tokio AdsDevice.
     // This spawns non-blocking Tokio tasks for reading and writing!
-    let device = AdsDevice::connect(None).await?;
+    let device = AdsDevice::connect(Duration::from_secs(5)).await?;
 
     // 2. Ask the router for its Local Net ID
     let local_net_id = device.get_local_net_id().await?;

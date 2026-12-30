@@ -8,9 +8,9 @@
 //!
 //! ## PREREQUISITE
 //!
-//! Open `twincat/TcAdsExamples.sln` in TwinCAT XAE, activate the configuration
-//! on your local machine, and put the PLC into RUN mode. While the example runs, change something in
-//! the program and log in with an online change.
+//! TwinCAT must run the project `twincat/TcAdsExamples.sln` on this computer, in Run mode.
+//!
+//! While the example runs, change something in the program and log in with an online change.
 
 use std::thread::sleep;
 use std::time::Duration;
@@ -19,7 +19,7 @@ use tcads::client::{Error, Result};
 use tcads::core::AmsAddr;
 
 fn main() -> Result<()> {
-    let plc = AdsRuntime::connect(AmsAddr::from_local(851), None)?;
+    let plc = AdsRuntime::connect(AmsAddr::from_local(851), Duration::from_secs(5))?;
 
     loop {
         let changes = match plc.subscribe_online_change_count() {

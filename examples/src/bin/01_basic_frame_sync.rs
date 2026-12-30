@@ -1,5 +1,11 @@
-//! Example 1: Basic Synchronous Frame
+//! Example 1: Sending an AMS Frame
 //! Run with: `cargo run --bin 01_basic_frame_sync`
+//!
+//! This example registers a port at the AMS router and prints the frame that the router sends back.
+//!
+//! ## PREREQUISITE
+//!
+//! TwinCAT must be running on this computer, in either Config or Run mode.
 
 use tcads::core::{AmsCommand, AmsFrame};
 use tcads::io::blocking::TcpAmsStream;

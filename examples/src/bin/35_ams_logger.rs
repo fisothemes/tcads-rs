@@ -19,7 +19,7 @@ use tcads::client::devices::blocking::AdsAmsLogger;
 use tcads::core::AmsLoggerMode;
 
 fn main() -> Result<()> {
-    let logger = AdsAmsLogger::connect_local(None)?;
+    let logger = AdsAmsLogger::connect_local(Duration::from_secs(5))?;
 
     println!("Mode:          {:?}", logger.get_mode()?);
     println!("Auto save:     {}", logger.is_auto_save()?);

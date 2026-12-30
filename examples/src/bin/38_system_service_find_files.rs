@@ -8,12 +8,13 @@
 //!
 //! TwinCAT must be running on the target, in either Config or Run mode.
 
+use std::time::Duration;
 use tcads::client::Result;
 use tcads::client::devices::blocking::AdsSystemService;
 use tcads::core::AdsFilePathType;
 
 fn main() -> Result<()> {
-    let system = AdsSystemService::connect_local(None)?;
+    let system = AdsSystemService::connect_local(Duration::from_secs(5))?;
 
     // Paths are relative to the boot directory, wherever that is on the target.
     let base = AdsFilePathType::BootPath;

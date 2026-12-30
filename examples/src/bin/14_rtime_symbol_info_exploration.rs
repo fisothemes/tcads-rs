@@ -1,14 +1,12 @@
-//! Example 14: Symbol Information Exploration
+//! Example 14: Listing the Variables of the PLC
 //! Run with: `cargo run --bin 14_rtime_symbol_info_exploration`
 //!
-//! Demonstrates how to query symbol metadata from a TwinCAT PLC runtime.
-//! It shows how to fetch upload statistics, look up a single symbol by name,
-//! and perform a full scan of every symbol in the PLC's symbol table.
+//! This example prints the type, size and address of one variable, `MAIN.nCount`. Then it lists all
+//! variables of the PLC with their type and size. It only reads.
 //!
 //! ## PREREQUISITE
 //!
-//! Open `twincat/TcAdsExamples.sln` in TwinCAT XAE,
-//! activate the configuration on your local machine, and put the PLC into RUN mode.
+//! TwinCAT must run the project `twincat/TcAdsExamples.sln` on this computer, in Run mode.
 
 use std::time::Duration;
 use tcads::client::devices::blocking::AdsRuntime;

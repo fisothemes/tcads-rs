@@ -1,19 +1,16 @@
-//! Example 17: Serialization and deserialization with complex nested recipes.
+//! Example 17: Converting a Recipe Yourself
 //! Run with: `cargo run --bin 17_rtime_serde`
 //!
-//! This example demonstrates the power of `tcads-serde` by simulating a Recipe Management system.
-//! We define a `Recipe` containing an array of `RecipeStep` structs, which in turn contain
-//! an enum (`StepCommand`).
+//! This example gets the PLC's types, converts a Rust struct to bytes with `tcads-serde`, and writes them to
+//! `MAIN.fbCurrentRecipe`. Then it reads the recipe back. It replaces the current recipe.
 //!
-//! Because the high-level `read_value` and `write_value` wrappers are not yet used here,
-//! this example shows the raw pipeline: fetching type metadata, explicitly invoking
-//! `tcads_serde::to_bytes`, writing the bytes, and reading them back for deserialization.
+//! `write_value` does all of this in one call, see example 19.
 //!
 //! ## PREREQUISITE
 //!
-//! Open `twincat/TcAdsExamples.sln` in TwinCAT XAE, activate the configuration
-//! on your local machine, and put the PLC into RUN mode.
+//! TwinCAT must run the project `twincat/TcAdsExamples.sln` on this computer, in Run mode.
 
+use std::time::Duration;
 use tcads::client::devices::blocking::AdsRuntime;
 use tcads::core::AmsAddr;
 use tcads::serde::{AdsTypeCache, Deserialize, Serialize, TypeProvider};
@@ -23,7 +20,7 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 fn main() -> Result<()> {
     println!("Connecting to the PLC runtime...");
     // 1. Connect to the local PLC runtime (Port 851)
-    let device = AdsRuntime::connect(AmsAddr::from_local(851), None)?;
+    let device = AdsRuntime::connect(AmsAddr::from_local(851), Duration::from_secs(5))?;
 
     // 2. Fetch the PLC metadata.
     // For this example, we use a "brute-force" approach by downloading the entire

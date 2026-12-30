@@ -1,8 +1,12 @@
-//! Example 4: Chaining Protocols - Router Handshake & Device Info
+//! Example 4: Several Requests on One Connection
 //! Run with: `cargo run --bin 04_chaining_protocols`
 //!
-//! Demonstrates chaining multiple core protocol requests to perform a
-//! full router handshake and query a PLC for its device information.
+//! This example asks the router for an address and its AMS Net ID. Then it asks the System Service
+//! (Port 10000) for its name and version.
+//!
+//! ## PREREQUISITE
+//!
+//! TwinCAT must be running on this computer, in either Config or Run mode.
 
 use tcads::core::protocol::{
     AdsReadDeviceInfoRequest, AdsReadDeviceInfoResponse, GetLocalNetIdRequest,
@@ -26,16 +30,16 @@ fn main() -> Result<()> {
     let netid_resp = GetLocalNetIdResponse::try_from(&stream.read_frame()?)?;
     let local_net_id = netid_resp.net_id();
 
-    // 3. Read Device Info from the TcEventLogger (Port 110)
-    //    If you want to read from the runtime PLC project, use port 851
-    let target = AmsAddr::new(local_net_id, 110);
+    // 3. Read the name and version of the System Service (Port 10000)
+    //    For the PLC, use port 851
+    let target = AmsAddr::new(local_net_id, 10000);
     let device_info_req = AdsReadDeviceInfoRequest::new(target, source, InvokeId::default());
 
     stream.write_frame(&device_info_req.into_frame())?;
     let info_resp = AdsReadDeviceInfoResponse::try_from(&stream.read_frame()?)?;
 
-    println!("Target PLC Name: {}", info_resp.device_name());
-    println!("Target PLC Version: {:?}", info_resp.version());
+    println!("Name: {}", info_resp.device_name());
+    println!("Version: {}", info_resp.version());
 
     Ok(())
 }

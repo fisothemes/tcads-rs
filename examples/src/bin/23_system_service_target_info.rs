@@ -1,14 +1,14 @@
-//! Example 23: System Service Target Information
+//! Example 23: Reading Information About the Target
 //! Run with: `cargo run --bin 23_system_service_target_info`
 //!
-//! This example demonstrates how to interact with the TwinCAT System Service (Port 10000)
-//! to query hardware, OS platform, TwinCAT product version, and active project metadata.
+//! This example uses the System Service (Port 10000) to print the TwinCAT version, the platform, the name of
+//! the active project and the description of the target as XML. It only reads.
 //!
 //! ## PREREQUISITE
 //!
-//! Ensure TwinCAT System Service and a TwinCAT Project is running on your local machine
-//! or target IPC.
+//! TwinCAT must be running on this computer, in either Config or Run mode.
 
+use std::time::Duration;
 use tcads::client::Result;
 use tcads::client::devices::blocking::AdsSystemService;
 
@@ -16,7 +16,7 @@ fn main() -> Result<()> {
     println!("Connecting to local System Service (Port 10000)...");
 
     // 1. Connect to the local System Service via local AMS router
-    let device = AdsSystemService::connect_local(None)?;
+    let device = AdsSystemService::connect_local(Duration::from_secs(5))?;
 
     // 2. Read TwinCAT Product Version
     let version = device.get_product_version()?;

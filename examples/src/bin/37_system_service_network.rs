@@ -9,11 +9,12 @@
 //!
 //! TwinCAT must be running on the target, in either Config or Run mode. Only tested on Windows.
 
+use std::time::Duration;
 use tcads::client::Result;
 use tcads::client::devices::blocking::AdsSystemService;
 
 fn main() -> Result<()> {
-    let system = AdsSystemService::connect_local(None)?;
+    let system = AdsSystemService::connect_local(Duration::from_secs(5))?;
 
     for adapter in system.get_network_adapters()? {
         let mac: Vec<_> = adapter

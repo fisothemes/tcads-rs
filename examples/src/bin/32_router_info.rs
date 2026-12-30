@@ -8,11 +8,12 @@
 //!
 //! TwinCAT must be running on the target, in either Config or Run mode.
 
+use std::time::Duration;
 use tcads::client::Result;
 use tcads::client::devices::blocking::AdsRouter;
 
 fn main() -> Result<()> {
-    let router = AdsRouter::connect_local(None)?;
+    let router = AdsRouter::connect_local(Duration::from_secs(5))?;
 
     let info = router.get_info()?;
     println!(

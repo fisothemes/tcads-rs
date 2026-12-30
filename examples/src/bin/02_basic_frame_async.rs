@@ -1,5 +1,11 @@
-//! Example 2: Basic Asynchronous Frame (Tokio)
+//! Example 2: Sending an AMS Frame with Tokio
 //! Run with: `cargo run --bin 02_basic_frame_async`
+//!
+//! This example does the same as example 1, with Tokio.
+//!
+//! ## PREREQUISITE
+//!
+//! TwinCAT must be running on this computer, in either Config or Run mode.
 
 use tcads::core::{AmsCommand, AmsFrame};
 use tcads::io::tokio::TcpAmsStream;

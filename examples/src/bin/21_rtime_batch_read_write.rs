@@ -1,21 +1,18 @@
-//! Example 21: Batch Reading and Writing.
+//! Example 21: Reading and Writing Several Variables
 //! Run with: `cargo run --bin 21_rtime_batch_read_write`
 //!
-//! This example demonstrates `read_multi_values` and `write_multi_values`, which
-//! bundle several symbol reads or writes into a single network round trip instead
-//! of one round trip per symbol.
+//! This example uses `write_multi_values` and `read_multi_values`, which need only one request for several
+//! variables. It sets `MAIN.bIncrement`, and changes the ID and the first three steps of the recipe in
+//! `MAIN.fbCurrentRecipe`.
 //!
-//! ## Note
-//!
-//! If any single symbol in the batch fails to resolve, read, or write, the whole call returns that
-//! error.
+//! If one variable fails, the whole call returns its error.
 //!
 //! ## PREREQUISITE
 //!
-//! Open `twincat/TcAdsExamples.sln` in TwinCAT XAE, activate the configuration
-//! on your local machine, and put the PLC into RUN mode.
+//! TwinCAT must run the project `twincat/TcAdsExamples.sln` on this computer, in Run mode.
 
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
 use tcads::client::Result;
 use tcads::client::devices::blocking::AdsRuntime;
 use tcads::core::AmsAddr;
@@ -23,7 +20,7 @@ use tcads::core::AmsAddr;
 fn main() -> Result<()> {
     println!("Connecting to the PLC runtime...");
     // 1. Connect to the local PLC runtime (Port 851)
-    let device = AdsRuntime::connect(AmsAddr::from_local(851), None)?;
+    let device = AdsRuntime::connect(AmsAddr::from_local(851), Duration::from_secs(5))?;
 
     // 2. Build the recipe steps to be written.
     let partial_steps: Vec<(String, RecipeStep)> = (0..3)

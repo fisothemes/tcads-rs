@@ -1,16 +1,17 @@
-//! Example 16: Reading and writing raw bytes using Symbol Info (Async).
+//! Example 16: Reading and Writing by Address
 //! Run with: `cargo run --bin 16_rtime_raw_symbol`
 //!
-//! This example demonstrates how to bypass handles and use absolute memory offsets
-//! (`IndexGroup` and `IndexOffset`) via `AdsSymbolInfo` using the `tokio` async client.
+//! This example asks the PLC for the address of `MAIN.nCount` in memory. It uses the address to read the
+//! bytes of the variable and to write them back, increased by one. It uses Tokio.
 //!
-//! This is safer than handles as there are no memory leaks.
+//! No handle has to be released, but an online change can move the variable. Then the address is wrong, so
+//! ask for it again.
 //!
 //! ## PREREQUISITE
 //!
-//! Open `twincat/TcAdsExamples.sln` in TwinCAT XAE,
-//! activate the configuration on your local machine, and put the PLC into RUN mode.
+//! TwinCAT must run the project `twincat/TcAdsExamples.sln` on this computer, in Run mode.
 
+use std::time::Duration;
 use tcads::client::devices::tokio::AdsRuntime;
 use tcads::core::AmsAddr;
 
@@ -19,7 +20,7 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 #[tokio::main]
 async fn main() -> Result<()> {
     println!("Connecting to the PLC runtime...");
-    let device = AdsRuntime::connect(AmsAddr::from_local(851), None).await?;
+    let device = AdsRuntime::connect(AmsAddr::from_local(851), Duration::from_secs(5)).await?;
 
     // 2. Ask the server for a symbol's information.
     let symbol_name = "MAIN.nCount";
