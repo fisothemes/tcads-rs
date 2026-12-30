@@ -2,7 +2,7 @@
 [![Documentation](https://docs.rs/tcads/badge.svg)](https://docs.rs/tcads)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-# TwinCAT ADS for Rust
+# TwinCAT ADS - Rust
 
 `tcads` is a native Rust implementation of Beckhoff's TwinCAT ADS protocol.
 
