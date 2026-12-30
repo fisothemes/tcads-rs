@@ -770,6 +770,29 @@ mod tests {
         );
     }
 
+    /// The PLC gives `LTIME` no number type, and it has 8 bytes on a 32-bit PLC too.
+    #[test]
+    fn ltime_has_eight_bytes_on_every_plc() {
+        let ltime = number_type("LTIME", AdsTypeId::BigType, 8);
+        for pointer_size in [4, 8] {
+            let types = AdsTypeCache::new(pointer_size);
+            let bytes = to_vec(3_600_000_000_000_001u64, &ltime, &types).unwrap();
+            assert_eq!(bytes, 3_600_000_000_000_001u64.to_le_bytes());
+            let value: u64 = from_bytes(&bytes, &ltime, &types).unwrap();
+            assert_eq!(value, 3_600_000_000_000_001);
+        }
+    }
+
+    #[test]
+    fn pointer_sized_integers_follow_the_plc() {
+        for size in [4u8, 8] {
+            let uxint = number_type("__UXINT", AdsTypeId::BigType, size.into());
+            let bytes = to_vec(7u32, &uxint, &AdsTypeCache::new(size)).unwrap();
+            assert_eq!(bytes.len(), size as usize);
+            assert_eq!(bytes[0], 7);
+        }
+    }
+
     fn write_text(type_id: AdsTypeId, size: u32, text: &str) -> crate::Result<Vec<u8>> {
         let text_type = number_type("Text", type_id, size);
         to_vec(text, &text_type, &AdsTypeCache::new(8))

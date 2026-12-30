@@ -216,24 +216,24 @@ pub fn missing_types(type_info: &AdsTypeInfo, provider: &impl TypeProvider) -> V
 
 /// Returns the type a value is stored as, for a type that holds a number.
 ///
-/// Usually this is the type's own [`AdsTypeId`]. Pointers, references, interfaces and the
-/// pointer-sized integers (`UXINT`, `XWORD` and `XINT`) have no number type there, so it follows
-/// from the pointer size of the platform. `type_info` must not be an alias.
+/// Usually this is the type's own [`AdsTypeId`]. Some types have no number type there. For pointers,
+/// references and interfaces it follows from the pointer size of the platform. For `LTIME`, which
+/// always has 8 bytes, and the pointer-sized integers (`UXINT`, `XWORD` and `XINT`), it follows from
+/// the size of the type. `type_info` must not be an alias.
 pub fn resolve_number_type(
     type_info: &AdsTypeInfo,
     platform_ptr_size: u8,
 ) -> Result<AdsTypeId, crate::Error> {
-    let is_pointer_sized = match AdsTypeCategory::determine(type_info, platform_ptr_size) {
-        AdsTypeCategory::Pointer | AdsTypeCategory::Reference | AdsTypeCategory::Interface => true,
-        AdsTypeCategory::Primitive => type_info.type_id() == AdsTypeId::BigType,
-        _ => false,
+    let size = match AdsTypeCategory::determine(type_info, platform_ptr_size) {
+        AdsTypeCategory::Pointer | AdsTypeCategory::Reference | AdsTypeCategory::Interface => {
+            u32::from(platform_ptr_size)
+        }
+        AdsTypeCategory::Primitive if type_info.type_id() == AdsTypeId::BigType => type_info.size(),
+        _ => return Ok(type_info.type_id()),
     };
-    if !is_pointer_sized {
-        return Ok(type_info.type_id());
-    }
 
     let is_signed = matches!(type_info.name(), "XINT" | "__XINT");
-    match (platform_ptr_size, is_signed) {
+    match (size, is_signed) {
         (2, false) => Ok(AdsTypeId::UInt16),
         (4, false) => Ok(AdsTypeId::UInt32),
         (8, false) => Ok(AdsTypeId::UInt64),
@@ -241,7 +241,10 @@ pub fn resolve_number_type(
         (4, true) => Ok(AdsTypeId::Int32),
         (8, true) => Ok(AdsTypeId::Int64),
         (n, _) => Err(crate::Error::TypeMismatch {
-            expected: format!("a 4- or 8-byte pointer, but the platform uses {n}-byte pointers"),
+            expected: format!(
+                "a number of 2, 4 or 8 bytes, but {} has {n}",
+                type_info.name()
+            ),
         }),
     }
 }
