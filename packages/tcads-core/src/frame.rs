@@ -1,4 +1,4 @@
-use crate::ams::{AmsCommand, AmsTcpHeader};
+use crate::ams::{AmsCommand, AmsTcpHeader, AmsTcpHeaderError};
 
 /// Maximum allowed AMS frame/packet size (64 MiB) to prevent allocation attacks.
 ///
@@ -83,6 +83,42 @@ impl AmsFrame {
         Some(Self { header, payload })
     }
 
+    /// Parses a frame from bytes, which must contain exactly one whole frame.
+    ///
+    /// When you read from a connection, read the 6 bytes of the [`AmsTcpHeader`] first. Its
+    /// [`length`](AmsTcpHeader::length) says how many bytes follow.
+    ///
+    /// # Errors
+    ///
+    /// - [`AmsTcpHeaderError::BufferTooSmall`] if there are not enough bytes for the header.
+    /// - [`AmsTcpHeaderError::InvalidLength`] if the length in the header is not the number of
+    ///   bytes that follow, or is more than [`AMS_FRAME_MAX_LEN`].
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use tcads_core::{AmsCommand, AmsFrame};
+    ///
+    /// let frame = AmsFrame::try_from_slice(&[0x00, 0x10, 2, 0, 0, 0, 0, 0])?;
+    /// assert_eq!(frame.header().command(), AmsCommand::PortConnect);
+    /// assert_eq!(frame.payload(), [0, 0]);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn try_from_slice(bytes: &[u8]) -> Result<Self, AmsTcpHeaderError> {
+        let header = AmsTcpHeader::try_from_slice(bytes)?;
+        let payload = &bytes[AmsTcpHeader::LENGTH..];
+        let expected = header.length() as usize;
+
+        if payload.len() != expected || expected > AMS_FRAME_MAX_LEN {
+            return Err(AmsTcpHeaderError::InvalidLength {
+                expected: expected.min(AMS_FRAME_MAX_LEN),
+                found: payload.len(),
+            });
+        }
+
+        Ok(Self::from_parts(header, payload))
+    }
+
     /// Returns the frame's header.
     pub fn header(&self) -> AmsTcpHeader {
         self.header
@@ -113,6 +149,14 @@ impl AmsFrame {
         vec.extend_from_slice(&self.header.to_bytes());
         vec.extend_from_slice(&self.payload);
         vec
+    }
+}
+
+impl TryFrom<&[u8]> for AmsFrame {
+    type Error = AmsTcpHeaderError;
+
+    fn try_from(bytes: &[u8]) -> Result<Self, Self::Error> {
+        Self::try_from_slice(bytes)
     }
 }
 
@@ -222,5 +266,54 @@ mod tests {
     fn total_size_is_correct() {
         let frame = AmsFrame::new(AmsCommand::GetLocalNetId, [1, 2, 3, 4]);
         assert_eq!(frame.total_size(), AmsTcpHeader::LENGTH + 4);
+    }
+
+    #[test]
+    fn try_from_slice_is_the_opposite_of_to_vec() {
+        for payload in [vec![], vec![1, 2, 3]] {
+            let frame = AmsFrame::new(AmsCommand::AdsCommand, payload);
+            assert_eq!(AmsFrame::try_from_slice(&frame.to_vec()), Ok(frame));
+        }
+    }
+
+    #[test]
+    fn try_from_slice_needs_a_whole_header() {
+        assert_eq!(
+            AmsFrame::try_from_slice(&[0; 5]),
+            Err(AmsTcpHeaderError::BufferTooSmall {
+                expected: 6,
+                found: 5
+            })
+        );
+    }
+
+    #[test]
+    fn try_from_slice_needs_exactly_one_frame() {
+        let bytes = AmsFrame::new(AmsCommand::AdsCommand, [1, 2, 3]).to_vec();
+
+        let too_long = [&bytes[..], &[0]].concat();
+        for (bytes, found) in [(&bytes[..8], 2), (&too_long[..], 4)] {
+            assert_eq!(
+                AmsFrame::try_from_slice(bytes),
+                Err(AmsTcpHeaderError::InvalidLength { expected: 3, found })
+            );
+        }
+    }
+
+    #[test]
+    fn try_from_slice_refuses_oversized_payload() {
+        let length = AMS_FRAME_MAX_LEN + 1;
+        let mut bytes = AmsTcpHeader::new(AmsCommand::AdsCommand, length as u32)
+            .to_bytes()
+            .to_vec();
+        bytes.resize(AmsTcpHeader::LENGTH + length, 0);
+
+        assert_eq!(
+            AmsFrame::try_from_slice(&bytes),
+            Err(AmsTcpHeaderError::InvalidLength {
+                expected: AMS_FRAME_MAX_LEN,
+                found: length
+            })
+        );
     }
 }
