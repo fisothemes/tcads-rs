@@ -25,6 +25,10 @@ pub enum Error {
     UnknownEnumVariant(String, String),
     #[error("Field '{0}' not found in type {1}")]
     UnknownField(String, String),
+    /// A map has to name every field, because the missing ones would be overwritten with zeros. A
+    /// union only needs one.
+    #[error("Field '{0}' of type {1} is missing in the value")]
+    MissingField(String, String),
     #[error(
         "Cannot serialize `None`: PLC memory has no null representation, so `Option::None` \
          would be indistinguishable from a real zero value of type {0} on read-back"
