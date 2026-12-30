@@ -14,6 +14,7 @@
 
 use std::thread::sleep;
 use std::time::Duration;
+use tcads::client::AdsNotification;
 use tcads::client::devices::blocking::AdsRuntime;
 use tcads::client::{Error, Result};
 use tcads::core::AmsAddr;
@@ -34,9 +35,10 @@ fn main() -> Result<()> {
 
         loop {
             match changes.recv() {
-                Ok(sample) => {
-                    let (time, count) = sample.into_parts();
-                    println!("{time}: {count} online change(s) since the last download");
+                Ok(AdsNotification {
+                    timestamp, value, ..
+                }) => {
+                    println!("{timestamp}: {value} online change(s) since the last download");
                     plc.invalidate_symbol_cache();
                 }
                 Err(Error::HandleInvalidated(_)) => {

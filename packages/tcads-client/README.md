@@ -164,6 +164,7 @@ With a notification, the PLC sends you a value when it changes:
 
 ```rust,no_run
 use std::time::Duration;
+use tcads_client::AdsNotification;
 use tcads_client::core::AdsTransMode;
 use tcads_client::devices::blocking::AdsRuntime;
 
@@ -178,8 +179,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
 
     for notification in count_rx.iter() {
-        let count = notification?;
-        println!("{}: {}", count.timestamp(), count.value());
+        let AdsNotification { timestamp, value, .. } = notification?;
+        println!("{timestamp}: {value}");
     }
 
     Ok(())

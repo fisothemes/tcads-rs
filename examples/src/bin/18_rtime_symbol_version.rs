@@ -13,6 +13,7 @@
 //! While the example runs, log in with a download to see a new version.
 
 use std::time::Duration;
+use tcads::client::AdsNotification;
 use tcads::client::devices::blocking::AdsRuntime;
 use tcads::core::AmsAddr;
 
@@ -31,8 +32,10 @@ fn main() -> Result<()> {
     let (recv, _notif_handle) = device.subscribe_symbol_version()?;
 
     for result in recv.iter() {
-        let (timestamp, version) = result?.into_parts();
-        println!("Symbol Version Changed at {}: {}", timestamp, version);
+        let AdsNotification {
+            timestamp, value, ..
+        } = result?;
+        println!("Symbol Version Changed at {timestamp}: {value}");
     }
 
     Ok(())

@@ -718,6 +718,7 @@ dependencies = [
  "futures-core",
  "indexmap",
  "serde",
+ "serde_json",
  "tcads-core",
  "tcads-io",
  "tcads-serde",

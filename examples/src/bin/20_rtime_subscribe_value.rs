@@ -12,6 +12,7 @@
 //! While the example runs, set `MAIN.bIncrement` to `TRUE` to see new values.
 
 use std::time::Duration;
+use tcads::client::AdsNotification;
 use tcads::client::devices::tokio::AdsRuntime;
 use tcads::client::{Error, Result};
 use tcads::core::*;
@@ -40,8 +41,9 @@ async fn main() -> Result<()> {
     let task_handle = tokio::spawn(async move {
         for i in 1..=5 {
             match rx.recv().await {
-                Ok(notif) => {
-                    let (timestamp, value) = notif.into_parts();
+                Ok(AdsNotification {
+                    timestamp, value, ..
+                }) => {
                     println!("[Background] Event {i}: {sym_name} = {value:?} at {timestamp}");
                 }
                 Err(Error::HandleInvalidated(sym)) => {
