@@ -117,19 +117,19 @@ use tcads_core::{AdsReturnCode, AmsFrame};
 fn read_count(frame: &AmsFrame) -> Result<u32, Box<dyn Error>> {
     let response = AdsReadResponse::try_from(frame)?;
 
-    // Did the request reach the device, and did the device accept it?
-    for code in [response.header().error_code(), response.result()] {
-        if code != AdsReturnCode::Ok {
-            return Err(code.into());
-        }
+    if response.result() != AdsReturnCode::Ok {
+        return Err(response.result().into());
     }
 
     Ok(u32::from_le_bytes(response.data().try_into()?))
 }
 ```
 
-Check the header first. If the router can't deliver a request, it puts an error there and sends the data of
-the request back, so the rest of the response has no meaning.
+A device can report an error in two places:
+
+- **In the ADS header:** `try_from` returns it as `ProtocolError::HeaderError`. The router uses this too, if it
+  can't deliver a request.
+- **After the header:** `result` returns it. TwinCAT's own devices do this.
 
 ### Answering requests
 

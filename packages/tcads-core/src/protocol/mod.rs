@@ -43,4 +43,5 @@ pub use get_runtime_type::{GetRuntimeTypeRequest, GetRuntimeTypeResponse};
 pub use port_close::PortCloseRequest;
 pub use port_connect::{PortConnectRequest, PortConnectResponse};
 pub use router_notification::{RouterNotification, RouterState};
+pub(crate) use utils::parse_ads_response;
 pub use utils::{parse_ads_frame, validate_ads_command, validate_ams_command};

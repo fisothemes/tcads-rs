@@ -1,4 +1,4 @@
-use super::{ProtocolError, parse_ads_frame};
+use super::{ProtocolError, parse_ads_frame, parse_ads_response};
 use crate::AmsFrame;
 use crate::ads::{
     AdsCommand, AdsDeviceVersion, AdsError, AdsHeader, AdsReturnCode, AdsString, InvokeId,
@@ -242,7 +242,7 @@ impl TryFrom<&AmsFrame> for AdsReadDeviceInfoResponse {
     type Error = ProtocolError;
 
     fn try_from(value: &AmsFrame) -> Result<Self, Self::Error> {
-        let (header, data) = parse_ads_frame(value, AdsCommand::AdsReadDeviceInfo, false)?;
+        let (header, data) = parse_ads_response(value, AdsCommand::AdsReadDeviceInfo)?;
 
         let (result, version, device_name) = Self::parse_payload(data)?;
 

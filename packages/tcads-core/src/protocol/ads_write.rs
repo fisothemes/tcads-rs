@@ -1,4 +1,4 @@
-use super::{ProtocolError, parse_ads_frame};
+use super::{ProtocolError, parse_ads_frame, parse_ads_response};
 use crate::AmsFrame;
 use crate::ads::{
     AdsCommand, AdsError, AdsHeader, AdsReturnCode, IndexGroup, IndexOffset, InvokeId, StateFlag,
@@ -375,7 +375,7 @@ impl TryFrom<&AmsFrame> for AdsWriteResponse {
     type Error = ProtocolError;
 
     fn try_from(value: &AmsFrame) -> Result<Self, Self::Error> {
-        let (header, data) = parse_ads_frame(value, AdsCommand::AdsWrite, false)?;
+        let (header, data) = parse_ads_response(value, AdsCommand::AdsWrite)?;
 
         Ok(Self {
             header,
