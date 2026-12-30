@@ -1,116 +1,105 @@
-# Connecting over Unix Domain Sockets (UDS)
+# Connecting over Unix domain sockets
 
-On **Beckhoff RT Linux** and **TwinCAT/BSD**, the local AMS router does not listen on
-TCP `127.0.0.1:48898`. It exposes a **Unix domain socket** instead. Clients on the
-same machine should talk to that socket; TCP loopback is not the local path on
-those platforms.
-
-Windows TwinCAT (XAE/XAR) still uses TCP on port 48898. UDS support in this crate
-is compiled only on Unix targets (`cfg(unix)`).
-
-## Default socket path
-
-Beckhoff places the local AMS router socket at:
+On Beckhoff RT Linux and TwinCAT/BSD, the AMS router doesn't use TCP for programs on the same computer. It
+uses a Unix domain socket, which is a file that programs connect to:
 
 ```text
 /run/ams/tcsyssrv.ams.sock
 ```
 
-That path is what `AdsDevice::connect` tries first on Unix. If the socket is
-missing or the connect fails, it falls back to TCP `127.0.0.1:48898`.
+You usually don't have to do anything. `connect`, `connect_local` and `bind` find the socket by themselves, so
+the same code works on Windows, RT Linux and TwinCAT/BSD.
 
-If your image or install uses a different path, call `connect_uds` with that path
-explicitly.
+If the socket doesn't exist or refuses the connection, they use TCP at `127.0.0.1:48898` instead. Any other
+error is returned.
 
-## How `AdsDevice::connect` chooses a transport
+> [!IMPORTANT]
+> Not every user may open the socket. If you get "Permission denied", see
+> [If it doesn't work](#if-it-doesnt-work).
 
-```mermaid
-flowchart TD
-    A["AdsDevice::connect"] --> B{"cfg(unix)?"}
-    B -->|yes| C["Try UDS<br/>/run/ams/tcsyssrv.ams.sock"]
-    B -->|no| E["TCP 127.0.0.1:48898"]
-    C -->|success| D["Use UDS"]
-    C -->|failure| E
-    D --> F["PortConnect handshake"]
-    E --> F
-```
+## Choosing the socket yourself
 
-In both cases a successful local connect still performs a **PortConnect**
-handshake. The router assigns a source AMS address the same way it does over TCP.
+Use `connect_uds` if the socket is at another path, or if you never want to use TCP:
 
-High-level helpers (`AdsRuntime::connect_local`, `AdsSystemService::connect_local`,
-`AdsLicense::connect_local`, `AdsLogger::connect_local`, …) all go through
-`AdsDevice::connect`, so they pick up UDS automatically on RT Linux / TwinCAT/BSD.
-
-## Explicit UDS connect
-
-Use `connect_uds` when you want to force the Unix socket (or a non-default path)
-and skip the TCP fallback:
-
-```rust,no_run
+```rust
 use std::time::Duration;
-use tcads::client::devices::blocking::AdsDevice;
+use tcads::client::devices::blocking::{AdsDevice, AdsRuntime};
+use tcads::core::AmsAddr;
 
-// Blocking (Unix only)
-let device = AdsDevice::connect_uds("/run/ams/tcsyssrv.ams.sock", Duration::from_secs(5))?;
-println!("Source: {}", device.source());
-device.shutdown()?;
-# Ok::<(), Box<dyn std::error::Error>>(())
-```
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let device = AdsDevice::connect_uds("/run/ams/tcsyssrv.ams.sock", Duration::from_secs(5))?;
 
-```rust,no_run
-use tcads::client::devices::tokio::AdsDevice;
+    let target = AmsAddr::new(device.get_local_net_id()?, 851);
+    let plc = AdsRuntime::new(device, target);
 
-// Async (Unix only)
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let device = AdsDevice::connect_uds("/run/ams/tcsyssrv.ams.sock", None).await?;
-    println!("Source: {}", device.source());
-    device.shutdown().await;
+    let count: u32 = plc.read_value("MAIN.nCount")?;
+    println!("{count}");
+
     Ok(())
 }
 ```
 
-At the transport layer the same path is available as
-`tcads_io::{blocking,tokio}::UnixAmsStream` (`AmsStream<UnixStream>`).
-
-## Servers
-
-`tcads-server` follows the same rules. On Unix, `AdsDevice::bind` tries
-`/run/ams/tcsyssrv.ams.sock` first. It falls back to TCP `127.0.0.1:48898` only if the socket does
-not exist or refuses the connection. Any other error is returned, including a port that is already
-in use.
-
-`bind_uds` uses only the socket, at a path you give:
+A server uses `bind_uds`, with its port:
 
 ```rust
 use std::time::Duration;
+use tcads::core::AdsState;
 use tcads::server::devices::blocking::AdsDevice;
+use tcads::server::tasks::AdsRequest;
 
-// Blocking (Unix only)
-let server = AdsDevice::bind_uds("/run/ams/tcsyssrv.ams.sock", 26777, Duration::from_secs(5))?;
-println!("Serving at {}", server.source());
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let server = AdsDevice::bind_uds("/run/ams/tcsyssrv.ams.sock", 26777, Duration::from_secs(5))?;
+
+    for request in server.incoming() {
+        if let AdsRequest::ReadState(responder) = request {
+            responder.ok(AdsState::Run, 0)?;
+        }
+    }
+
+    Ok(())
+}
 ```
 
-As with the blocking `connect_uds`, connecting to the socket has no timeout. The `timeout` limits
-only the wait for the router's answer to the PortConnect handshake.
+> [!IMPORTANT]
+> `connect_uds` and `bind_uds` only exist on Unix systems. Code that uses them doesn't compile on Windows.
 
-## Timeouts
+> [!NOTE]
+> The timeout of the blocking `connect_uds` and `bind_uds` doesn't cover opening the socket, because Rust has
+> no timeout for that. It covers everything after it. The Tokio versions cover both.
 
-| API                    | Connect timeout                                                                     | Command timeout after connect                           |
-|------------------------|-------------------------------------------------------------------------------------|---------------------------------------------------------|
-| Blocking `connect_uds` | **None** – `std::os::unix::net::UnixStream::connect` has no timeout                 | Yes – the `timeout` argument applies to ADS round-trips |
-| Tokio `connect_uds`    | Yes – when `Some(duration)` is passed, connect is wrapped in `tokio::time::timeout` | Yes – same `timeout` applies to later ADS commands      |
+## Sending AMS frames yourself
 
-If you need a bounded connect on the blocking path, either use the Tokio client or
-drive a non-blocking `UnixStream` yourself and pass it into `AdsDevice::new`.
+[`tcads-io`](https://docs.rs/tcads-io) has `UnixAmsStream`, which sends and receives AMS frames over the
+socket:
 
-## Quick checklist
+```rust
+use tcads::io::blocking::UnixAmsStream;
 
-1. On RT Linux / TwinCAT/BSD, prefer `AdsDevice::connect` (auto UDS) or
-   `connect_uds("/run/ams/tcsyssrv.ams.sock", ...)`.
-2. Confirm the socket exists: `ls -l /run/ams/tcsyssrv.ams.sock`.
-3. Do **not** use `connect_uds` when talking to a remote router; use
-   `connect_remote` and a [static route](static-routes.md). For a server, use `bind_remote`
-   instead of `bind_uds`.
-4. On Windows, ignore UDS; use TCP as usual.
+let stream = UnixAmsStream::connect("/run/ams/tcsyssrv.ams.sock")?;
+```
+
+## If it doesn't work
+
+**"Permission denied":** your user isn't allowed to open the socket. Look at its permissions:
+
+```sh
+ls -l /run/ams/tcsyssrv.ams.sock
+```
+
+```text
+srwxrwx--- 1 root tcads 0 Dec 30 04:17 /run/ams/tcsyssrv.ams.sock
+```
+
+Here, only `root` and the members of the group `tcads` can open it. Add your user to the group that you see,
+then log out and in again:
+
+```sh
+sudo usermod -aG tcads <user>
+```
+
+**"Disconnected" or "Connection refused":** the socket doesn't exist or refused the connection, so TCP was
+tried instead. On Beckhoff RT Linux, TCP is only for other computers, so that fails too. Check that TwinCAT is
+running.
+
+**The router is on another computer:** use `connect_remote` or `bind_remote`, see
+[Connecting without a local AMS router](static-routes.md).
