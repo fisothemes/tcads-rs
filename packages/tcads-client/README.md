@@ -22,7 +22,7 @@ The [ADS specification][specification] breaks this table down further.
 
 ```toml
 [dependencies]
-tcads-client = "0.2.0-alpha.2"
+tcads-client = "0.3.0-alpha.1"
 ```
 
 This crate is also part of [`tcads`](https://docs.rs/tcads), as `tcads::client`.

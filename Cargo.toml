@@ -17,7 +17,7 @@ license = "MIT"
 repository = "https://github.com/fisothemes/tcads-rs"
 keywords = ["twincat", "beckhoff", "ads", "plc"]
 categories = ["api-bindings", "network-programming"]
-version = "0.2.0-alpha.2"
+version = "0.3.0-alpha.1"
 
 [workspace.dependencies]
 axum = "0.8"
@@ -29,12 +29,12 @@ futures-core = "0.3"
 indexmap = { version = "2", features = ["serde"] }
 serde = "1"
 serde_json = "1"
-tcads = { path = "packages/tcads", version = "0.2.0-alpha.2" }
-tcads-client = { path = "packages/tcads-client", version = "0.2.0-alpha.2" }
-tcads-core = { path = "packages/tcads-core", version = "0.2.0-alpha.2" }
-tcads-io = { path = "packages/tcads-io", version = "0.2.0-alpha.2" }
-tcads-serde = { path = "packages/tcads-serde", version = "0.2.0-alpha.2" }
-tcads-server = { path = "packages/tcads-server", version = "0.2.0-alpha.2" }
+tcads = { path = "packages/tcads", version = "0.3.0-alpha.1" }
+tcads-client = { path = "packages/tcads-client", version = "0.3.0-alpha.1" }
+tcads-core = { path = "packages/tcads-core", version = "0.3.0-alpha.1" }
+tcads-io = { path = "packages/tcads-io", version = "0.3.0-alpha.1" }
+tcads-serde = { path = "packages/tcads-serde", version = "0.3.0-alpha.1" }
+tcads-server = { path = "packages/tcads-server", version = "0.3.0-alpha.1" }
 tokio-stream = "0.1"
 tokio = "1.47"
 tokio-test = "0.4"

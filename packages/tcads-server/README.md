@@ -14,7 +14,7 @@ servers. The [ADS specification][specification] lists the other ports.
 
 ```toml
 [dependencies]
-tcads-server = "0.2.0-alpha.2"
+tcads-server = "0.3.0-alpha.1"
 ```
 
 The types from [`tcads-core`](https://docs.rs/tcads-core), such as `IndexGroup`, are included as

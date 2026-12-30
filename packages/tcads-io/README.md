@@ -25,7 +25,7 @@ requests and handle notifications for you.
 
 ```toml
 [dependencies]
-tcads-io = "0.2.0-alpha.2"
+tcads-io = "0.3.0-alpha.1"
 ```
 
 The types from `tcads-core`, such as `AmsFrame`, are included as `tcads_io::core`. This crate is also part

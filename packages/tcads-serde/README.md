@@ -14,7 +14,7 @@ It works with any ADS library that can read and write bytes, including your own.
 
 ```toml
 [dependencies]
-tcads-serde = "0.2.0-alpha.2"
+tcads-serde = "0.3.0-alpha.1"
 serde = { version = "1", features = ["derive"] }
 ```
 

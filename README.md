@@ -28,7 +28,7 @@ For any other ADS port, use `AdsDevice` directly.
 
 ```toml
 [dependencies]
-tcads = "0.2.0-alpha.2"
+tcads = "0.3.0-alpha.1"
 ```
 
 The API can change until version 1.0.

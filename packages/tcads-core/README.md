@@ -14,7 +14,7 @@ existing one.
 
 ```toml
 [dependencies]
-tcads-core = "0.2.0-alpha.2"
+tcads-core = "0.3.0-alpha.1"
 ```
 
 This crate is also part of [`tcads`](https://docs.rs/tcads), as `tcads::core`.
