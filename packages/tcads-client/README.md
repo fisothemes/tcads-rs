@@ -1,618 +1,381 @@
+[![Crates.io](https://img.shields.io/crates/v/tcads-client.svg)](https://crates.io/crates/tcads-client)
+[![Documentation](https://docs.rs/tcads-client/badge.svg)](https://docs.rs/tcads-client)
+[![License](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/fisothemes/tcads-rs/blob/master/LICENSE)
+
 # TwinCAT ADS Client
 
-The high-level client layer for the **TwinCAT AMS/ADS** protocol.
+This crate contains `AdsDevice`s that act as clients in the TwinCAT ADS protocol. They request
+services from server devices, such as a PLC runtime, the TwinCAT log or the license server.
 
-This crate takes the typed frames from `tcads-core`, pushes them over a `tcads-io` stream,
-and gives you back device clients you can call from anywhere in your program:
-read a PLC variable by name, subscribe to value changes, call a function block method, tail
-the TwinCAT log, query licenses, or drive the system service on the target IPC.
+Each device has an AMS Net ID and an AMS port. Ports should be assigned according to the following table:
 
-## Features
+| AMS ports      | Used by                                                     |
+|----------------|-------------------------------------------------------------|
+| 1 to 24999     | Beckhoff's servers, such as `851` for the first PLC runtime |
+| 25000 to 25999 | Servers registered with Beckhoff                            |
+| 26000 to 26999 | Your own servers                                            |
+| 32768 and up   | Clients                                                     |
 
-- **Symbol access by name** - `read_value("MAIN.nCount")` and `write_value` resolve the symbol,
-  cache its handle and type metadata, and use `serde` to map PLC memory onto your Rust types.
-- **Batch (Sum) commands** - read or write many symbols in one round trip with
-  `read_multi_values` and `write_multi_values`, or use the raw `read_multi`, `write_multi`,
-  `read_write_multi`, and `add_multi_notifications` on `AdsDevice`.
-- **Notifications** - `subscribe_value` returns a typed receiver. The subscription is deleted on
-  the router when the receiver drops, or explicitly through `unsubscribe`.
-- **RPC** - call methods on function blocks and interfaces with Rust tuples in and tuples out.
-- **Blocking and Tokio** - two implementations with the same shape, chosen with feature flags.
-- **Subsystem devices** - `AdsRuntime` (PLC ports 851, 801–899, 301–399), `AdsLogger` (port 100), `AdsEventLogger` (port 132),
-  `AdsSystemService` (port 10000), `AdsLicense` (port 30), `AdsRouter` (port 1),
-  `AdsRealtime` (port 200), `AdsTask` (task ports such as 350), `AdsIo` (port 300), `AdsEtherCatMaster` (port 65535),
-  `AdsCoe` (EtherCAT address as the port),
-  `AdsAmsLogger` (port 10502), and `AdsDevice` for any port you want to drive by hand.
-  All of them implement `AdsDeviceExt` for shared state/info/read/write helpers.
+The [ADS specification][specification] breaks this table down further.
 
-## Feature Flags
+## Installation
 
-| Flag       | Default | What it enables                                                 |
-|------------|---------|-----------------------------------------------------------------|
-| `blocking` | Yes     | `std::net` sockets and background threads (`devices::blocking`) |
-| `tokio`    | No      | Tokio sockets and background tasks (`devices::tokio`)           |
-
-Both can be enabled at the same time. The two module trees mirror each other, so moving a blocking
-program to async is mostly a matter of adding `.await`.
-
-## Crate Layout
-
-```text
-tcads-client/
-  ├── devices/
-  │     ├── ads_device/      # AdsDevice + AdsDeviceExt: connection and raw ADS commands
-  │     ├── runtime/         # AdsRuntime: symbols, values, subscriptions, RPC
-  │     ├── logger/          # AdsLogger: TwinCAT system log (port 100)
-  │     ├── event_logger/    # AdsEventLogger: TwinCAT 3 messages and alarms (port 132)
-  │     ├── license/         # AdsLicense: license server (port 30)
-  │     ├── router/          # AdsRouter: AMS router status, ports, remotes (port 1)
-  │     ├── realtime/        # AdsRealtime: CPU settings, load and latency (port 200)
-  │     ├── task/            # AdsTask: CPU time and cycle time of a task (port 350, ...)
-  │     ├── ams_logger/      # AdsAmsLogger: capture ADS traffic (port 10502)
-  │     ├── io/              # AdsIo: devices of the I/O configuration (port 300)
-  │     ├── coe/             # AdsCoe: parameters of an EtherCAT device
-  │     ├── ethercat_master/ # AdsEtherCatMaster: EtherCAT states and slaves (port 65535)
-  │     └── system_service/  # AdsSystemService: host OS, files, processes (port 10000)
-  ├── tasks/                 # Reader, writer, and the dispatchers that route frames
-  ├── notification/          # AdsNotification, its channels, and guards that delete on drop
-  └── error.rs
+```toml
+[dependencies]
+tcads-client = "0.2.0-alpha.2"
 ```
 
-## Quick Start
+This crate is also part of [`tcads`](https://docs.rs/tcads), as `tcads::client`.
 
-### Connecting
+| Feature    | Default | Adds                                             |
+|------------|---------|--------------------------------------------------|
+| `blocking` | yes     | `devices::blocking`, clients that use threads    |
+| `tokio`    | no      | `devices::tokio`, the same clients with `.await` |
 
-There are three ways in, and every device client offers all three.
+## Talking to the PLC
 
-```rust
-use std::time::Duration;
-use tcads_client::devices::blocking::AdsRuntime;
-use tcads_core::AmsAddr;
+The most commonly used client is the `AdsRuntime` device. It reads and writes PLC variables, calls methods
+and receives notifications.
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // 1. Through the local AMS router (auto transport).
-    //    Windows: TCP 127.0.0.1:48898.
-    //    Beckhoff RT Linux / TwinCAT/BSD: UDS /run/ams/tcsyssrv.ams.sock (then TCP fallback).
-    //    The router assigns the source address during the PortConnect handshake.
-    let runtime = AdsRuntime::connect(AmsAddr::from_local(851), Duration::from_secs(5))?;
-
-    // 2. Through the local router, but ask it for the local Net ID first.
-    //    Use this when the TwinCAT target system is set to <Local>.
-    let runtime = AdsRuntime::connect_local(851u16, None)?;
-
-    // 3. Straight to a remote router, with no local router on this machine.
-    //    `source` must already exist as a static route on the target.
-    let source: AmsAddr = "192.168.1.10.1.1:32750".parse()?;
-    let target: AmsAddr = "192.168.1.120.1.1:851".parse()?;
-    let runtime = AdsRuntime::connect_remote("192.168.1.120:48898", source, target, None)?;
-
-    Ok(())
-}
-```
-
-The first two go through the local AMS router. Installing TwinCAT installs that router; every ADS
-message passes through it, whether the target is on the same machine or across the network.
-
-- **Windows (XAE/XAR):** the router listens on TCP `127.0.0.1:48898`. `AdsDevice::connect` (and
-  therefore `connect` / `connect_local` on the subsystem clients) opens that socket.
-- **Beckhoff RT Linux / TwinCAT/BSD:** the local router is a Unix domain socket at
-  `/run/ams/tcsyssrv.ams.sock`. On Unix, `AdsDevice::connect` tries that path first and falls back
-  to TCP if the socket is missing. You can force UDS with `AdsDevice::connect_uds`. See
-  [Connecting over Unix Domain Sockets](../../docs/unix-domain-sockets.md).
-
-On Windows, `127.0.0.1` needs the `EnableAmsTcpLoopback` registry key. It is set by default from
-TwinCAT 4024.5 onwards.
-
-The third form is for machines that cannot run TwinCAT at all, and so have no local router: a
-typical Linux or macOS development host, a container, or a bare Windows box. You connect to the
-target's router directly, and your source Net ID has to be registered there first. See
-[Connecting without a local AMS router](../../docs/static-routes.md) for how to add the route and
-what to do when the connection drops.
-
-### Sharing one connection
-
-Connect once, then wrap the same `AdsDevice` in as many subsystem clients as you need. They share
-the socket, the reader, and the writer.
-
-```rust
-use std::time::Duration;
-use tcads_client::devices::blocking::{
-    AdsDevice, AdsLicense, AdsLogger, AdsRuntime, AdsSystemService,
-};
-use tcads_core::{AmsAddr, AmsNetId};
-
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let device = AdsDevice::connect(Duration::from_secs(5))?;
-
-    let runtime = AdsRuntime::new(device.clone(), AmsAddr::from_local(851));
-    let logger = AdsLogger::new(device.clone(), AmsNetId::local());
-    let system = AdsSystemService::new(device.clone(), AmsNetId::local());
-    let license = AdsLicense::new(device.clone(), AmsNetId::local());
-
-    Ok(())
-}
-```
-
-### Reading and writing values
-
-```rust
-use serde::{Deserialize, Serialize};
-use tcads_client::devices::blocking::AdsRuntime;
-use tcads_core::AmsAddr;
-
-#[derive(Debug, Serialize, Deserialize)]
-struct RecipeStep {
-    command: u16,
-    target: f64,
-    duration_ms: u32,
-}
-
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let runtime = AdsRuntime::connect(AmsAddr::from_local(851), None)?;
-
-    let count: u32 = runtime.read_value("MAIN.nCount")?;
-    let recipe_id: String = runtime.read_value("MAIN.fbCurrentRecipe.Id")?;
-    let step: RecipeStep = runtime.read_value("MAIN.fbCurrentRecipe.arSteps[0]")?;
-
-    runtime.write_value("MAIN.bIncrement", true)?;
-    runtime.write_value("MAIN.fbCurrentRecipe.Id", "BATCH_ID_01")?;
-
-    Ok(())
-}
-```
-
-Struct fields match the PLC type by position, not by name. See [`tcads-serde`](../tcads-serde) for
-the mapping rules, including strings, arrays, enums, and aliases.
-
-### Batching
-
-Each `read_value` call costs a round trip. `read_multi_values` and `write_multi_values` bundle
-several into one. If any symbol in the batch fails, the whole call returns that error.
-
-```rust
-use tcads_client::devices::blocking::AdsRuntime;
-use tcads_core::AmsAddr;
-
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let runtime = AdsRuntime::connect(AmsAddr::from_local(851), None)?;
-
-    runtime
-        .write_multi_values()
-        .push("MAIN.bIncrement", &true)
-        .push("MAIN.fbCurrentRecipe.Id", "BATCH_ID_01")
-        .execute()?;
-
-    let mut batch = runtime.read_multi_values(["MAIN.nCount", "MAIN.fbCurrentRecipe.Id"])?;
-
-    let count: u32 = batch.pop_front().unwrap()?;
-    let recipe_id: String = batch.pop_front().unwrap()?;
-
-    Ok(())
-}
-```
-
-Results come back in the order the paths went in. `pop_front`, `pop_back`, `get`, and
-`into_iter_as` each pick the type at the point of use.
-
-### Subscribing to value changes
-
-```rust
-use std::time::Duration;
-use tcads_client::Error;
-use tcads_client::devices::blocking::AdsRuntime;
-use tcads_core::{AdsTransMode, AmsAddr};
-
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let runtime = AdsRuntime::connect(AmsAddr::from_local(851), None)?;
-
-    let (rx, handle) = runtime.subscribe_value::<u32>(
-        "MAIN.nCount",
-        AdsTransMode::ServerOnChange,
-        Duration::ZERO,
-        Duration::ZERO,
-    )?;
-
-    for result in rx.iter().take(5) {
-        match result {
-            Ok(value) => println!("MAIN.nCount = {value}"),
-            Err(Error::HandleInvalidated(path)) => {
-                println!("'{path}' changed under us, resolve it again");
-                break;
-            }
-            Err(err) => return Err(err.into()),
-        }
-    }
-
-    rx.unsubscribe()?;
-
-    Ok(())
-}
-```
-
-Use `AdsTransMode::ServerCycle` with a `cycle_time` for values that change too fast to push on
-every edit.
-
-A device can end a subscription itself, by sending a sample without data. `ValueReceiver` returns
-`HandleInvalidated` for it, and the other receivers return `Disconnected`. A raw receiver from
-`add_notification` yields the empty sample. After that, the receiver is closed.
-
-#### When you read too slowly
-
-A subscription holds up to 10,000 unread samples. When it is full, the oldest one makes room for the
-new one. So a slow reader never holds up the rest of the connection, and always ends up with the
-latest value. `missed` says how many samples were dropped right before the one you got:
+Here is how you can use it:
 
 ```rust,no_run
 use std::time::Duration;
 use tcads_client::devices::blocking::AdsRuntime;
-use tcads_core::{AdsTransMode, AmsAddr};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let runtime = AdsRuntime::connect(AmsAddr::from_local(851), None)?;
+    let plc = AdsRuntime::connect_local(851, Duration::from_secs(5))?;
 
-    let (rx, _handle) = runtime.subscribe_value::<u32>(
+    let count: u32 = plc.read_value("MAIN.nCount")?;
+    plc.write_value("MAIN.nCount", count + 1)?;
+
+    Ok(())
+}
+```
+
+### Connecting
+
+`AdsDevice` data exchange and AMS ports are managed by an AMS router. This means you always need a router either on the host or a remote computer. The router is typically installed alongside an XAE or XAR.
+
+The `AdsRuntime` client device has several methods for communicating with its server counterpart. The following table lists them alongside the location of the router and Net ID.
+
+| Function         | Router              | AMS Net ID of the server                      |
+|------------------|---------------------|-----------------------------------------------|
+| `connect_local`  | On your computer    | The router's own                              |
+| `connect`        | On your computer    | The one you choose, such as the one of a UmRT |
+| `connect_remote` | On another computer | The one you choose                            |
+
+For `connect_remote`, first [add a route][routes] for your program on the other computer.
+
+### Reading and writing several variables
+
+A sum command reads or writes several variables with one request:
+
+```rust,no_run
+use std::time::Duration;
+use tcads_client::devices::blocking::AdsRuntime;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let plc = AdsRuntime::connect_local(851, Duration::from_secs(5))?;
+
+    plc.write_multi_values()
+        .push("MAIN.nCount", &10u32)
+        .push("MAIN.fbCurrentRecipe.Id", "BATCH_ID_01")
+        .execute()?;
+
+    let values = plc.read_multi_values(["MAIN.nCount", "MAIN.fbCurrentRecipe.Id"])?;
+    let count: u32 = values.get(0).ok_or("no count")??;
+    let recipe: String = values.get(1).ok_or("no recipe")??;
+
+    println!("{count}, {recipe}"); // 10, BATCH_ID_01
+
+    Ok(())
+}
+```
+
+The values have the same order as the names. If one variable fails, the whole call returns its error.
+
+### Using structs and enums
+
+With [`serde`](https://docs.rs/serde), you can use your own types:
+
+```rust,no_run
+use serde::{Deserialize, Serialize};
+use std::time::Duration;
+use tcads_client::devices::blocking::AdsRuntime;
+
+#[derive(Debug, Serialize, Deserialize)]
+enum Command {
+    Idle,
+    Heat,
+    Cool,
+    Mix,
+    Pump,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Step {
+    command: Command,
+    target: f64,      // LREAL
+    duration_ms: u32, // TIME
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let plc = AdsRuntime::connect_local(851, Duration::from_secs(5))?;
+
+    let mut step: Step = plc.read_value("MAIN.fbCurrentRecipe.arSteps[0]")?;
+    step.command = Command::Heat;
+    step.target = 65.0;
+    plc.write_value("MAIN.fbCurrentRecipe.arSteps[0]", &step)?;
+
+    Ok(())
+}
+```
+
+Struct fields must have the same order as in the PLC, but their names can differ. Enum variants must
+have the same names. See [`tcads-serde`][serde] for all types.
+
+### Calling methods
+
+```rust,no_run
+use std::time::Duration;
+use tcads_client::devices::blocking::AdsRuntime;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let plc = AdsRuntime::connect_local(851, Duration::from_secs(5))?;
+
+    let (quotient, remainder): (i32, i32) =
+        plc.rpc("MAIN.fbMath", "DivideValues", (100i32, 3i32))?;
+
+    println!("{quotient} remainder {remainder}"); // 33 remainder 1
+
+    Ok(())
+}
+```
+
+Use `()` for no inputs or outputs, the value itself for one, and a tuple/struct/array for several. The outputs
+start with the return value, if there is one, followed by the `VAR_OUTPUT` and `VAR_IN_OUT` variables
+in the order they are declared. In the PLC, the method needs the pragma
+`{attribute 'TcRpcEnable'}`.
+
+### Receiving notifications
+
+With a notification, the PLC sends you a value when it changes:
+
+```rust,no_run
+use std::time::Duration;
+use tcads_client::core::AdsTransMode;
+use tcads_client::devices::blocking::AdsRuntime;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let plc = AdsRuntime::connect_local(851, Duration::from_secs(5))?;
+
+    let (count_rx, _) = plc.subscribe_value::<u32>(
         "MAIN.nCount",
         AdsTransMode::ServerOnChange,
-        Duration::ZERO,
-        Duration::ZERO,
+        Duration::ZERO, // Maximum delay: send changes at once
+        Duration::ZERO, // Cycle time: check as often as possible
     )?;
-    rx.set_limit(50_000);
 
-    while let Ok(n) = rx.recv() {
-        if n.missed() > 0 {
-            eprintln!("Too slow, missed {} samples", n.missed());
-        }
-        println!("MAIN.nCount = {}", n.value());
+    for notification in count_rx.iter() {
+        let count = notification?;
+        println!("{}: {}", count.timestamp(), count.value());
     }
 
     Ok(())
 }
 ```
 
-Every receiver has `set_limit`. Raise it when you need every sample but sometimes read late, or set
-it to 1 when you only want the latest value.
+The first notification has the current value. The timestamp says when the PLC sampled the value, not
+when your program received it. Dropping `count_rx` ends the subscription.
 
-`missed` only counts what the client dropped. TwinCAT's router can drop samples too, when it gets
-too many at once, and nothing tells the client about those. TwinCAT's log then has a `MailboxFull`
-warning, with your client's port as the target.
+### Detecting changes to the PLC program
 
-### Calling PLC methods
+`AdsRuntime` looks up a variable once and caches it, so later calls are faster. Variables of the same type share one type description, which keeps the cache small. When the PLC program changes, the cache can be out of date:
 
-Inputs and outputs follow a 0, 1, N rule: `()` for none, the bare type for one, a tuple for
-several. The output tuple starts with the return value, then `VAR_OUTPUT` and `VAR_IN_OUT`.
+| Change                                | What happens                                       | What to do                                         |
+|---------------------------------------|----------------------------------------------------|----------------------------------------------------|
+| Download                              | Calls and subscriptions return `HandleInvalidated` | Call again, or subscribe again                     |
+| Online change that deletes a variable | The same, for this variable                        | Stop using it                                      |
+| Online change that changes its type   | **You may get wrong values without an error**      | Call `invalidate_symbol_cache` and subscribe again |
 
-```rust
-use tcads_client::devices::blocking::AdsRuntime;
-use tcads_core::AmsAddr;
+To notice online changes, use the `subscribe_online_change_count` method.
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let runtime = AdsRuntime::connect(AmsAddr::from_local(851), None)?;
-    let fb = "MAIN.fbMath";
+## Using the TwinCAT System Logger
 
-    runtime.rpc::<()>(fb, "Reset", ())?;
-    runtime.rpc::<()>(fb, "SetValue", 100i32)?;
+`AdsLogger` reads and writes the messages in the TwinCAT system log, you can see them in your XAE's error list:
 
-    let value: i32 = runtime.rpc(fb, "GetValue", ())?;
-    let (quotient, remainder): (i32, i32) = runtime.rpc(fb, "DivideValues", (100i32, 3i32))?;
-
-    Ok(())
-}
-```
-
-Method handles are cached per instance, so repeated calls on the same function block skip the
-lookup.
-
-### Reading and writing the TwinCAT log
-
-```rust
-use std::thread;
+```rust,no_run
+use std::time::Duration;
+use tcads_client::core::LogMessageType;
 use tcads_client::devices::blocking::AdsLogger;
-use tcads_core::LogMessageType;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let logger = AdsLogger::connect_local(None)?;
+    let logger = AdsLogger::connect_local(Duration::from_secs(5))?;
+    let (entries, _) = logger.subscribe()?;
 
-    let (rx, handle) = logger.subscribe()?;
+    logger.write_log(LogMessageType::HINT, "MyApp", "Started")?;
 
-    let printer = thread::spawn(move || {
-        for entry in rx.iter().take(10).flatten() {
-            println!("[{:?}] {}", entry.message_type(), entry.message());
-        }
-    });
-
-    logger.write_log(LogMessageType::WARNING, "RustClient", "Starting up...")?;
-
-    logger.unsubscribe(handle)?;
-    printer.join().unwrap();
+    let entry = entries.recv()?;
+    println!("{}: {}", entry.value().sender(), entry.value().message()); // MyApp: Started
 
     Ok(())
 }
 ```
 
-`write_log` is the equivalent of `ADSLOGSTR` in Structured Text. Use `write_entry` when you need to
-set the timestamp yourself.
+For messages and alarms of the TwinCAT 3 EventLogger, use `AdsEventLogger`.
 
-### Driving the host system
+## Accessing the system
 
-`AdsSystemService` reaches past the PLC to the machine it runs on: TwinCAT mode, file I/O, host
-processes, routes, the Windows registry, and the system clock.
+`AdsSystemService` works with the computer that TwinCAT runs on. It reads and writes files, starts programs, and changes routes and the registry:
 
-```rust
+```rust,no_run
+use std::time::Duration;
 use tcads_client::devices::blocking::AdsSystemService;
-use tcads_core::AdsFilePathType;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let system = AdsSystemService::connect_local(None)?;
+    let system = AdsSystemService::connect_local(Duration::from_secs(5))?;
 
+    println!("Host name: {}", system.get_host_name()?);
     println!("TwinCAT version: {}", system.get_product_version()?);
-    println!("Target: {}", system.get_target_info()?);
 
-    let dir = r#"C:\TcAdsRust"#;
-    system.create_dir(dir, AdsFilePathType::Generic)?;
-
-    system.start_process_on_host(
-        r#"C:\Windows\System32\cmd.exe"#,
-        dir,
-        "/C echo Hello from tcads-rs > hello.txt",
-        true, // hidden from the user
-    )?;
+    for route in system.get_routes()? {
+        println!("Route: {} {}", route.name(), route.net_id());
+    }
 
     Ok(())
 }
 ```
 
-### Inspecting the router
+## Finding ADS ports
 
-`AdsRouter` shows what is registered on the AMS router, which helps to find out what port a device
-listens on.
+`AdsRouter` lists the devices that are registered at a router:
 
-```rust
+```rust,no_run
+use std::time::Duration;
 use tcads_client::devices::blocking::AdsRouter;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let router = AdsRouter::connect_local(None)?;
+    let router = AdsRouter::connect_local(Duration::from_secs(5))?;
 
     for port in router.get_ports()? {
-        println!("{} {:?} {}", port.port(), port.port_type(), port.name());
+        println!("{} {}", port.port(), port.name()); // 851 Port_851
     }
 
     Ok(())
 }
 ```
 
-### Looking at the I/O
+## More clients
 
-`AdsIo` lists the I/O devices of a target, and `AdsEtherCatMaster` shows the state of an EtherCAT
-master and its slaves.
+| Client              | AMS port                       | Access to                            |
+|---------------------|--------------------------------|--------------------------------------|
+| `AdsLicense`        | 30                             | Installed licenses and system ID     |
+| `AdsRealtime`       | 200                            | CPU settings, load and latency       |
+| `AdsTask`           | Port of the task, such as 350  | CPU time and cycle time of a task    |
+| `AdsIo`             | 300                            | Devices of the I/O configuration     |
+| `AdsEtherCatMaster` | 65535                          | EtherCAT states and slaves           |
+| `AdsCoe`            | EtherCAT address of the device | CoE parameters of an EtherCAT device |
+| `AdsAmsLogger`      | 10502                          | Captures of ADS traffic              |
 
-> Both were only tested in simulation, without real I/O hardware. State changes in particular have
-> never been seen working. Try them somewhere safe first.
+## Talking to any ADS device
 
-```rust
-use tcads_client::devices::blocking::{AdsEtherCatMaster, AdsIo};
+For servers without a client in this crate, use `AdsDevice`. It has the ADS commands, such as `read_device_info`, `read_state`, `write_control`, `read`, `write`, `add_notification` and more:
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let io = AdsIo::connect_local(None)?;
-
-    for device in io.get_devices()? {
-        println!("{} {}", device.net_id(), device.name());
-
-        // Fails for devices that are not EtherCAT masters.
-        if let Ok(master) = AdsEtherCatMaster::connect(device.net_id(), None) {
-            println!("{:?}, {} slaves", master.get_state()?, master.get_slave_count()?);
-        }
-    }
-
-    Ok(())
-}
-```
-
-`find_files` lists a directory, and `get_file_md5` and `get_file_crc32` tell if a file on the target
-is the same as a local one without copying it.
-
-`get_registry_values` and `get_registry_keys` look around in the Windows registry of the target.
-
-### Reading the network settings
-
-`get_network_adapters` and `get_ip_addresses` show the network settings of a target, for example to
-find out which adapter has which address. `resolve_host_name` looks up a name from there, and
-`get_routes` lists the routes configured on it.
-
-`get_twincat_env_vars` tells where TwinCAT is installed on the target, and `expand_env_vars` turns
-paths such as `%TEMP%\log.txt` into the ones used there.
-
-```rust
-use tcads_client::devices::blocking::AdsSystemService;
-
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let system = AdsSystemService::connect_local(None)?;
-
-    for adapter in system.get_network_adapters()? {
-        println!("{}: {:?}", adapter.description(), adapter.ip_addresses());
-    }
-
-    Ok(())
-}
-```
-
-### Raw ADS commands
-
-`AdsDevice` exposes the command set directly when no subsystem client fits, for example reading a
-CPU setting on port 200 or talking to a custom ADS server.
-
-```rust
-use tcads_client::devices::blocking::AdsDevice;
-use tcads_core::{AmsAddr, IndexGroup, IndexOffset};
-
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let device = AdsDevice::connect(None)?;
-    let target = AmsAddr::from_local(851);
-
-    let (version, name) = device.read_device_info(target)?;
-    let (ads_state, device_state) = device.read_state(target)?;
-
-    let bytes = device.read(target, IndexGroup::PLC_MEMORY_BYTES, IndexOffset::new(0), 4)?;
-    device.write(target, IndexGroup::PLC_MEMORY_BYTES, IndexOffset::new(0), [1, 0, 0, 0])?;
-
-    device.shutdown()?;
-
-    Ok(())
-}
-```
-
-### Async
-
-The `tokio` module is the same API with `.await` on the I/O calls.
-
-```rust
+```rust,no_run
 use std::time::Duration;
-use tcads_client::devices::tokio::AdsRuntime;
-use tcads_core::{AdsTransMode, AmsAddr};
+use tcads_client::core::AmsAddr;
+use tcads_client::devices::blocking::AdsDevice;
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let runtime = AdsRuntime::connect(AmsAddr::from_local(851), None).await?;
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let device = AdsDevice::connect(Duration::from_secs(5))?;
+    let server = AmsAddr::from_local(851);
 
-    let count: u32 = runtime.read_value("MAIN.nCount").await?;
-    runtime.write_value("MAIN.bIncrement", true).await?;
+    let (version, name) = device.read_device_info(server)?;
+    let (state, _) = device.read_state(server)?;
 
-    let (mut rx, handle) = runtime
-        .subscribe_value::<u32>(
-            "MAIN.nCount",
-            AdsTransMode::ServerOnChange,
-            Duration::ZERO,
-            Duration::ZERO,
-        )
-        .await?;
-
-    while let Ok(n) = rx.recv().await {
-      println!("MAIN.nCount = {} at {}", n.value(), n.timestamp());
-    }
+    println!("{name} {version}: {state:?}");
 
     Ok(())
 }
 ```
 
-Two differences worth knowing: async receivers take `&mut self` in `recv`, and they have no
-`recv_timeout` or `iter`. Wrap `recv` in `tokio::time::timeout` and drive it from a loop instead.
+### Sharing a connection
 
-## How the connection works
+One device can talk to several servers at the same time. Clone it for each client:
 
-`AdsDevice::connect` splits the socket into a reader half and a writer half, then spawns one
-background worker for each: threads under `blocking`, tasks under `tokio`.
+```rust,no_run
+use std::time::Duration;
+use tcads_client::core::{AmsAddr, AmsNetId};
+use tcads_client::devices::blocking::{AdsDevice, AdsLogger, AdsRuntime};
 
-- **Writer** takes frames from a channel and writes them in FIFO order. Frames that are already
-  waiting are sent together, up to 64 at a time. Callers never hold a lock on the socket.
-- **Reader** parses each incoming frame and hands it to one of three dispatchers, keyed by AMS
-  command: `AmsRequestDispatcher` for command responses and the `PortConnect` and `GetLocalNetId`
-  handshakes, `AdsNotificationDispatcher` for device notification samples, and
-  `RouterNotificationDispatcher` for router state changes.
-- **Invoke IDs** match responses to their callers, so many threads or tasks can have requests in
-  flight at once.
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let device = AdsDevice::connect(Duration::from_secs(5))?;
 
-TwinCAT drops messages without an error when too many arrive together. In tests against a local
-router, one connection could have about 400 on their way. So the `tokio` client has at most 256
-commands in flight on one connection, and any further command waits for its turn. That time counts
-towards the timeout. The `blocking` client has no such limit, because each thread only has one
-command in flight.
+    let plc = AdsRuntime::new(device.clone(), AmsAddr::from_local(851));
+    let logger = AdsLogger::new(device.clone(), AmsNetId::local());
 
-A notification subscription registers before its request goes out, keyed by invoke ID, then moves
-to the notification handle when the response arrives, before the reader looks at the next frame. A
-sample sent right after the response is not lost.
-
-`AdsDeviceInner` and the whole `tasks` module are public. To build your own subsystem client on an
-existing connection, reach the dispatchers directly instead of going through `AdsDevice`.
-
-### Shutdown
-
-Call `shutdown` to disconnect, or drop the last clone. Either one sends a `PortClose` to the router,
-which closes the connection. That ends the writer and the reader. Pending callers get
-`Error::Disconnected` and notification receivers get `Err` on their next `recv`.
-
-A typed receiver such as `ValueReceiver` holds a clone, so it keeps the connection open. A raw
-receiver from `add_notification` does not.
-
-## The symbol cache
-
-`AdsRuntime` resolves a symbol path once and caches its type metadata, its size, whether writes
-need a read-modify-write cycle, and its handle. Type descriptions are shared, so a thousand
-instances of one function block hold one type description between them. Clones of a runtime share
-one cache. Paths ignore case, as they do in TwinCAT, so `MAIN.nCount` and `main.ncount` are one entry.
-
-`preload` fetches the entire type dictionary and symbol table in two bulk transfers, if you would
-rather pay that cost up front than have each first access pay its own.
-
-A login with download invalidates every handle. An online change that deletes a variable invalidates
-the handle of that one. Two things happen then:
-
-- A `read_value` or `write_value` on a stale handle returns `Error::HandleInvalidated(path)` and
-  flushes the cache. Call again and the symbol resolves fresh.
-- A subscription has no failing call of its own, so the PLC pushes a zero-length sample instead.
-  `ValueReceiver` turns that into the same `HandleInvalidated` error and flushes the cache. It does
-  not resubscribe on your behalf, because the type or the size may have changed. Decide that it is
-  safe, then call `subscribe_value` again.
-
-Use `subscribe_symbol_version` to notice a download, or `invalidate_symbol_cache` to flush by hand
-after a reconnect. Invalid handles need no release call, because the PLC has already discarded them.
-
-### Online changes
-
-An online change does not change the symbol version, and handles and subscriptions can survive it.
-So if it changes the **type** of a variable, you may get no error at all. The client still uses the
-type it cached, and gives you a wrong value. For example, a `UDINT` that became a `REAL` with the
-value `99.0` arrives as the `u32` `1120272384`. A write is worse: the PLC accepts it, and overwrites
-part of the variable.
-
-After an online change that touches the types you use, call `invalidate_symbol_cache` and subscribe
-again. To notice one, use `get_online_change_count` or `subscribe_online_change_count`. They read the
-counter that every TwinCAT 3 PLC program has:
-
-```text
-TwinCAT_SystemInfoVarList._AppInfo.OnlineChangeCnt
+    Ok(())
+}
 ```
 
-It is a `UDINT` that goes up with every online change. A download sets it back to `0`, and raises the
-symbol version. It also ends the subscription with `HandleInvalidated`. There is a short moment before
-you see the new count, so a read or write right after an online change can still use the old type.
+You can also use the clones in several threads. Each request has an invoke ID that the response repeats, so every caller gets its own answer.
 
-### Restarts and lost connections
+### Adding missing features
 
-The client does not reconnect or subscribe again by itself. A restart of the TwinCAT system you are
-connected to ends all subscriptions, and their receivers return `Disconnected`, even if the
-connection to the router survives. Right after a restart, the PLC may not know its symbols yet, so
-try again after a moment.
+If a client lacks a feature, add it with `AdsDeviceExt`. This trait gives every client the ADS commands for its server. Here, `AdsRealtime` gets a method that reads the CPU limit of the real-time core:
 
-If the PLC is on another computer and only that one goes away, your router stays up and the client is
-not told. A subscription then goes quiet without an error. Call `AdsDevice::read_state` from
-time to time to notice this.
+```rust,no_run
+use std::error::Error;
+use std::time::Duration;
+use tcads_client::core::{IndexGroup, IndexOffset};
+use tcads_client::devices::blocking::{AdsDeviceExt, AdsRealtime};
 
-[Example 31](../../examples/src/bin/31_app_reconnect.rs) has a small struct that handles online
-changes, downloads, restarts and lost connections. Copy it into your program and change it as you
-need.
+trait LoadLimit {
+    fn get_load_limit(&self) -> Result<u32, Box<dyn Error>>;
+}
 
-## Errors
+impl LoadLimit for AdsRealtime {
+    fn get_load_limit(&self) -> Result<u32, Box<dyn Error>> {
+        let data = self.read(IndexGroup::new(1), IndexOffset::new(7), 4)?;
+        Ok(u32::from_le_bytes(data.as_slice().try_into()?))
+    }
+}
 
-Every fallible call returns `tcads_client::Result<T>`, an alias for
-`Result<T, tcads_client::Error>`. `Error` is `Clone`, holds `io::Error` behind an `Arc`, and
-carries through the protocol errors from `tcads-core` (`AdsReturnCode`, `AmsError`,
-`ProtocolError`) and the serialization errors from `tcads-serde`. The variants worth matching on by
-hand are `Disconnected`, `Timeout`, `HandleInvalidated`, `MethodNotFound`, `MethodNotCallable`, and
-`TooLarge`.
+fn main() -> Result<(), Box<dyn Error>> {
+    let realtime = AdsRealtime::connect_local(Duration::from_secs(5))?;
 
-`Timeout` means that no answer came in time. A request that was not sent yet is not sent any more.
-If it was already sent, the PLC may still carry it out, because ADS cannot cancel a request. So
-after a write or a method call timed out, you don't know if it happened. Read the value back, or
-only repeat it if doing it twice is safe.
+    println!("Limit: {} %", realtime.get_load_limit()?);
 
-`TooLarge` means that a request does not fit in one message of 64 MiB. Nothing was sent, and the
-connection still works. The PLC can refuse a smaller request with `AdsErrDeviceNoMemory`. In both
-cases, split the request into smaller ones.
+    Ok(())
+}
+```
 
-## Examples
+## Important notes
 
-The [`examples`](../../examples/src/bin) directory runs from raw frames up to this crate. Examples
-06 onwards use `AdsDevice`, 10 to 12 the logger, 13 to 22 the runtime, and 23 to 25 the system
-service. 30 and 31 are small applications. They need the TwinCAT project in
-[`examples/twincat`](../../examples/twincat) activated and in RUN mode.
+- **Always set a timeout.** `None` waits forever.
+- **A write that timed out may still have happened.** ADS can't cancel a request, so read the value back
+  before you repeat it.
+- **Clients don't reconnect by themselves.** [Example 31][reconnect] shows how to do it.
+- **You can miss notifications** if you read them too slowly. A subscription holds 10,000 of them, then
+  drops the oldest. `missed` tells you how many, and `set_limit` changes the number.
+- **`AdsIo` and `AdsEtherCatMaster` were only tested in simulation**, and `AdsCoe` was not tested with an
+  EtherCAT slave.
+- **The API can change** until version 1.0.
 
-> This crate is a work in progress and its API will change.
+## Further reading
+
+- [More examples][examples], with a TwinCAT project to run them against
+- Guides: [connect without a local router][routes], and [connect over Unix domain sockets][uds] on
+  Beckhoff RT Linux and TwinCAT/BSD
+- [`tcads-serde`][serde], for the PLC types and their Rust types
+- [`tcads-server`](https://docs.rs/tcads-server), for devices that act as servers
+- Beckhoff's [introduction to ADS][ads]
+
+[examples]: https://github.com/fisothemes/tcads-rs/tree/master/examples
+[reconnect]: https://github.com/fisothemes/tcads-rs/blob/master/examples/src/bin/31_app_reconnect.rs
+[routes]: https://github.com/fisothemes/tcads-rs/blob/master/docs/static-routes.md
+[uds]: https://github.com/fisothemes/tcads-rs/blob/master/docs/unix-domain-sockets.md
+[serde]: https://docs.rs/tcads-serde
+[ads]: https://infosys.beckhoff.com/content/1033/tc3_ads_intro/index.html
+[specification]: https://infosys.beckhoff.com/english.php?content=../content/1033/tc3_grundlagen/116159883.html&id=4295072484284507589

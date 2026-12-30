@@ -27,6 +27,9 @@ tcads-serde = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "net", "macros", "sync"], optional = true }
 
+[dev-dependencies]
+serde = { workspace = true, features = ["derive"] }
+
 [package.metadata.docs.rs]
 all-features = true
 
