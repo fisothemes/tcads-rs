@@ -359,8 +359,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ## Important notes
 
 - **You can't write `None`**, because the PLC has no empty value.
-- **A `STRING` can only hold Windows-1252 characters.** Others are written as codes, such as `&#26085;`,
-  without an error. Use a `WSTRING` for them.
+- **A `STRING` can only hold Windows-1252 characters**, such as `ä` or `€`. Others, such as `日`, give an
+  error. Use a `WSTRING` for them.
 - **The API can change** until version 1.0.
 
 ## Further reading

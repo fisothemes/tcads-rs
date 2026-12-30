@@ -82,8 +82,24 @@ impl<'ser, P: TypeProvider> AdsSerializer<'ser, P> {
     }
 
     /// Encodes a `STRING` into a fixed-width, null-terminated Windows-1252 buffer.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::UnsupportedCharacter`](crate::Error::UnsupportedCharacter) if a character is not
+    ///   in Windows-1252.
+    /// - [`Error::SizeMismatch`](crate::Error::SizeMismatch) if the text is too long.
     pub fn write_string(output: &mut [u8], value: &str) -> Result<(), crate::Error> {
-        let (encoded, _, _) = encoding_rs::WINDOWS_1252.encode(value);
+        let (encoded, _, has_errors) = encoding_rs::WINDOWS_1252.encode(value);
+        if has_errors {
+            // Otherwise they would be written as codes, such as `&#26085;`.
+            let is_unsupported = |c: &char| {
+                encoding_rs::WINDOWS_1252
+                    .encode(c.encode_utf8(&mut [0; 4]))
+                    .2
+            };
+            let character = value.chars().find(is_unsupported).unwrap_or_default();
+            return Err(crate::Error::UnsupportedCharacter(character));
+        }
 
         if encoded.len() + 1 > output.len() {
             return Err(crate::Error::SizeMismatch {
@@ -749,6 +765,33 @@ mod tests {
             from_bytes::<f32, _>(&0.5f64.to_le_bytes(), &lreal, &types).unwrap(),
             0.5
         );
+    }
+
+    fn write_text(type_id: AdsTypeId, size: u32, text: &str) -> crate::Result<Vec<u8>> {
+        let text_type = number_type("Text", type_id, size);
+        to_vec(text, &text_type, &AdsTypeCache::new(8))
+    }
+
+    #[test]
+    fn string_holds_windows_1252() {
+        let bytes = write_text(AdsTypeId::String, 6, "Aä€").unwrap();
+        assert_eq!(bytes, [b'A', 0xE4, 0x80, 0, 0, 0]);
+    }
+
+    #[test]
+    fn string_refuses_other_characters() {
+        for text in ["日本", "Tank 日"] {
+            assert!(matches!(
+                write_text(AdsTypeId::String, 81, text),
+                Err(Error::UnsupportedCharacter('日'))
+            ));
+        }
+    }
+
+    #[test]
+    fn wstring_holds_other_characters() {
+        let bytes = write_text(AdsTypeId::WString, 6, "日本").unwrap();
+        assert_eq!(bytes, [0xE5, 0x65, 0x2C, 0x67, 0, 0]);
     }
 
     /// The error names the Rust count first, and the PLC count second.
