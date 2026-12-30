@@ -23,7 +23,7 @@ use super::string::c_string;
 /// | 40     | 8    | reserved                           |
 /// | 48     | 260  | `name`                             |
 /// | 308    | 14   | short (8.3) name, not decoded      |
-/// | 322    | 2    | padding                            |
+/// | 322    | 2    | padding, only sent by Windows      |
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct AdsFileEntry {
     handle: AdsFileHandle,
@@ -36,8 +36,11 @@ pub struct AdsFileEntry {
 }
 
 impl AdsFileEntry {
-    /// Wire length of an [`AdsFileEntry`] in bytes.
+    /// Wire length of an [`AdsFileEntry`] in bytes, with the padding at its end.
     pub const LENGTH: usize = 324;
+
+    /// Wire length without the padding, as sent by TwinCAT/BSD and Beckhoff RT Linux.
+    pub const MIN_LENGTH: usize = 322;
 
     /// Returns the handle of the search, used to ask for the next entry and to close the search.
     pub fn handle(&self) -> AdsFileHandle {
@@ -81,7 +84,7 @@ impl AdsFileEntry {
 
     /// Tries to parse an [`AdsFileEntry`] from a byte slice.
     pub fn try_from_slice(data: &[u8]) -> Result<Self, AdsFileEntryError> {
-        if data.len() != Self::LENGTH {
+        if data.len() != Self::LENGTH && data.len() != Self::MIN_LENGTH {
             return Err(AdsFileEntryError::UnexpectedLength {
                 expected: Self::LENGTH,
                 got: data.len(),
@@ -141,7 +144,18 @@ mod tests {
     }
 
     #[test]
+    fn padding_is_optional() {
+        let mut data = vec![0u8; AdsFileEntry::MIN_LENGTH];
+        data[48..57].copy_from_slice(b"data.txt\0");
+
+        let entry = AdsFileEntry::try_from_slice(&data).unwrap();
+        assert_eq!(entry.name(), "data.txt");
+    }
+
+    #[test]
     fn rejects_wrong_length() {
-        assert!(AdsFileEntry::try_from_slice(&[0; 320]).is_err());
+        for length in [0, 320, 321, 323, 325] {
+            assert!(AdsFileEntry::try_from_slice(&vec![0; length]).is_err());
+        }
     }
 }

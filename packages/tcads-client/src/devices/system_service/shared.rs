@@ -149,6 +149,20 @@ pub fn path_offset(path: &str, path_type: AdsFilePathType) -> IndexOffset {
     }
 }
 
+/// The index offset of a request that searches for files: the base location, and that all names are
+/// UTF-8.
+///
+/// Unlike [`path_offset`], it has the flag for ASCII patterns too, because the names in the answers
+/// can have other characters. Without it, Windows sends `?` for the ones it can't encode.
+pub fn find_offset(path_type: AdsFilePathType, is_windows_ce: bool) -> IndexOffset {
+    let offset = IndexOffset::new(path_type.into());
+    if is_windows_ce && path_type != AdsFilePathType::Generic {
+        offset
+    } else {
+        offset | IndexOffset::SYSTEM_SERVICE_FILE_UTF8
+    }
+}
+
 /// Decodes the text before the first null, or all of `data` if there is none.
 pub fn c_string(data: &[u8]) -> String {
     let end = data.iter().position(|&b| b == 0).unwrap_or(data.len());
@@ -451,6 +465,14 @@ mod tests {
         let boot = AdsFilePathType::BootPath;
         assert_eq!(path_offset("a.txt", boot).as_u32(), 0x0000_0004);
         assert_eq!(path_offset("ä.txt", boot).as_u32(), 0x0001_0004);
+    }
+
+    #[test]
+    fn searches_ask_for_utf8_names() {
+        let (generic, boot) = (AdsFilePathType::Generic, AdsFilePathType::BootPath);
+        assert_eq!(find_offset(boot, false).as_u32(), 0x0001_0004);
+        assert_eq!(find_offset(boot, true).as_u32(), 0x0000_0004);
+        assert_eq!(find_offset(generic, true), find_offset(generic, false));
     }
 
     #[test]

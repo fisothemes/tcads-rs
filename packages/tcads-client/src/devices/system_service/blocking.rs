@@ -5,7 +5,7 @@ use std::net::Ipv4Addr;
 use std::time::Duration;
 use tcads_core::{
     AdsError, AdsFileEntry, AdsFileFlags, AdsFileHandle, AdsFilePathType, AdsFileSeekOrigin,
-    AdsFileStatus, AdsIpAddressInfo, AdsNetworkAdapter, AdsOsVersion, AdsProductVersion,
+    AdsFileStatus, AdsIpAddressInfo, AdsNetworkAdapter, AdsOsType, AdsOsVersion, AdsProductVersion,
     AdsReturnCode, AdsRouteFlags, AdsRouteInfo, AdsState, AdsSystemState, AdsTargetType,
     AdsTimeZoneInfo, AmsAddr, AmsNetId, AmsPort, Guid, IndexGroup, IndexOffset, WinRegistryHive,
     WinRegistryValue, WinRegistryValueType, WindowsFileTime,
@@ -720,12 +720,19 @@ impl AdsSystemService {
     ///
     /// Wildcards only work in the last part of the path. One round trip for each entry.
     /// Returns an empty `Vec` if nothing matches or the directory does not exist.
+    ///
+    /// On Windows CE, only [`AdsFilePathType::Generic`] finds names with characters other than ASCII.
     pub fn find_files(
         &self,
         pattern: impl AsRef<str>,
         path_type: AdsFilePathType,
     ) -> crate::Result<Vec<AdsFileEntry>> {
-        let offset = IndexOffset::new(path_type.into()) | IndexOffset::SYSTEM_SERVICE_FILE_UTF8;
+        // Windows CE ignores the base location if the UTF-8 flag is set.
+        let is_windows_ce = path_type != AdsFilePathType::Generic
+            && self
+                .get_system_state()
+                .is_ok_and(|state| state.os_type() == AdsOsType::WindowsCe);
+        let offset = shared::find_offset(path_type, is_windows_ce);
         let Some(first) = self.find_file(offset, pattern.as_ref().as_bytes())? else {
             return Ok(Vec::new());
         };
