@@ -1,0 +1,113 @@
+# Changelog
+
+All crates in this repository have the same version. Until version 1.0, each release can have breaking
+changes.
+
+## 0.3.0-alpha.1 (unreleased)
+
+`tcads-server` now has notifications, sum commands and a Tokio version, and `tcads-client` has eight new
+clients. All READMEs and guides are rewritten.
+
+### Breaking changes
+
+**`tcads-server`**
+
+- `AdsRequest` has named fields:
+
+  ```rust
+  // Before
+  AdsRequest::Read(index_group, index_offset, length, responder) => { /* ... */ }
+  // Now
+  AdsRequest::Read { index_group, responder, .. } => { /* ... */ }
+  ```
+
+- `AdsRequest::DeleteNotification` is gone. The server answers these requests itself, and you get
+  `AdsRequest::NotificationClosed`.
+
+**`tcads-client`**
+
+- `add_notification` and the functions for several notifications return a `NotificationReceiver` instead of
+  a channel `Receiver`. It holds 10,000 values, then drops the oldest. `missed` tells you how many, and
+  `set_limit` changes the number.
+- Values for `write_multi_values` must be `Sync`.
+- On Beckhoff RT Linux and TwinCAT/BSD, `connect` returns errors of the Unix domain socket, such as
+  "Permission denied". Before, it tried TCP after any error. Now it does so only if the socket doesn't exist
+  or refuses the connection.
+
+**`tcads-core`**
+
+- `Guid::random` and the `rand` feature are gone. Use `Guid::from_random_bytes` with random bytes from a
+  crate such as `getrandom` or `rand`.
+- Parsing a response returns `ProtocolError::HeaderError` if its ADS header has an error, for example
+  because the router couldn't deliver the request.
+- Some `AdsSystemStateFlags` had wrong numbers, and `Bc` and `Bx` of `AdsTargetType` were swapped. Check your
+  code if you use the raw numbers.
+
+**`tcads-serde`**
+
+- Writing a character to a `STRING` that it can't hold returns `Error::UnsupportedCharacter`. Before, it was
+  written as a code, such as `&#26085;`.
+
+**`tcads-io`**
+
+- `incoming` returns an error if the connection ends in the middle of a frame. Before, it ended as if the
+  connection was closed normally.
+
+**Error types**
+
+- The error types of `tcads-client`, `tcads-core`, `tcads-serde` and `tcads-server` have new variants. If you
+  match all of them, add a `_` arm.
+
+### New
+
+**`tcads-server`**
+
+- Notifications, with `Notifier` for one subscription and `NotificationBatch` for several
+- Sum commands
+- `devices::tokio::AdsDevice`, for async programs
+- `ShutdownToken`, and a shutdown when the `AdsDevice` is dropped
+- Limits for the requests and values that wait, so that a client can't fill the memory
+
+**`tcads-client`**
+
+- New clients:
+
+  | Client                                 | For                                                    |
+  |----------------------------------------|--------------------------------------------------------|
+  | `AdsRouter`                            | The ports, connections and memory of the AMS router    |
+  | `AdsRealtime`, `AdsTask`               | The load and times of the real-time core and its tasks |
+  | `AdsEventLogger`                       | The messages and alarms of the TwinCAT 3 EventLogger   |
+  | `AdsAmsLogger`                         | Recording ADS traffic                                  |
+  | `AdsIo`, `AdsEtherCatMaster`, `AdsCoe` | I/O and EtherCAT devices                               |
+
+  `AdsIo` and `AdsEtherCatMaster` were only tested in simulation, and `AdsCoe` was not tested with an
+  EtherCAT slave.
+- `AdsSystemService` can find and hash files, read the network adapters, the environment variables and the
+  time zone, and read and change routes and the Windows registry.
+- `AdsRuntime` can count online changes and subscribe to them.
+- `AdsLicense` can check a single license.
+- `AdsNotification` has public fields, so you can write `AdsNotification { timestamp, value, .. }`.
+
+**Other crates**
+
+- `AmsFrame::try_from_slice` parses a frame from bytes.
+- `AdsString` can be parsed from a text with `parse`.
+- An `f64` is rounded when you write it to a `REAL`. Before, it was an error if the value didn't fit exactly.
+- Frames can have up to 64 MiB of data instead of 4 MiB.
+
+### Fixed
+
+- Whole function blocks and arrays with two dimensions are read and written correctly.
+- Clones of an `AdsRuntime` share their symbol cache, and the cache ignores upper and lower case.
+- The connection closes when the last clone of an `AdsDevice` is dropped.
+- Several subscriptions in one request no longer lose their first values.
+- A subscription ends for the receiver too when the device ends it.
+- The async readers no longer lose a frame that was only partly read.
+- Enum values without a name can be read as numbers.
+- `write_multi_values` can be used in spawned tasks and web handlers.
+
+### Faster
+
+- Requests, responses and notifications that wait are sent together.
+- `AdsRuntime` gets the description and the handle of a variable with one request.
+- `tcads-serde` remembers where the fields of a struct are.
