@@ -1,178 +1,293 @@
+[![Crates.io](https://img.shields.io/crates/v/tcads-core.svg)](https://crates.io/crates/tcads-core)
+[![Documentation](https://docs.rs/tcads-core/badge.svg)](https://docs.rs/tcads-core)
+[![License](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/fisothemes/tcads-rs/blob/master/LICENSE)
+
 # TwinCAT ADS Core
 
-This crate contains the core building blocks for the **TwinCAT AMS/ADS** protocol.
+This crate contains the structures and definitions of the TwinCAT ADS protocol, such as frames, commands,
+symbols, types and return codes. All of them can be parsed from bytes, and most can be converted back.
 
-It handles the heavy lifting of AMS/ADS frame construction, parsing, and serialization. It is strictly **transport-agnostic** and contains **no networking dependencies** (like `tokio` or `std::net`). It doesn't care how you move bytes—whether you're using standard TCP, a custom serial bridge, or an async runtime, `tcads-core` provides the pure protocol logic.
+It has no I/O and doesn't depend on an async runtime, so you can use it in any ADS project, including an
+existing one.
 
-## Features
+## Installation
 
-- **Full AMS/ADS command set** - `Read`, `Write`, `ReadWrite`, `ReadState`,
-  `WriteControl`, `ReadDeviceInfo`, and the complete notification lifecycle
-  (Add, Delete, Device Notification stream)
-- **Bidirectional** - every command type supports both directions; request
-  types parse *and* construct, response types construct *and* parse
-- **Zero-copy parsing** - borrowed types (`AdsReadResponse<'a>`,
-  `AdsDeviceNotification<'a>`, etc.) slice directly into the frame buffer;
-  owned types (`AdsReadResponseOwned`, etc.) are available when you need
-  to store or send across threads
-- **Type-safe primitives** - `AmsNetId`, `AmsAddr`, `AdsState`,
-  `AdsTransMode`, `AdsNotificationHandle`, `WindowsFileTime`, `AdsString<N>`
-
-## Documentation
-
-Generate documentation with `cargo doc --open` and explore the API reference.
-
-## Crate Layout
-
-```text
-tcads-core/
-  ├── ads/        # ADS primitives (commands, states, error codes, strings, ...)
-  ├── ams/        # AMS primitives (addresses, net IDs, router commands, ...)
-  ├── protocol/   # Request/response types for every ADS command
-  └── frame.rs    # The AmsFrame byte-buffer container
-
+```toml
+[dependencies]
+tcads-core = "0.2.0-alpha.2"
 ```
 
-## Quick Start
+This crate is also part of [`tcads`](https://docs.rs/tcads), as `tcads::core`.
 
-### Low-level Frame Construction
+Addresses, states, return codes, symbols and types implement `Serialize` and `Deserialize` from
+[`serde`](https://serde.rs), so you can store them, for example as JSON.
 
-At the lowest level, the protocol is wrapped in an `AmsFrame`. You can construct raw frames and serialize them into byte vectors to send over your chosen transport layer.
+## AMS
 
-```rust
-use tcads_core::ams::AmsCommand;
-use tcads_core::AmsFrame;
+AMS carries the data between devices. Everything that goes through an AMS router is an `AmsFrame`.
 
-fn main() {
-    // Construct a raw Port Connect frame
-    let port_connect_frame = AmsFrame::new(AmsCommand::PortConnect, [0x00, 0x00]);
+### Frames
 
-    // Extract the wire-ready bytes to send over your socket
-    let network_bytes: Vec<u8> = port_connect_frame.to_vec();
-    
-    assert_eq!(network_bytes.len(), 8); // 6-byte header + 2-byte payload
-}
-
-```
-
-### Using the protocol layer
-
-Building frames by hand means managing byte layouts yourself. This is best described as `"much pain, such work"`. Luckily, the `protocol` module has you covered. Every AMS and ADS command has a typed request and response that serializes to and from the `AmsFrame`:
+A frame has a header, with a command and a length, and the data:
 
 ```rust
-use tcads_core::protocol::PortConnectRequest;
-use tcads_core::AmsFrame;
+use tcads_core::{AmsCommand, AmsFrame};
 
-fn main() {
-    // Construct a typed request
-    let request = PortConnectRequest::default();
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let frame = AmsFrame::new(AmsCommand::PortConnect, [0, 0]);
 
-    // Convert it to a wire-ready frame
-    let frame: AmsFrame = request.into_frame();
-    
-    // Serialize to bytes for transmission
-    let bytes_to_send = frame.to_vec();
-}
+    let bytes = frame.to_vec();
+    assert_eq!(bytes, [0x00, 0x10, 2, 0, 0, 0, 0, 0]);
 
-```
+    let received = AmsFrame::try_from_slice(&bytes)?;
+    assert_eq!(received, frame);
 
-### Zero-copy response parsing
-
-When you receive bytes from your network layer, you can parse them into typed responses. Borrowed types slice directly into the frame buffer, performing zero allocations for the data payload:
-
-```rust
-use tcads_core::protocol::AdsReadResponse;
-use tcads_core::AmsFrame;
-
-fn parse_example(frame: &AmsFrame) -> Result<(), Box<dyn std::error::Error>> {
-    // Parsed response borrows from `frame`, there is no copy of the data bytes
-    let response = AdsReadResponse::try_from(frame)?;
-    let value = i32::from_le_bytes(response.data().try_into()?);
-
-    // Need to store it across threads? Convert explicitly
-    let owned = response.into_owned();
-    
     Ok(())
 }
-
 ```
 
-### Symbol handle lookup (AdsReadWrite)
+To read a frame from a connection, read the 6 bytes of the `AmsTcpHeader` first. Its `length` says how many
+bytes follow. [`tcads-io`](https://docs.rs/tcads-io) does this for you.
 
-Constructing complex requests is simple and strongly typed:
+### Addresses
+
+An `AmsAddr` identifies a device. It has an AMS Net ID and a port:
 
 ```rust
-use tcads_core::protocol::AdsReadWriteRequestOwned;
-use tcads_core::ams::AmsAddr;
-use tcads_core::ads::{IndexGroup, IndexOffset};
+use tcads_core::{AmsAddr, AmsNetId};
 
-fn build_handle_request(target: AmsAddr, source: AmsAddr, invoke_id: u32) {
-    let request = AdsReadWriteRequestOwned::new(
-        target, source, invoke_id,
-        IndexGroup::new(0xF003), // Symbol handle by name
-        IndexOffset::ZERO,
-        4, // Handle is 4 bytes
-        b"MAIN.nCount\0",
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let plc: AmsAddr = "192.168.1.120.1.1:851".parse()?;
+    assert_eq!(plc, AmsAddr::new(AmsNetId::new(192, 168, 1, 120, 1, 1), 851));
+
+    Ok(())
+}
+```
+
+### Commands for the router
+
+These requests go to the router itself. They are in the `protocol` module:
+
+| Request                 | Response                 | What it does                               |
+|-------------------------|--------------------------|--------------------------------------------|
+| `PortConnectRequest`    | `PortConnectResponse`    | Registers a port, and gives you an address |
+| `PortCloseRequest`      | None                     | Gives the port back                        |
+| `GetLocalNetIdRequest`  | `GetLocalNetIdResponse`  | Asks for the router's AMS Net ID           |
+| `GetRuntimeTypeRequest` | `GetRuntimeTypeResponse` | Asks which kind of TwinCAT system it is    |
+
+The router also sends a `RouterNotification` when its state changes.
+
+## ADS
+
+ADS sits on top of AMS. The `protocol` module has a request and a response for each ADS command.
+
+### Requests
+
+This request reads 4 bytes from the PLC:
+
+```rust
+use tcads_core::protocol::AdsReadRequest;
+use tcads_core::{AmsAddr, AmsFrame, IndexGroup, IndexOffset};
+
+fn read_request(plc: AmsAddr, source: AmsAddr) -> AmsFrame {
+    let request = AdsReadRequest::new(
+        plc,
+        source,
+        1, // Invoke ID
+        IndexGroup::new(0x4020),
+        IndexOffset::new(0),
+        4, // Number of bytes to read
     );
 
-    let frame = request.into_frame();
-    // Pass `frame.to_vec()` to your socket...
+    request.into_frame()
 }
 ```
 
-### Subscribing to variable changes
+You choose the invoke ID, and the response has the same one.
+
+### Responses
+
+Use `try_from` to get the response out of a frame:
 
 ```rust
-use std::time::Duration;
-use tcads_core::ads::{AdsTransMode, AdsNotificationAttrib, NotificationHandle, IndexGroup, IndexOffset};
-use tcads_core::protocol::{AdsAddDeviceNotificationRequest, AdsDeviceNotification};
-use tcads_core::ams::AmsAddr;
-use tcads_core::AmsFrame;
+use std::error::Error;
+use tcads_core::protocol::AdsReadResponse;
+use tcads_core::{AdsReturnCode, AmsFrame};
 
-fn build_subscription(target: AmsAddr, source: AmsAddr, invoke_id: u32, handle: NotificationHandle) {
-  // Subscribe
-  let request = AdsAddDeviceNotificationRequest::new(
-    target,
-    source,
-    invoke_id,
-    IndexGroup::new(0xF005), // Value by handle
-    IndexOffset::new(handle.as_u32()),
-    AdsNotificationAttrib::new(
-      4, // variable size in bytes
-      AdsTransMode::ServerOnChange,
-      Duration::ZERO, // maximum delay before notification is sent (ZERO = no delay)
-      Duration::from_millis(100), // how often to check for changes or request for notification.
-    )
-  );
+fn read_count(frame: &AmsFrame) -> Result<u32, Box<dyn Error>> {
+    let response = AdsReadResponse::try_from(frame)?;
 
-  let frame = request.into_frame();
-  // Pass `frame.to_vec()` to your socket...
-}
-
-fn handle_notification(frame: &AmsFrame, my_handle: NotificationHandle) -> Result<(), Box<dyn std::error::Error>> {
-  // Receive sample data as zero-copy from the frame
-  let notif = AdsDeviceNotification::try_from(frame)?;
-
-  for (timestamp, sample) in notif.iter_samples() {
-    if sample.handle() == my_handle {
-      let value = i32::from_le_bytes(sample.data().try_into()?);
-      println!("nCount = {value} at {timestamp}");
+    // Did the request reach the device, and did the device accept it?
+    for code in [response.header().error_code(), response.result()] {
+        if code != AdsReturnCode::Ok {
+            return Err(code.into());
+        }
     }
-  }
 
-  Ok(())
+    Ok(u32::from_le_bytes(response.data().try_into()?))
 }
 ```
 
-## Borrowed vs Owned
+Check the header first. If the router can't deliver a request, it puts an error there and sends the data of
+the request back, so the rest of the response has no meaning.
 
-Every type that carries a variable-length data payload comes in two forms:
+### Answering requests
 
-| Type                   | Use when                                  |
-|------------------------|-------------------------------------------|
-| `AdsReadResponse<'a>`  | Parsing - borrows from the frame, no copy |
-| `AdsReadResponseOwned` | Construction or storage - owns its buffer |
+Requests can be parsed and responses can be created too, so you can also write a server:
 
-Convert between them with `.into_owned()`, `.to_owned()`, and `.as_view()`.
-The same pattern applies to `AdsWriteRequest`, `AdsReadWriteRequest`,
-`AdsReadWriteResponse`, `AdsWriteControlRequest`, and all notification types.
+```rust
+use tcads_core::protocol::{AdsReadRequest, AdsReadResponseOwned, ProtocolError};
+use tcads_core::{AdsReturnCode, AmsFrame};
+
+fn answer(frame: &AmsFrame) -> Result<AmsFrame, ProtocolError> {
+    let request = AdsReadRequest::try_from(frame)?;
+    let header = request.header();
+
+    let response = AdsReadResponseOwned::new(
+        *header.source(), // The response goes back to the sender
+        *header.target(),
+        header.invoke_id(),
+        AdsReturnCode::Ok,
+        99u32.to_le_bytes(),
+    );
+
+    Ok(response.into_frame())
+}
+```
+
+### Borrowed and owned types
+
+Types with data of any length exist twice:
+
+| Type                   | Data                    | Use it to                     |
+|------------------------|-------------------------|-------------------------------|
+| `AdsReadResponse`      | Borrowed from the frame | Parse, without copying        |
+| `AdsReadResponseOwned` | Its own                 | Create a response, or keep it |
+
+`into_owned` turns the first one into the second one, and `as_view` does the opposite.
+
+### Notifications
+
+A device can send values by itself after an `AdsAddDeviceNotificationRequest`. One frame can have several
+values:
+
+```rust
+use tcads_core::AmsFrame;
+use tcads_core::protocol::{AdsDeviceNotification, ProtocolError};
+
+fn print_values(frame: &AmsFrame) -> Result<(), ProtocolError> {
+    let notification = AdsDeviceNotification::try_from(frame)?;
+
+    for (timestamp, sample) in notification.iter_samples() {
+        println!("{timestamp}: {:?} has {:?}", sample.handle(), sample.data());
+    }
+
+    Ok(())
+}
+```
+
+The handle says which subscription a value belongs to. It's in the `AdsAddDeviceNotificationResponse`.
+
+### Sum commands
+
+A sum command has several reads, writes or subscriptions in one request. It's sent as an
+`AdsReadWriteRequest`, and types such as `SumReadRequest` and `SumReadResponse` are for its data.
+
+## Symbols and types
+
+A PLC can describe its variables and its types:
+
+| Type            | Describes                                                                 |
+|-----------------|---------------------------------------------------------------------------|
+| `AdsSymbolInfo` | A variable: its name, type, size and address                              |
+| `AdsTypeInfo`   | A type: its name, size, fields, array dimensions, enum values and methods |
+
+This function prints the fields of a type:
+
+```rust
+use std::error::Error;
+use tcads_core::AdsTypeInfoIterator;
+
+/// `descriptions` is what the PLC returns for index group `0xF00E`.
+fn print_fields(descriptions: &[u8], type_name: &str) -> Result<(), Box<dyn Error>> {
+    for type_info in AdsTypeInfoIterator::new(descriptions) {
+        let type_info = type_info?;
+
+        if type_info.name() == type_name {
+            for field in type_info.field_infos() {
+                println!("{}: {} at byte {}", field.name(), field.type_name(), field.offset());
+            }
+        }
+    }
+
+    Ok(())
+}
+```
+
+For `ST_RecipeStep` from the [example project][examples], it prints:
+
+```text
+eCommand: E_RecipeStepCommand at byte 0
+fTarget: LREAL at byte 8
+tDuration: TIME at byte 16
+```
+
+[`tcads-serde`](https://docs.rs/tcads-serde) uses these descriptions to convert PLC values to Rust types.
+
+## Return codes
+
+`AdsReturnCode` has the error codes of the AMS router, ADS and the real-time system, each with a
+description:
+
+```rust
+use tcads_core::AdsReturnCode;
+
+let code = AdsReturnCode::from([0x03, 0x07, 0, 0]);
+
+assert_eq!(code, AdsReturnCode::AdsErrDeviceInvalidOffset);
+assert_eq!(code.to_string(), "ADS: Invalid index offset (0x703)");
+```
+
+A code that isn't in the list is `Unknown`, with its number.
+
+## Other values
+
+| Type              | What it is                                                                |
+|-------------------|---------------------------------------------------------------------------|
+| `AdsState`        | The state of a device, such as `Run`, `Stop` or `Config`                  |
+| `AdsString`       | A `STRING`. The size includes the end, so `STRING(80)` is `AdsString<81>` |
+| `WindowsFileTime` | A timestamp, with a precision of 100 ns                                   |
+| `Guid`            | An ID, for example of a type or an event                                  |
+
+There are also structures for the services of TwinCAT:
+
+| For                  | Such as                                                    |
+|----------------------|------------------------------------------------------------|
+| The AMS router       | `AdsRouterInfo`, `AdsPortInfo`, `AdsRouteInfo`             |
+| The system           | `AdsSystemState`, `AdsProductVersion`, `AdsNetworkAdapter` |
+| Files and registry   | `AdsFileEntry`, `AdsFileStatus`, `WinRegistryValue`        |
+| Logs and events      | `LogEntry`, `AdsEvent`                                     |
+| Licenses             | `AdsLicenseOnlineInfo`, `AdsLicenseCheck`                  |
+| The real-time system | `AdsR0CpuSettings`, `AdsR0CpuLatency`, `AdsTaskAccount`    |
+| I/O and EtherCAT     | `AdsIoDevice`, `AdsEtherCatState`, `AdsCoeObjectInfo`      |
+
+## Important notes
+
+- **Frames can have up to 64 MiB of data.** `AmsFrame::new` panics if there is more, and `try_new` returns
+  `None`.
+- **All numbers are little-endian**, so use `to_le_bytes` and `from_le_bytes` for your data.
+- **The API can change** until version 1.0.
+
+## Further reading
+
+- [`tcads-io`](https://docs.rs/tcads-io), to send and receive the frames
+- [`tcads-client`](https://docs.rs/tcads-client) and [`tcads-server`](https://docs.rs/tcads-server), for
+  complete clients and servers
+- [Examples][examples], with a TwinCAT project
+- Beckhoff's [introduction to ADS][ads], [structure of an AMS/TCP frame][frame] and
+  [list of return codes][codes]
+
+[examples]: https://github.com/fisothemes/tcads-rs/tree/master/examples
+[ads]: https://infosys.beckhoff.com/content/1033/tc3_ads_intro/index.html
+[frame]: https://infosys.beckhoff.com/content/1033/tc3_ads_intro/115845259.html
+[codes]: https://infosys.beckhoff.com/content/1033/tc3_ads_intro/374277003.html
