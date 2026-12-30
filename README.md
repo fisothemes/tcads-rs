@@ -57,8 +57,8 @@ Tokio.
 
 ## Connecting
 
-Every ADS message goes through a router, which comes with TwinCAT. How you connect depends on where
-your program runs. If:
+Every AMS frame goes through an AMS router, which comes with TwinCAT. How you connect depends on where
+your program runs:
 
 | Your program runs on       | Connect with                                 |
 |----------------------------|----------------------------------------------|
@@ -88,7 +88,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-The target only accepts messages from addresses it knows. Add `source` to it as a static route first,
+The target only accepts AMS frames from addresses it knows. Add `source` to it as a static route first,
 see [Connecting without a local router](docs/static-routes.md).
 
 On Beckhoff RT Linux and TwinCAT/BSD, the router uses a Unix domain socket instead of TCP. `connect`
@@ -107,8 +107,8 @@ The examples are in [`examples/src/bin`](examples/src/bin). Start one with its f
 | [`tcads`](packages/tcads)              | All crates below in one                              |
 | [`tcads-client`](packages/tcads-client) | `AdsDevice` clients                                  |
 | [`tcads-server`](packages/tcads-server) | `AdsDevice` servers                                  |
-| [`tcads-core`](packages/tcads-core)    | ADS messages, addresses and error codes              |
-| [`tcads-io`](packages/tcads-io)        | Connections that send and receive ADS messages       |
+| [`tcads-core`](packages/tcads-core)    | Structures and definitions of the ADS protocol       |
+| [`tcads-io`](packages/tcads-io)        | Transport layer that sends and receives AMS frames   |
 | [`tcads-serde`](packages/tcads-serde)  | Conversion between Rust types and PLC memory         |
 
 ## Acknowledgments

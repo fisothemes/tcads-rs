@@ -160,7 +160,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 The subscription ends when the client unsubscribes or leaves, or when you drop the `Notifier`.
 
-To send several values in one message, use a `NotificationBatch`.
+To send several values in one frame, use a `NotificationBatch`.
 
 ### Sending at an interval
 
@@ -306,7 +306,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 Clients that still wait for an answer get the error `AdsErrDeviceAborted`, and all subscriptions end.
-`join` waits until the last messages are sent, then returns an error if the connection was lost.
+`join` waits until the last frames are sent, then returns an error if the connection was lost.
 
 ## Using Tokio
 
@@ -351,7 +351,7 @@ This server stops when you press Ctrl+C. There is no `incoming`, so call `recv` 
   of it.
 - **Clients can miss notifications.** A subscription holds 10,000 values that are not sent yet, then drops
   the oldest. `missed` tells you how many, and `set_limit` changes the number. The AMS router can also
-  drop messages if you send too fast, and only the TwinCAT system log shows it, as `MailboxFull`. For
+  drop frames if you send too fast, and only the TwinCAT system log shows it, as `MailboxFull`. For
   fast data, send a `NotificationBatch` every millisecond or slower.
 - **A busy server refuses requests.** When 10,000 requests or 256 MiB wait for an answer, clients get the
   error `AdsErrDeviceBusy`.

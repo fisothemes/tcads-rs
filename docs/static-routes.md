@@ -1,6 +1,6 @@
 # Connecting without a local AMS router
 
-Installing TwinCAT installs an AMS router. Every ADS message goes through it, whether the
+Installing TwinCAT installs an AMS router. Every AMS frame goes through it, whether the
 device on the other end is on the same machine or across the network. Your client talks to the
 local router; the local router talks to the target's router.
 

@@ -367,7 +367,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 - [Example 17][example], a recipe that is converted and written to the PLC
 - [`tcads-client`](https://docs.rs/tcads-client), to read and write PLC variables
-- [`tcads-core`](https://docs.rs/tcads-core), for the ADS messages and the type descriptions
+- [`tcads-core`](https://docs.rs/tcads-core), for the type descriptions and the other structures of
+  the protocol
 - The [`serde` documentation](https://serde.rs), for its attributes
 
 [example]: https://github.com/fisothemes/tcads-rs/blob/master/examples/src/bin/17_rtime_serde.rs

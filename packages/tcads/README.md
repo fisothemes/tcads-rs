@@ -142,9 +142,10 @@ This server counts how often it is read. A PLC can read it with `ADSREAD` on por
 program with `AdsDevice::read`. Requests without an answer, here all others, get the error
 `AdsErrDeviceAborted`.
 
-### Build ADS messages
+### Create ADS requests
 
-`tcads::core` creates and parses ADS messages without a network connection:
+`tcads::core` has the structures of the ADS protocol. This program creates a request and converts it to
+bytes, without a connection:
 
 ```rust
 use tcads::core::protocol::AdsReadRequest;
@@ -170,9 +171,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-### Send ADS messages
+### Send AMS frames
 
-`tcads::io` sends and receives these messages. This program asks the router for an address:
+`tcads::io` sends and receives AMS frames, which carry the ADS requests and responses. This program asks
+the router for an address:
 
 ```rust,no_run
 use tcads::core::protocol::{PortConnectRequest, PortConnectResponse};
@@ -199,7 +201,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## Further reading
 
-- [More examples][examples], from raw messages to a web server, with a TwinCAT project to run them
+- [More examples][examples], from AMS frames to a web server, with a TwinCAT project to run them
   against
 - Guides: [connect without a local router][routes], and [connect over Unix domain sockets][uds] on
   Beckhoff RT Linux and TwinCAT/BSD
