@@ -1052,20 +1052,28 @@ impl AdsRuntime {
         Ok(entries)
     }
 
+    /// Fetches one symbol or type entry, like [`fetch_entries`](Self::fetch_entries).
+    async fn fetch_entry(
+        &self,
+        index_group: IndexGroup,
+        name: &str,
+        length: u32,
+    ) -> crate::Result<Vec<u8>> {
+        let mut entries = self.fetch_entries(index_group, &[name], length).await?;
+        Ok(entries.swap_remove(0)?)
+    }
+
     /// Fetches the metadata for a specific Symbol by its instance path (e.g. `"MAIN.nCount"`).
     pub async fn get_symbol_info(&self, name: impl AsRef<str>) -> crate::Result<AdsSymbolInfo> {
-        let bytes = self
-            .device
-            .read_write(
-                self.target,
+        let entry = self
+            .fetch_entry(
                 IndexGroup::SYMBOL_INFO_BY_NAME_EX,
-                IndexOffset::ZERO,
-                1_048_576,
                 name.as_ref(),
+                multi::SYMBOL_INFO_LEN,
             )
             .await?;
 
-        Ok(AdsSymbolInfo::try_from(bytes.as_ref())?)
+        Ok(AdsSymbolInfo::try_from(entry.as_slice())?)
     }
 
     /// Fetches metadata for multiple TwinCAT symbols by their instance paths.
@@ -1121,18 +1129,15 @@ impl AdsRuntime {
 
     /// Fetches the Data Type definition of a specific type by name (e.g. `"BOOL"`).
     pub async fn get_type_info(&self, name: impl AsRef<str>) -> crate::Result<AdsTypeInfo> {
-        let bytes = self
-            .device
-            .read_write(
-                self.target,
+        let entry = self
+            .fetch_entry(
                 IndexGroup::DATA_TYPE_INFO_BY_NAME_EX,
-                IndexOffset::ZERO,
-                1_048_576,
                 name.as_ref(),
+                multi::TYPE_INFO_LEN,
             )
             .await?;
 
-        Ok(AdsTypeInfo::try_from(bytes.as_ref())?)
+        Ok(AdsTypeInfo::try_from(entry.as_slice())?)
     }
 
     /// Fetches multiple Data Type definitions.
@@ -1241,6 +1246,11 @@ impl AdsRuntime {
         let requests = multi::info_and_handle_requests(path);
         let reply = self.device.read_write_multi(self.target, requests).await?;
         let (info, handle) = multi::parse_info_and_handle(&reply);
+        let info = match info {
+            Ok(Some(info)) => Ok(info),
+            Ok(None) => self.get_symbol_info(path).await,
+            Err(e) => Err(e),
+        };
 
         let entry = match info {
             Ok(info) => self.resolve_types(&cache, &info).await,

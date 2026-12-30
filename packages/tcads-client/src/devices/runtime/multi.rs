@@ -79,7 +79,7 @@ pub fn info_and_handle_requests(path: &str) -> [SumReadWriteRequest<'_>; 2] {
         SumReadWriteRequest::new(
             IndexGroup::SYMBOL_INFO_BY_NAME_EX,
             IndexOffset::ZERO,
-            1_048_576, // assumed max size of a single entry, router will return the actual size
+            SYMBOL_INFO_LEN,
             path.as_bytes(),
         ),
         SumReadWriteRequest::new(
@@ -95,20 +95,33 @@ pub fn info_and_handle_requests(path: &str) -> [SumReadWriteRequest<'_>; 2] {
 ///
 /// The results are separate, because one can fail without the other. If only the handle arrived,
 /// the caller has to release it.
+///
+/// The info is `None` if it did not fit in [`SYMBOL_INFO_LEN`]. The caller has to ask for it again,
+/// with more room.
 pub fn parse_info_and_handle(
     reply: &SumReadWriteResponseOwned,
-) -> (crate::Result<AdsSymbolInfo>, crate::Result<SymbolHandle>) {
+) -> (
+    crate::Result<Option<AdsSymbolInfo>>,
+    crate::Result<SymbolHandle>,
+) {
     let mut items = reply.iter();
-    let mut next = || match items.next() {
-        Some(item) => item.map_err(crate::Error::from),
-        None => Err(crate::Error::from(AdsError::UnexpectedDataLength {
+    let missing = || {
+        crate::Error::from(AdsError::UnexpectedDataLength {
             expected: 2,
             got: 0,
-        })),
+        })
     };
 
-    let info = next().and_then(|data| Ok(AdsSymbolInfo::try_from(data)?));
-    let handle = next().and_then(|data| {
+    let info = match items.next() {
+        Some(item) if is_cut_short(&item) => Ok(None),
+        Some(Ok(data)) => AdsSymbolInfo::try_from(data)
+            .map(Some)
+            .map_err(crate::Error::from),
+        Some(Err(code)) => Err(code.into()),
+        None => Err(missing()),
+    };
+    let handle = items.next().ok_or_else(missing).and_then(|item| {
+        let data = item?;
         let bytes = data
             .try_into()
             .map_err(|_| AdsError::UnexpectedDataLength {
@@ -437,12 +450,25 @@ mod tests {
         let not_found = AdsReturnCode::AdsErrDeviceSymbolNotFound;
 
         let (a, b) = parse_info_and_handle(&reply(&[(ok, &info), (ok, &[7, 0, 0, 0])]));
-        assert_eq!(a.unwrap().type_name(), "DINT");
+        assert_eq!(a.unwrap().unwrap().type_name(), "DINT");
         assert_eq!(b.unwrap(), handle(7));
 
         let (a, b) = parse_info_and_handle(&reply(&[(not_found, &[]), (ok, &[7, 0, 0, 0])]));
         assert!(matches!(a, Err(Error::AdsReturnCode(code)) if code == not_found));
         assert_eq!(b.unwrap(), handle(7));
+    }
+
+    #[test]
+    fn an_info_that_did_not_fit_is_none() {
+        let info = symbol_bytes("MAIN.a", "DINT", 4);
+        let ok = AdsReturnCode::Ok;
+        let too_small = AdsReturnCode::AdsErrDeviceInvalidSize;
+
+        for item in [(ok, &info[..20]), (too_small, &[][..])] {
+            let (a, b) = parse_info_and_handle(&reply(&[item, (ok, &[7, 0, 0, 0])]));
+            assert!(a.unwrap().is_none());
+            assert_eq!(b.unwrap(), handle(7));
+        }
     }
 
     #[test]
@@ -629,5 +655,12 @@ mod tests {
         let [info, handle] = info_and_handle_requests("MAIN.a");
         assert_eq!(info.index_group(), IndexGroup::SYMBOL_INFO_BY_NAME_EX);
         assert_eq!(handle.index_group(), IndexGroup::SYMBOL_HANDLE_BY_NAME);
+    }
+
+    /// Asking for much more than needed makes the PLC run out of memory when many threads do it.
+    #[test]
+    fn the_first_request_for_an_info_is_small() {
+        let [info, _] = info_and_handle_requests("MAIN.a");
+        assert_eq!(info.read_length(), SYMBOL_INFO_LEN);
     }
 }
