@@ -97,6 +97,11 @@ clients. All READMEs and guides are rewritten.
 
 ### Fixed
 
+- A request that times out no longer breaks the connection when its response arrives late.
+- Responses no longer get lost when a program sends hundreds of requests at once. The Tokio client has at
+  most 256 on their way, and the others wait.
+- A request that times out before it is sent is not sent later.
+- Requests that never get a response no longer use up memory.
 - Whole function blocks and arrays with two dimensions are read and written correctly.
 - Clones of an `AdsRuntime` share their symbol cache, and the cache ignores upper and lower case.
 - The connection closes when the last clone of an `AdsDevice` is dropped.

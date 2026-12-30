@@ -9,7 +9,7 @@ pub mod blocking;
 #[cfg(feature = "tokio")]
 pub mod tokio;
 
-/// Runtime-agnostic asynchronous I/O utilizing [`futures::io`].
+/// Runtime-agnostic asynchronous I/O utilizing [`futures::io`](::futures::io).
 #[cfg(feature = "futures")]
 pub mod futures;
 

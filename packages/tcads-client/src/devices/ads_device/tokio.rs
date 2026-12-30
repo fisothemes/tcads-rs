@@ -273,7 +273,7 @@ impl AdsDevice {
     ///
     /// Unlike the blocking variant, `timeout` here bounds **both** the socket
     /// connect and every subsequent ADS command round-trip, because
-    /// [`AmsStream::connect_timeout`] is async.
+    /// [`UnixAmsStream::connect_timeout`] is async.
     #[cfg(unix)]
     pub async fn connect_uds(
         path: impl AsRef<Path>,
