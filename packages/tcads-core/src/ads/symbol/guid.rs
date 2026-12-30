@@ -26,18 +26,27 @@ impl Guid {
         Self(bytes)
     }
 
-    /// Generates a random GUID using the `rand` crate.
+    /// Creates a new GUID from 16 random bytes, as RFC 4122 describes for version 4.
     ///
-    /// Tries to be RFC 4122 Version 4 (random) compliant.
-    #[cfg(feature = "rand")]
-    pub fn random() -> Self {
-        let mut bytes: [u8; 16] = rand::random();
-
-        // For RFC 4122 Version 4 (random) compliance, we need to set the version bits to 4.
-        bytes[6] = (bytes[6] & 0x0F) | 0x40;
-        bytes[8] = (bytes[8] & 0x3F) | 0x80;
-
-        Self::new(bytes)
+    /// This crate has no source of random numbers, so that it works everywhere, including wasm.
+    /// Use one that suits your program, such as the `getrandom` or `rand` crate. The same bytes
+    /// always give the same GUID.
+    ///
+    /// 6 of the 128 bits are replaced, because they say which kind of GUID it is.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use tcads_core::Guid;
+    ///
+    /// let random_bytes = [0xFF; 16]; // For example from `rand::random()`
+    /// let guid = Guid::from_random_bytes(random_bytes);
+    /// assert_eq!(guid.to_string(), "ffffffff-ffff-4fff-bfff-ffffffffffff");
+    /// ```
+    pub const fn from_random_bytes(mut bytes: [u8; 16]) -> Self {
+        bytes[6] = (bytes[6] & 0x0F) | 0x40; // Version 4
+        bytes[8] = (bytes[8] & 0x3F) | 0x80; // Variant of RFC 4122
+        Self(bytes)
     }
 
     /// Returns the inner byte array.
@@ -189,6 +198,20 @@ mod tests {
         let guid: Guid = TEST_BYTES.into();
         let bytes: [u8; 16] = guid.into();
         assert_eq!(bytes, TEST_BYTES);
+    }
+
+    #[test]
+    fn test_from_random_bytes_only_sets_version_and_variant() {
+        for byte in [0x00, 0x5A, 0xFF] {
+            let guid = Guid::from_random_bytes([byte; 16]);
+            let bytes = guid.as_bytes();
+
+            assert_eq!(bytes[6], 0x40 | (byte & 0x0F));
+            assert_eq!(bytes[8], 0x80 | (byte & 0x3F));
+            for i in (0..16).filter(|i| ![6, 8].contains(i)) {
+                assert_eq!(bytes[i], byte);
+            }
+        }
     }
 
     #[test]

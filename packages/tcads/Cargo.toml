@@ -14,7 +14,6 @@ version.workspace = true
 default = ["blocking"]
 blocking = ["tcads-io/blocking", "tcads-client/blocking", "tcads-server/blocking"]
 tokio = ["tcads-io/tokio", "tcads-client/tokio", "tcads-server/tokio"]
-rand = ["tcads-core/rand"]
 
 [dependencies]
 tcads-core = { workspace = true }

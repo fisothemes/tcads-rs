@@ -196,7 +196,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 |------------|---------|--------------------------------------|
 | `blocking` | yes     | Clients and servers that use threads |
 | `tokio`    | no      | Async clients and servers            |
-| `rand`     | no      | `Guid::random`                       |
 
 ## Further reading
 
