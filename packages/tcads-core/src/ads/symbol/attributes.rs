@@ -42,7 +42,10 @@ impl AdsAttribute {
 
     /// Returns the wire size of this attribute in bytes.
     pub fn wire_size(&self) -> usize {
-        2 + self.name.len() + 1 + self.value.len() + 1
+        let (name, _, _) = encoding_rs::WINDOWS_1252.encode(&self.name);
+        let (value, _, _) = encoding_rs::WINDOWS_1252.encode(&self.value);
+
+        2 + name.len() + 1 + value.len() + 1
     }
 
     /// Parses from a byte slice.
@@ -79,16 +82,19 @@ impl AdsAttribute {
 
     /// Serializes this attribute to a byte vector.
     pub fn to_vec(&self) -> Vec<u8> {
-        let mut buf = Vec::with_capacity(self.wire_size());
+        let (name, _, _) = encoding_rs::WINDOWS_1252.encode(&self.name);
+        let (value, _, _) = encoding_rs::WINDOWS_1252.encode(&self.value);
+
+        let mut buf = Vec::with_capacity(2 + name.len() + 1 + value.len() + 1);
 
         // Truncate lengths to 255 to fit in u8 per the protocol spec
-        buf.push(self.name.len().min(255) as u8);
-        buf.push(self.value.len().min(255) as u8);
+        buf.push(name.len().min(255) as u8);
+        buf.push(value.len().min(255) as u8);
 
-        buf.extend_from_slice(self.name.as_bytes());
+        buf.extend_from_slice(&name);
         buf.push(0); // Null terminator
 
-        buf.extend_from_slice(self.value.as_bytes());
+        buf.extend_from_slice(&value);
         buf.push(0); // Null terminator
 
         buf
@@ -110,6 +116,10 @@ impl From<AdsAttribute> for Vec<u8> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::{
+        AdsEnumInfo, AdsFieldInfo, AdsMethodFlags, AdsMethodInfo, AdsMethodParamFlags,
+        AdsMethodParamInfo, AdsSymbolFlags, AdsSymbolInfo, AdsTypeFlags, AdsTypeInfo,
+    };
     use super::*;
 
     #[test]
@@ -140,5 +150,114 @@ mod tests {
         let bytes = original.to_vec();
         let parsed = AdsAttribute::try_from_slice(&bytes).unwrap();
         assert_eq!(original, parsed);
+    }
+
+    #[test]
+    fn writes_windows_1252_encoding() {
+        let bytes = [4, 2, b'u', b'n', b'i', b't', 0, 0xB0, b'C', 0];
+        let attr = AdsAttribute::try_from_slice(&bytes).unwrap();
+
+        assert_eq!(attr.wire_size(), bytes.len());
+        assert_eq!(attr.to_vec(), bytes);
+    }
+
+    #[test]
+    fn every_character_comes_back_as_it_was_sent() {
+        for character in 1..=255 {
+            let bytes = [1, 1, character, 0, character, 0];
+            let attr = AdsAttribute::try_from_slice(&bytes).unwrap();
+
+            assert_eq!(attr.wire_size(), bytes.len(), "{character:#04x}");
+            assert_eq!(attr.to_vec(), bytes, "{character:#04x}");
+        }
+    }
+
+    /// `unit := °C` and `a := b`. The second one is only found if the size of the first is right.
+    const TWO_ATTRIBUTES: [u8; 16] = [
+        4, 2, b'u', b'n', b'i', b't', 0, 0xB0, b'C', 0, 1, 1, b'a', 0, b'b', 0,
+    ];
+
+    fn two_attributes() -> [AdsAttribute; 2] {
+        [AdsAttribute::new("unit", "°C"), AdsAttribute::new("a", "b")]
+    }
+
+    /// An entry with empty texts: a header of `header_length` bytes with its flags at `flags_at`,
+    /// then [`TWO_ATTRIBUTES`] and `rest`.
+    fn entry(header_length: usize, flags_at: usize, flags: &[u8], rest: &[u8]) -> Vec<u8> {
+        let mut entry = vec![0; header_length + 3];
+        entry[flags_at..flags_at + flags.len()].copy_from_slice(flags);
+        entry.extend(2u16.to_le_bytes());
+        entry.extend(TWO_ATTRIBUTES);
+        entry.extend(rest);
+        let length = entry.len() as u32;
+        entry[..4].copy_from_slice(&length.to_le_bytes());
+        entry
+    }
+
+    #[test]
+    fn a_type_finds_what_follows_an_attribute() {
+        let flags = AdsTypeFlags::ATTRIBUTES.to_bytes();
+        let bytes = entry(AdsTypeInfo::MIN_LENGTH, 28, &flags, &[]);
+        let (info, _) = AdsTypeInfo::try_from_slice(&bytes).unwrap();
+
+        assert_eq!(info.attributes(), two_attributes());
+        assert_eq!(info.wire_size(), bytes.len());
+        assert_eq!(info.to_vec(), bytes);
+    }
+
+    #[test]
+    fn a_field_finds_what_follows_an_attribute() {
+        let flags = AdsTypeFlags::ATTRIBUTES.to_bytes();
+        let bytes = entry(AdsFieldInfo::MIN_LENGTH, 28, &flags, &[]);
+        let (info, _) = AdsFieldInfo::try_from_slice(&bytes).unwrap();
+
+        assert_eq!(info.attributes(), two_attributes());
+        assert_eq!(info.wire_size(), bytes.len());
+        assert_eq!(info.to_vec(), bytes);
+    }
+
+    #[test]
+    fn a_symbol_finds_what_follows_an_attribute() {
+        let flags = AdsSymbolFlags::ATTRIBUTES | AdsSymbolFlags::EXTENDED_FLAGS;
+        let extended = 0x10u32.to_le_bytes();
+        let bytes = entry(AdsSymbolInfo::MIN_LENGTH, 20, &flags.to_bytes(), &extended);
+        let (info, _) = AdsSymbolInfo::try_from_slice(&bytes).unwrap();
+
+        assert_eq!(info.attributes(), two_attributes());
+        assert_eq!(info.extended_flags().unwrap().to_bytes(), extended);
+    }
+
+    #[test]
+    fn a_method_finds_what_follows_an_attribute() {
+        let flags = AdsMethodFlags::ATTRIBUTES.to_bytes();
+        let bytes = entry(AdsMethodInfo::MIN_LENGTH, 44, &flags, &[]);
+        let (info, _) = AdsMethodInfo::try_from_slice(&bytes).unwrap();
+
+        assert_eq!(info.attributes(), two_attributes());
+        assert_eq!(info.wire_size(), bytes.len());
+        assert_eq!(info.to_vec(), bytes);
+    }
+
+    #[test]
+    fn a_method_parameter_finds_what_follows_an_attribute() {
+        let flags = AdsMethodParamFlags::ATTRIBUTES.to_bytes();
+        let bytes = entry(AdsMethodParamInfo::MIN_LENGTH, 16, &flags, &[]);
+        let (info, _) = AdsMethodParamInfo::try_from_slice(&bytes).unwrap();
+
+        assert_eq!(info.attributes(), two_attributes());
+        assert_eq!(info.wire_size(), bytes.len());
+        assert_eq!(info.to_vec(), bytes);
+    }
+
+    #[test]
+    fn an_enum_value_finds_what_follows_an_attribute() {
+        // Length, length of the comment, number of attributes, comment
+        let bytes = [&[21, 0, 0, 2, 0], &TWO_ATTRIBUTES[..]].concat();
+        let mut info = AdsEnumInfo::new("A", [1]);
+        info.extend_from_slice(&bytes).unwrap();
+
+        assert_eq!(info.attributes(), two_attributes());
+        assert_eq!(info.extended_wire_size(), bytes.len());
+        assert_eq!(info.to_vec().1, bytes);
     }
 }
