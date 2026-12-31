@@ -55,6 +55,22 @@ pub enum Error {
     },
     #[error("method '{method_name}' exists but is not callable over ADS")]
     MethodNotCallable { method_name: Arc<str> },
+    /// Nothing was sent. The PLC would use the values as an address, which can crash its program.
+    ///
+    /// TwinCAT does this for a `POINTER TO ARRAY`. Give the array type a name in the PLC code, such as
+    /// `TYPE T_Row : ARRAY[0..2] OF DINT; END_TYPE`, and use a `POINTER TO T_Row`.
+    #[error("the PLC wants an address for '{parameter}' ({type_name}), not a list of values")]
+    AddressExpected {
+        parameter: Arc<str>,
+        type_name: Arc<str>,
+    },
+    #[error("registry key '{key}' not found")]
+    RegistryKeyNotFound { key: Arc<str> },
+    /// The target also answers like this if the value is larger than 64 KiB.
+    #[error("registry value '{name}' not found in key '{key}'")]
+    RegistryValueNotFound { key: Arc<str>, name: Arc<str> },
+    #[error("program '{path}' not found")]
+    ProgramNotFound { path: Arc<str> },
 }
 
 pub type Result<T> = std::result::Result<T, Error>;

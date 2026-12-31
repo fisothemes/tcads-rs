@@ -141,6 +141,8 @@ impl AdsSystemService {
     /// `dir` is the working directory of the process. `args` are the command-line arguments passed
     /// to it. `is_hidden` indicates whether the process starts without a user interface.
     ///
+    /// Fails with [`ProgramNotFound`](crate::Error::ProgramNotFound) if `app` does not exist.
+    ///
     /// # Example
     ///
     /// ```no_run
@@ -185,6 +187,7 @@ impl AdsSystemService {
                 data,
             )
             .await
+            .map_err(|err| shared::start_process_error(err, app))
     }
 
     /// Reads the System Service's product version.
@@ -1142,10 +1145,9 @@ impl AdsSystemService {
     ///
     /// # Errors
     ///
-    /// The System Service answers with a Windows error code instead of an ADS one. A value that
-    /// does not exist, or is larger than 64 KiB, is reported as
-    /// [`ErrNoRtime`](tcads_core::AdsReturnCode::ErrNoRtime) (`2`), and a key that does not exist
-    /// as [`ErrInternal`](tcads_core::AdsReturnCode::ErrInternal) (`1`).
+    /// Fails with [`RegistryKeyNotFound`](crate::Error::RegistryKeyNotFound) or
+    /// [`RegistryValueNotFound`](crate::Error::RegistryValueNotFound) if there is no such key or value.
+    /// The second one is also the answer for a value that is larger than 64 KiB.
     pub async fn get_registry_value(
         &self,
         hive: WinRegistryHive,
@@ -1162,7 +1164,9 @@ impl AdsSystemService {
                 .into_iter()
                 .find(|value| value.name().is_empty())
                 .map(|value| value.data().to_vec())
-                .ok_or(AdsReturnCode::ErrNoRtime.into());
+                .ok_or_else(|| {
+                    shared::registry_error(AdsReturnCode::ErrNoRtime.into(), key, name)
+                });
         }
 
         self.device
@@ -1174,6 +1178,7 @@ impl AdsSystemService {
                 shared::build_registry_request(&[key, name]),
             )
             .await
+            .map_err(|err| shared::registry_error(err, key, name))
     }
 
     /// Lists the names of the subkeys of a Windows Registry key.
@@ -1267,6 +1272,7 @@ impl AdsSystemService {
                 shared::build_registry_write_request(&[key.as_ref(), name.as_ref()])?,
             )
             .await
+            .map_err(|err| shared::registry_error(err, key.as_ref(), name.as_ref()))
     }
 
     /// Deletes a Windows Registry key **with all its values and subkeys**.
@@ -1287,6 +1293,7 @@ impl AdsSystemService {
                 shared::build_registry_write_request(&[key.as_ref()])?,
             )
             .await
+            .map_err(|err| shared::registry_error(err, key.as_ref(), ""))
     }
 
     async fn enum_registry(
@@ -1311,6 +1318,7 @@ impl AdsSystemService {
                 )
                 .await;
 
+            let result = result.map_err(|err| shared::registry_error(err, key, ""));
             match shared::end_of_list(result, AdsReturnCode::AdsErrDeviceNotFound)? {
                 Some(data) => entries.push(data),
                 None => return Ok(entries),

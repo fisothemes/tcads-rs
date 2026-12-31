@@ -109,6 +109,33 @@ pub fn decode_ipv4(data: &[u8]) -> crate::Result<Ipv4Addr> {
     Ok(octets.into())
 }
 
+/// Says what is missing if a registry request failed. The System Service answers with a Windows error
+/// code, and as an ADS code it would mean something else.
+pub fn registry_error(err: crate::Error, key: &str, name: &str) -> crate::Error {
+    match err {
+        crate::Error::AdsReturnCode(AdsReturnCode::ErrInternal) => {
+            crate::Error::RegistryKeyNotFound { key: key.into() }
+        }
+        crate::Error::AdsReturnCode(AdsReturnCode::ErrNoRtime) => {
+            crate::Error::RegistryValueNotFound {
+                key: key.into(),
+                name: name.into(),
+            }
+        }
+        err => err,
+    }
+}
+
+/// Like [`registry_error`], for a program that could not be started.
+pub fn start_process_error(err: crate::Error, path: &str) -> crate::Error {
+    match err {
+        crate::Error::AdsReturnCode(AdsReturnCode::ErrNoRtime) => {
+            crate::Error::ProgramNotFound { path: path.into() }
+        }
+        err => err,
+    }
+}
+
 /// Turns the error that marks the end of a list into `None`.
 pub fn end_of_list(
     result: crate::Result<Vec<u8>>,
@@ -465,6 +492,24 @@ mod tests {
         let boot = AdsFilePathType::BootPath;
         assert_eq!(path_offset("a.txt", boot).as_u32(), 0x0000_0004);
         assert_eq!(path_offset("ä.txt", boot).as_u32(), 0x0001_0004);
+    }
+
+    #[test]
+    fn windows_error_codes_say_what_is_missing() {
+        let text = |code: AdsReturnCode| registry_error(code.into(), "Key", "Name").to_string();
+        assert_eq!(
+            text(AdsReturnCode::ErrInternal),
+            "registry key 'Key' not found"
+        );
+        assert_eq!(
+            text(AdsReturnCode::ErrNoRtime),
+            "registry value 'Name' not found in key 'Key'"
+        );
+        let other = AdsReturnCode::AdsErrDeviceInvalidAccess;
+        assert_eq!(text(other), other.to_string());
+
+        let err = start_process_error(AdsReturnCode::ErrNoRtime.into(), "C:/a.exe");
+        assert_eq!(err.to_string(), "program 'C:/a.exe' not found");
     }
 
     #[test]

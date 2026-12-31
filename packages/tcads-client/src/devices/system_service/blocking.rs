@@ -136,6 +136,8 @@ impl AdsSystemService {
     /// `dir` is the working directory of the process. `args` are the command-line arguments passed
     /// to it. `is_hidden` indicates whether the process starts without a user interface.
     ///
+    /// Fails with [`ProgramNotFound`](crate::Error::ProgramNotFound) if `app` does not exist.
+    ///
     /// # Example
     ///
     /// ```no_run
@@ -171,12 +173,14 @@ impl AdsSystemService {
             IndexOffset::ZERO
         };
 
-        self.device.write(
-            self.target,
-            IndexGroup::SYSTEM_SERVICE_START_PROCESS,
-            offset,
-            data,
-        )
+        self.device
+            .write(
+                self.target,
+                IndexGroup::SYSTEM_SERVICE_START_PROCESS,
+                offset,
+                data,
+            )
+            .map_err(|err| shared::start_process_error(err, app))
     }
 
     /// Reads the System Service's product version.
@@ -1001,10 +1005,9 @@ impl AdsSystemService {
     ///
     /// # Errors
     ///
-    /// The System Service answers with a Windows error code instead of an ADS one. A value that
-    /// does not exist, or is larger than 64 KiB, is reported as
-    /// [`ErrNoRtime`](tcads_core::AdsReturnCode::ErrNoRtime) (`2`), and a key that does not exist
-    /// as [`ErrInternal`](tcads_core::AdsReturnCode::ErrInternal) (`1`).
+    /// Fails with [`RegistryKeyNotFound`](crate::Error::RegistryKeyNotFound) or
+    /// [`RegistryValueNotFound`](crate::Error::RegistryValueNotFound) if there is no such key or value.
+    /// The second one is also the answer for a value that is larger than 64 KiB.
     pub fn get_registry_value(
         &self,
         hive: WinRegistryHive,
@@ -1020,16 +1023,20 @@ impl AdsSystemService {
                 .into_iter()
                 .find(|value| value.name().is_empty())
                 .map(|value| value.data().to_vec())
-                .ok_or(AdsReturnCode::ErrNoRtime.into());
+                .ok_or_else(|| {
+                    shared::registry_error(AdsReturnCode::ErrNoRtime.into(), key, name)
+                });
         }
 
-        self.device.read_write(
-            self.target,
-            hive.index_group(),
-            IndexOffset::ZERO,
-            shared::MAX_ENTRY_LEN,
-            shared::build_registry_request(&[key, name]),
-        )
+        self.device
+            .read_write(
+                self.target,
+                hive.index_group(),
+                IndexOffset::ZERO,
+                shared::MAX_ENTRY_LEN,
+                shared::build_registry_request(&[key, name]),
+            )
+            .map_err(|err| shared::registry_error(err, key, name))
     }
 
     /// Lists the names of the subkeys of a Windows Registry key.
@@ -1111,12 +1118,14 @@ impl AdsSystemService {
         key: impl AsRef<str>,
         name: impl AsRef<str>,
     ) -> crate::Result<()> {
-        self.device.write(
-            self.target,
-            hive.index_group(),
-            IndexOffset::ZERO,
-            shared::build_registry_write_request(&[key.as_ref(), name.as_ref()])?,
-        )
+        self.device
+            .write(
+                self.target,
+                hive.index_group(),
+                IndexOffset::ZERO,
+                shared::build_registry_write_request(&[key.as_ref(), name.as_ref()])?,
+            )
+            .map_err(|err| shared::registry_error(err, key.as_ref(), name.as_ref()))
     }
 
     /// Deletes a Windows Registry key **with all its values and subkeys**.
@@ -1129,12 +1138,14 @@ impl AdsSystemService {
         hive: WinRegistryHive,
         key: impl AsRef<str>,
     ) -> crate::Result<()> {
-        self.device.write(
-            self.target,
-            hive.delete_index_group(),
-            IndexOffset::ZERO,
-            shared::build_registry_write_request(&[key.as_ref()])?,
-        )
+        self.device
+            .write(
+                self.target,
+                hive.delete_index_group(),
+                IndexOffset::ZERO,
+                shared::build_registry_write_request(&[key.as_ref()])?,
+            )
+            .map_err(|err| shared::registry_error(err, key.as_ref(), ""))
     }
 
     fn enum_registry(
@@ -1156,6 +1167,7 @@ impl AdsSystemService {
                 request.as_slice(),
             );
 
+            let result = result.map_err(|err| shared::registry_error(err, key, ""));
             match shared::end_of_list(result, AdsReturnCode::AdsErrDeviceNotFound)? {
                 Some(data) => entries.push(data),
                 None => return Ok(entries),
