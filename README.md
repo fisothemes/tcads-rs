@@ -94,6 +94,11 @@ see [Connecting without a local router](docs/static-routes.md).
 On Beckhoff RT Linux and TwinCAT/BSD, the router uses a Unix domain socket instead of TCP. `connect`
 finds it by itself, see [Connecting over Unix domain sockets](docs/unix-domain-sockets.md).
 
+## Creating PLC types
+
+Your program can describe PLC types and variables itself, for tests without a PLC or for a server that looks
+like one. See [Creating PLC types and variables](docs/creating-types.md).
+
 ## Examples
 
 The examples are in [`examples/src/bin`](examples/src/bin). Start one with its file name, such as
@@ -110,6 +115,7 @@ The examples are in [`examples/src/bin`](examples/src/bin). Start one with its f
 | [`tcads-core`](packages/tcads-core)    | Structures and definitions of the ADS protocol       |
 | [`tcads-io`](packages/tcads-io)        | Transport layer that sends and receives AMS frames   |
 | [`tcads-serde`](packages/tcads-serde)  | Conversion between Rust types and PLC memory         |
+| [`tcads-derive`](packages/tcads-derive) | Macros that turn Rust types into PLC types          |
 
 ## Acknowledgments
 

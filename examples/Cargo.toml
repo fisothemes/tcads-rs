@@ -11,7 +11,7 @@ publish = false
 axum = { workspace = true, features = ["json", "macros"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
-tcads = { workspace = true, features = ["tokio"]}
+tcads = { workspace = true, features = ["derive", "tokio"] }
 tokio = { workspace = true, features = ["full"] }
 tokio-stream = { workspace = true }
 
