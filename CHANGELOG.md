@@ -19,6 +19,18 @@ changes.
   were never read.
 - `AdsTypeFlags::VARIANT` is now `0x40000000`, as in TwinCAT. The old value, `0x10000000`, is now
   `DEREF_TYPE_ITEM`, with the method `has_deref_infos`.
+- `AdsTypeInfo`, `AdsSymbolInfo`, their parts and their iterators need the encoding of the PLC, because TwinCAT
+  3.1.4026 stores names and comments as UTF-8. `AdsRuntime` does this for you. If you read the descriptions
+  yourself, ask the PLC for it:
+
+  ```rust
+  // Before
+  AdsTypeInfoIterator::new(&data)
+  // Now, with the `AdsSymbolUploadInfo` of the PLC
+  AdsTypeInfoIterator::new(&data, upload_info.text_encoding())
+  ```
+
+  `to_vec` needs it too. `wire_size` and the conversions with `try_from` are gone for these types.
 
 **`tcads-client`**
 
@@ -51,6 +63,13 @@ changes.
 - A `REFERENCE TO` variable can be read and written after `preload`.
 - An attribute with a character such as `°`, for example `{attribute 'unit' := '°C'}`, no longer gives an error
   for types and methods, and what follows it is no longer wrong or missing.
+- `AdsRuntime` reads names, comments and attributes as UTF-8 if the PLC sends them so, as TwinCAT 3.1.4026 does.
+  Before, `°C` became `Â°C`.
+- Broken descriptions of types and symbols give an error. Before, some made the program panic, and a list with a
+  wrong length could go on forever.
+- `to_vec` of an `AdsTypeInfo` returns the bytes that the PLC sent. Before, enums with comments, methods with a
+  character such as `ä`, and some rare parts came out wrong.
+- `AdsRefactorInfo` reads the number of renames and the names after the first one correctly.
 
 ## 0.3.0-alpha.1
 
