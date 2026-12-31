@@ -1,5 +1,5 @@
 use super::error::AdsTypeInfoError;
-use super::{AdsArrayInfo, AdsAttribute, AdsTypeFlags, AdsTypeId, Guid};
+use super::{AdsArrayInfo, AdsAttribute, AdsStringEncoding, AdsTypeFlags, AdsTypeId, Guid};
 
 /// Type information about a specific member or variable instance within a parent
 /// `Union`, `Struct`, or `Function Block`.
@@ -103,6 +103,13 @@ impl AdsFieldInfo {
     /// Pragma key-value attributes. Non-empty when [`AdsTypeFlags::ATTRIBUTES`] is set.
     pub fn attributes(&self) -> &[AdsAttribute] {
         &self.attributes
+    }
+
+    /// Returns the encoding that the field is marked with, or `None` if it has no mark. Then the
+    /// encoding of the PLC project applies, which is Windows-1252 unless
+    /// [`is_utf8_encoded`](super::AdsSymbolUploadFlags::is_utf8_encoded) says otherwise.
+    pub fn string_encoding(&self) -> Option<AdsStringEncoding> {
+        AdsStringEncoding::from_attributes(self.attributes())
     }
 
     /// Computes and returns the wire size in bytes.

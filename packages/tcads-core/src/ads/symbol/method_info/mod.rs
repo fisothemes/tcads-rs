@@ -124,6 +124,13 @@ impl AdsMethodInfo {
         &self.attributes
     }
 
+    /// Returns the encoding that the return value is marked with, or `None` if it has no mark. Then the
+    /// encoding of the PLC project applies, which is Windows-1252 unless
+    /// [`is_utf8_encoded`](crate::AdsSymbolUploadFlags::is_utf8_encoded) says otherwise.
+    pub fn string_encoding(&self) -> Option<AdsStringEncoding> {
+        AdsStringEncoding::from_attributes(self.attributes())
+    }
+
     /// Returns the wire size of this entry in bytes.
     pub fn wire_size(&self) -> usize {
         let return_type_name_len = self.return_type.as_ref().map_or(0, |r| r.name().len());

@@ -1,5 +1,5 @@
 use super::error::AdsTypeInfoError;
-use super::{AdsAttribute, AdsMethodParamFlags, AdsTypeId, Guid};
+use super::{AdsAttribute, AdsMethodParamFlags, AdsStringEncoding, AdsTypeId, Guid};
 
 /// Represents a parameter for an RPC Method attached to a TwinCAT Struct/Function Block.
 ///
@@ -129,6 +129,13 @@ impl AdsMethodParamInfo {
     /// Optional attributes (pragmas) attached to the parameter.
     pub fn attributes(&self) -> &[AdsAttribute] {
         &self.attributes
+    }
+
+    /// Returns the encoding that the parameter is marked with, or `None` if it has no mark. Then the
+    /// encoding of the PLC project applies, which is Windows-1252 unless
+    /// [`is_utf8_encoded`](crate::AdsSymbolUploadFlags::is_utf8_encoded) says otherwise.
+    pub fn string_encoding(&self) -> Option<AdsStringEncoding> {
+        AdsStringEncoding::from_attributes(self.attributes())
     }
 
     /// Returns the wire size of this parameter entry in bytes.
@@ -534,6 +541,34 @@ mod tests {
         let (parsed, consumed) = AdsMethodParamInfo::try_from_slice(&bytes).unwrap();
         assert_eq!(consumed, bytes.len());
         assert_eq!(parsed, original);
+    }
+
+    /// The PLC sets bit `0x40` if a parameter has attributes.
+    #[test]
+    fn utf8_parameter_is_recognised() {
+        let string = |attributes: &[AdsAttribute]| {
+            AdsMethodParamInfo::new(
+                21,
+                1,
+                AdsTypeId::String,
+                AdsMethodParamFlags::IN,
+                Guid::default(),
+                0,
+                "sText",
+                "STRING(20)",
+            )
+            .with_attributes(attributes)
+            .to_vec()
+        };
+        let parse = |bytes: &[u8]| AdsMethodParamInfo::try_from_slice(bytes).unwrap().0;
+
+        let utf8 = string(&[AdsAttribute::new("TcEncoding", "UTF-8")]);
+        assert_eq!(utf8[16], 0x41);
+        assert_eq!(
+            parse(&utf8).string_encoding(),
+            Some(AdsStringEncoding::Utf8)
+        );
+        assert_eq!(parse(&string(&[])).string_encoding(), None);
     }
 
     #[test]

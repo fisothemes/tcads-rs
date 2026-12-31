@@ -1,7 +1,7 @@
 use super::error::AdsSymbolInfoError;
 use crate::{
-    AdsAttribute, AdsRefactorInfo, AdsSymbol2Flags, AdsSymbolFlags, AdsTypeId, Guid, IndexGroup,
-    IndexOffset,
+    AdsAttribute, AdsRefactorInfo, AdsStringEncoding, AdsSymbol2Flags, AdsSymbolFlags, AdsTypeId,
+    Guid, IndexGroup, IndexOffset,
 };
 
 /// Information about a TwinCAT ADS Symbol/variable.
@@ -94,6 +94,13 @@ impl AdsSymbolInfo {
     /// Attributes and Pragmas attached to this symbol.
     pub fn attributes(&self) -> &[AdsAttribute] {
         &self.attributes
+    }
+
+    /// Returns the encoding that the variable is marked with, or `None` if it has no mark. Then the
+    /// encoding of the PLC project applies, which is Windows-1252 unless
+    /// [`is_utf8_encoded`](super::AdsSymbolUploadFlags::is_utf8_encoded) says otherwise.
+    pub fn string_encoding(&self) -> Option<AdsStringEncoding> {
+        AdsStringEncoding::from_attributes(self.attributes())
     }
     /// Refactoring history of this symbol.
     pub fn refactor_infos(&self) -> &[AdsRefactorInfo] {

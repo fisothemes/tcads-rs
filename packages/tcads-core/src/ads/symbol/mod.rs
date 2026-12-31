@@ -5,6 +5,7 @@ pub mod field_info;
 pub mod guid;
 pub mod method_info;
 pub mod refactor_info;
+pub mod string_encoding;
 pub mod symbol_flags;
 pub mod symbol_handle;
 pub mod symbol_info;
@@ -25,6 +26,7 @@ pub use method_info::{
     AdsMethodFlags, AdsMethodInfo, AdsMethodParamFlags, AdsMethodParamInfo, AdsMethodReturnTypeInfo,
 };
 pub use refactor_info::AdsRefactorInfo;
+pub use string_encoding::AdsStringEncoding;
 pub use symbol_flags::{AdsSymbol2Flags, AdsSymbolFlags};
 pub use symbol_handle::SymbolHandle;
 pub use symbol_info::{AdsSymbolInfo, AdsSymbolInfoIterator, AdsSymbolInfoIteratorOwned};
