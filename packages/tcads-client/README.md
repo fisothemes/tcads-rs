@@ -158,6 +158,61 @@ start with the return value, if there is one, followed by the `VAR_OUTPUT` and `
 in the order they are declared. In the PLC, the method needs the pragma
 `{attribute 'TcRpcEnable'}`.
 
+#### Methods with pointers
+
+To pass a list of any length to a method, use a pointer with the attribute `TcRpcLengthIs`. It names the
+parameter that has the length:
+
+```text
+{attribute 'TcRpcEnable'}
+METHOD SumValues : DINT
+VAR_INPUT
+    nCount : UDINT;
+    {attribute 'TcRpcLengthIs' := 'nCount'}
+    pData : POINTER TO DINT;
+END_VAR
+VAR
+    i : UDINT;
+END_VAR
+
+FOR i := 1 TO nCount DO
+    SumValues := SumValues + pData[i - 1];
+END_FOR
+```
+
+In Rust, you pass the length and the values, not an address:
+
+```rust,no_run
+use std::time::Duration;
+use tcads_client::devices::blocking::AdsRuntime;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let plc = AdsRuntime::connect_local(851, Duration::from_secs(5))?;
+
+    let values = vec![1, 2, 30];
+    let sum: i32 = plc.rpc("MAIN.fbMath", "SumValues", (values.len(), values))?;
+
+    println!("{sum}"); // 33
+
+    Ok(())
+}
+```
+
+What you pass depends on the pointer:
+
+| Pointer                                                                     | Input                                   |
+|-----------------------------------------------------------------------------|-----------------------------------------|
+| `POINTER TO DINT` with a length                                             | `(3, [1, 2, 30])`                       |
+| `POINTER TO DINT` without a length                                          | One value, such as `5`                  |
+| `PVOID` with a length                                                       | The length in bytes, then the bytes     |
+| `POINTER TO T_Row` with a length, where `T_Row` is an `ARRAY[0..2] OF DINT` | `(2, [[1, 2, 3], [4, 5, 6]])`           |
+| `POINTER TO ARRAY[0..2] OF DINT` with a length                              | Not possible, you get `AddressExpected` |
+
+- **The length must be a parameter of its own, before the pointer.** For a member such as `stParam.nLen` or a
+  wrong name, TwinCAT ignores the attribute without a warning, and the method takes only one value.
+- **A pointer can also be an output.** You get a list back, such as a `Vec<i32>`. The method must set the
+  pointer, for example with `ADR`, otherwise you get whatever is in memory there.
+
 ### Receiving notifications
 
 With a notification, the PLC sends you a value when it changes:
