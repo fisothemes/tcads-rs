@@ -162,7 +162,7 @@ fn main() -> Result<(), AdsDescribeError> {
 
     // A client asks for a part of a variable
     if let Some(symbol) = symbols.find(&types, "MAIN.aSpeed[2]") {
-        println!("at byte {}", symbol.info().index_offset().as_u32()); // at byte 24
+        println!("at byte {}", symbol.index_offset().as_u32()); // at byte 24
     }
 
     Ok(())
@@ -171,14 +171,17 @@ fn main() -> Result<(), AdsDescribeError> {
 
 The set does not have the values, and it does not answer requests. Your server does that:
 
-| A client reads                             | Answer                               |
-|--------------------------------------------|--------------------------------------|
-| `IndexGroup::SYMBOL_UPLOAD_INFO2`          | `symbols.upload_info(&types)`        |
-| `IndexGroup::SYMBOL_UPLOAD`                | `symbols.to_vec()`                   |
-| `IndexGroup::DATA_TYPE_UPLOAD`             | `types.to_vec()`                     |
-| `IndexGroup::SYMBOL_INFO_BY_NAME_EX`       | `symbols.find(&types, name)`         |
-| `IndexGroup::DATA_TYPE_INFO_BY_NAME_EX`    | `types.get_bytes(name)`              |
-| A value, by name, handle or address        | The part of your memory              |
+| A client reads                             | Answer                                            |
+|--------------------------------------------|---------------------------------------------------|
+| `IndexGroup::SYMBOL_UPLOAD_INFO2`          | `symbols.upload_info(&types).to_bytes()`          |
+| `IndexGroup::SYMBOL_UPLOAD`                | `symbols.to_vec(encoding)`                        |
+| `IndexGroup::DATA_TYPE_UPLOAD`             | `types.to_vec()`                                  |
+| `IndexGroup::SYMBOL_INFO_BY_NAME_EX`       | `symbols.find(&types, name)`, then `to_vec(encoding)` |
+| `IndexGroup::DATA_TYPE_INFO_BY_NAME_EX`    | `types.get(name)`, then `to_vec(encoding)`        |
+| A value, by name, handle or address        | The part of your memory                           |
+
+`encoding` is `types.target().encoding()`. TwinCAT 3.1.4026 stores names and comments as UTF-8, and older
+versions as Windows-1252. The upload info tells the client which one it is.
 
 [Example 48][48] is a complete server. We tested it with `AdsRuntime` and with Beckhoff's .NET library.
 

@@ -724,7 +724,9 @@ mod tests {
 
         let length = entry.len() as u32;
         entry[..4].copy_from_slice(&length.to_le_bytes());
-        AdsTypeInfo::try_from_slice(&entry).unwrap().0
+        AdsTypeInfo::try_from_slice(&entry, AdsStringEncoding::Windows1252)
+            .unwrap()
+            .0
     }
 
     fn write_real(value: impl Serialize) -> crate::Result<f32> {
@@ -955,7 +957,9 @@ mod tests {
             55, 93, 32, 79, 70, 32, 66, 89, 84, 69, 0, 66, 89, 84, 69, 0, 0, 0, 0, 0, 0, 8, 0, 0,
             0, 133, 93, 86, 254, 123, 146, 8, 45, 16, 67, 18, 79, 95, 146, 30, 53, 0, 0, 0,
         ];
-        let array = AdsTypeInfo::try_from_slice(&entry).unwrap().0;
+        let array = AdsTypeInfo::try_from_slice(&entry, AdsStringEncoding::Windows1252)
+            .unwrap()
+            .0;
         let mut types = AdsTypeCache::new(8);
         types.insert(number_type("BYTE", AdsTypeId::UInt8, 1));
 

@@ -477,7 +477,4 @@ pub enum AdsDescribeError {
     /// The entry of a type cannot be read.
     #[error("Invalid type info: {0}")]
     InvalidTypeInfo(#[from] AdsTypeInfoError),
-    /// The entry of a variable cannot be read.
-    #[error("Invalid symbol info: {0}")]
-    InvalidSymbolInfo(#[from] AdsSymbolInfoError),
 }

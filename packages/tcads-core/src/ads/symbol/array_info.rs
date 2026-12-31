@@ -12,8 +12,8 @@ use super::error::AdsTypeInfoError;
 /// | 4      | 4    | `element_count` | Number of elements (LE u32)          |
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct AdsArrayInfo {
-    lower_bound: i32,
-    element_count: u32,
+    pub(super) lower_bound: i32,
+    pub(super) element_count: u32,
 }
 
 impl AdsArrayInfo {

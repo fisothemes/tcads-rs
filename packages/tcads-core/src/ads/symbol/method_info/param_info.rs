@@ -1,5 +1,5 @@
 use super::error::AdsTypeInfoError;
-use super::{AdsAttribute, AdsMethodParamFlags, AdsStringEncoding, AdsTypeId, Guid};
+use super::{AdsAttribute, AdsMethodParamFlags, AdsStringEncoding, AdsTypeId, Guid, wire};
 
 /// Represents a parameter for an RPC Method attached to a TwinCAT Struct/Function Block.
 ///
@@ -138,71 +138,36 @@ impl AdsMethodParamInfo {
         AdsStringEncoding::from_attributes(self.attributes())
     }
 
-    /// Returns the wire size of this parameter entry in bytes.
-    pub fn wire_size(&self) -> usize {
-        let strings = self.name.len() + 1 + self.type_name.len() + 1 + self.comment.len() + 1;
-        let attrs = if self.attributes.is_empty() {
-            0
-        } else {
-            2 + self.attributes.iter().map(|a| a.wire_size()).sum::<usize>()
-        };
-        Self::MIN_LENGTH + strings + attrs
-    }
-
     /// Serializes method parameter info into bytes.
-    pub fn to_vec(&self) -> Vec<u8> {
-        let entry_length = self.wire_size() as u32;
+    pub fn to_vec(&self, encoding: AdsStringEncoding) -> Vec<u8> {
+        let texts = [self.name(), self.type_name(), self.comment()]
+            .map(|text| wire::encode(text, wire::LONG, encoding));
 
-        let mut buf = Vec::with_capacity(self.wire_size());
-
-        buf.extend_from_slice(&entry_length.to_le_bytes());
-        buf.extend_from_slice(&self.size.to_le_bytes());
-        buf.extend_from_slice(&self.align_size.to_le_bytes());
-        buf.extend_from_slice(&u32::from(self.type_id).to_le_bytes());
-        buf.extend_from_slice(&self.flags.to_bytes());
-        buf.extend_from_slice(&0u32.to_le_bytes()); // reserved
-        buf.extend_from_slice(self.guid.as_bytes());
-        buf.extend_from_slice(&self.length_is_param.to_le_bytes());
-        buf.extend_from_slice(&(self.name.len() as u16).to_le_bytes());
-        buf.extend_from_slice(&(self.type_name.len() as u16).to_le_bytes());
-        buf.extend_from_slice(&(self.comment.len() as u16).to_le_bytes());
-
-        buf.extend_from_slice(self.name.as_bytes());
-        buf.push(0);
-        buf.extend_from_slice(self.type_name.as_bytes());
-        buf.push(0);
-        buf.extend_from_slice(self.comment.as_bytes());
-        buf.push(0);
-
-        if !self.attributes.is_empty() {
-            buf.extend_from_slice(&(self.attributes.len() as u16).to_le_bytes());
-            for attr in &self.attributes {
-                buf.extend_from_slice(&attr.to_vec());
-            }
+        let mut buf = vec![0; 4]; // Add entry length later
+        buf.extend(self.size.to_le_bytes());
+        buf.extend(self.align_size.to_le_bytes());
+        buf.extend(self.type_id.to_bytes());
+        buf.extend(self.flags.to_bytes());
+        buf.extend(0u32.to_le_bytes()); // Reserved
+        buf.extend(self.guid.as_bytes());
+        buf.extend(self.length_is_param.to_le_bytes());
+        wire::put_lengths(&mut buf, &texts);
+        wire::put_texts(&mut buf, &texts);
+        if self.flags.has_attributes() {
+            wire::put_attributes(&mut buf, &self.attributes, encoding);
         }
-
+        wire::put_entry_length(&mut buf);
         buf
     }
 
     /// Parses an RPC Method Parameter from a byte slice.
     /// Returns the parsed struct and the total entry length consumed.
-    pub fn try_from_slice(data: &[u8]) -> Result<(Self, usize), AdsTypeInfoError> {
-        if data.len() < Self::MIN_LENGTH {
-            return Err(AdsTypeInfoError::TooShort {
-                expected: Self::MIN_LENGTH,
-                got: data.len(),
-            });
-        }
-
-        let entry_length = u32::from_le_bytes(data[0..4].try_into().unwrap()) as usize;
-        if data.len() < entry_length {
-            return Err(AdsTypeInfoError::EntryLengthMismatch {
-                expected: entry_length,
-                got: data.len(),
-            });
-        }
-
-        let entry = &data[..entry_length];
+    pub fn try_from_slice(
+        data: &[u8],
+        encoding: AdsStringEncoding,
+    ) -> Result<(Self, usize), AdsTypeInfoError> {
+        let entry = wire::entry(data, Self::MIN_LENGTH)?;
+        let entry_length = entry.len();
 
         let size = u32::from_le_bytes(entry[4..8].try_into().unwrap());
         let align_size = u32::from_le_bytes(entry[8..12].try_into().unwrap());
@@ -221,30 +186,14 @@ impl AdsMethodParamInfo {
 
         let mut pos = Self::MIN_LENGTH;
 
-        let name_end = pos + name_len + 1;
-        let type_end = name_end + type_name_len + 1;
-        let comment_end = type_end + comment_len + 1;
-
-        let (name, _, _) =
-            encoding_rs::WINDOWS_1252.decode(&entry[pos..name_end.saturating_sub(1)]);
-        let (type_name, _, _) =
-            encoding_rs::WINDOWS_1252.decode(&entry[name_end..type_end.saturating_sub(1)]);
-        let (comment, _, _) =
-            encoding_rs::WINDOWS_1252.decode(&entry[type_end..comment_end.saturating_sub(1)]);
-
-        pos = comment_end;
+        let name = wire::text(entry, &mut pos, name_len, encoding)?;
+        let type_name = wire::text(entry, &mut pos, type_name_len, encoding)?;
+        let comment = wire::text(entry, &mut pos, comment_len, encoding)?;
 
         let mut attributes = Vec::new();
         if flags.has_attributes() && pos + 2 <= entry_length {
-            let attr_count = u16::from_le_bytes([entry[pos], entry[pos + 1]]) as usize;
-            pos += 2;
-
-            attributes.reserve(attr_count);
-            for _ in 0..attr_count {
-                let attr = AdsAttribute::try_from_slice(&entry[pos..])?;
-                pos += attr.wire_size();
-                attributes.push(attr);
-            }
+            let count = wire::count(entry, &mut pos)?;
+            attributes = wire::attributes(entry, &mut pos, count, encoding)?;
         }
 
         Ok((
@@ -255,9 +204,9 @@ impl AdsMethodParamInfo {
                 flags,
                 guid,
                 length_is_param,
-                name: name.into_owned(),
-                type_name: type_name.into_owned(),
-                comment: comment.into_owned(),
+                name,
+                type_name,
+                comment,
                 attributes,
             },
             entry_length,
@@ -265,18 +214,11 @@ impl AdsMethodParamInfo {
     }
 }
 
-impl TryFrom<&[u8]> for AdsMethodParamInfo {
-    type Error = AdsTypeInfoError;
-
-    fn try_from(value: &[u8]) -> Result<Self, Self::Error> {
-        let (info, _) = Self::try_from_slice(value)?;
-        Ok(info)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const W: AdsStringEncoding = AdsStringEncoding::Windows1252;
 
     // Real capture bytes for nA (param[0] of Sum method in FB_Calc).
     // Confirmed: size=8, align=8, type_id=21 (ULINT), flags=IN, name="nA", type="ULINT"
@@ -328,7 +270,7 @@ mod tests {
 
     #[test]
     fn parses_na_from_real_capture() {
-        let (param, consumed) = AdsMethodParamInfo::try_from_slice(&na_bytes()).unwrap();
+        let (param, consumed) = AdsMethodParamInfo::try_from_slice(&na_bytes(), W).unwrap();
         assert_eq!(consumed, 58);
         assert_eq!(param.name(), "nA");
         assert_eq!(param.type_name(), "ULINT");
@@ -344,7 +286,7 @@ mod tests {
 
     #[test]
     fn parses_nout_from_real_capture() {
-        let (param, consumed) = AdsMethodParamInfo::try_from_slice(&nout_bytes()).unwrap();
+        let (param, consumed) = AdsMethodParamInfo::try_from_slice(&nout_bytes(), W).unwrap();
         assert_eq!(consumed, 81);
         assert_eq!(param.name(), "nOut");
         assert_eq!(param.type_name(), "LINT");
@@ -358,7 +300,7 @@ mod tests {
 
     #[test]
     fn parses_guid_correctly() {
-        let (param, _) = AdsMethodParamInfo::try_from_slice(&na_bytes()).unwrap();
+        let (param, _) = AdsMethodParamInfo::try_from_slice(&na_bytes(), W).unwrap();
         let expected: Guid = "95190718-0000-0000-0000-00000000000b".parse().unwrap();
         assert_eq!(*param.guid(), expected);
     }
@@ -468,43 +410,6 @@ mod tests {
     }
 
     #[test]
-    fn wire_size_matches_to_vec_length() {
-        let guid = Guid::default();
-        let param = AdsMethodParamInfo::new(
-            4,
-            4,
-            AdsTypeId::UInt32,
-            AdsMethodParamFlags::IN,
-            guid,
-            0,
-            "nVal",
-            "UDINT",
-        )
-        .with_comment("a value");
-        assert_eq!(param.wire_size(), param.to_vec().len());
-    }
-
-    #[test]
-    fn wire_size_with_attributes_matches_to_vec_length() {
-        let guid = Guid::default();
-        let param = AdsMethodParamInfo::new(
-            4,
-            4,
-            AdsTypeId::UInt32,
-            AdsMethodParamFlags::IN,
-            guid,
-            0,
-            "nVal",
-            "UDINT",
-        )
-        .with_attributes([
-            AdsAttribute::new("unit", "mm"),
-            AdsAttribute::new("min", "0"),
-        ]);
-        assert_eq!(param.wire_size(), param.to_vec().len());
-    }
-
-    #[test]
     fn roundtrip_no_comment_no_attrs() {
         let guid: Guid = "95190718-0000-0000-0000-00000000000b".parse().unwrap();
         let original = AdsMethodParamInfo::new(
@@ -517,8 +422,8 @@ mod tests {
             "nA",
             "ULINT",
         );
-        let bytes = original.to_vec();
-        let (parsed, consumed) = AdsMethodParamInfo::try_from_slice(&bytes).unwrap();
+        let bytes = original.to_vec(W);
+        let (parsed, consumed) = AdsMethodParamInfo::try_from_slice(&bytes, W).unwrap();
         assert_eq!(consumed, bytes.len());
         assert_eq!(parsed, original);
     }
@@ -537,8 +442,8 @@ mod tests {
             "LINT",
         )
         .with_comment(" The sum of the inputs");
-        let bytes = original.to_vec();
-        let (parsed, consumed) = AdsMethodParamInfo::try_from_slice(&bytes).unwrap();
+        let bytes = original.to_vec(W);
+        let (parsed, consumed) = AdsMethodParamInfo::try_from_slice(&bytes, W).unwrap();
         assert_eq!(consumed, bytes.len());
         assert_eq!(parsed, original);
     }
@@ -558,9 +463,9 @@ mod tests {
                 "STRING(20)",
             )
             .with_attributes(attributes)
-            .to_vec()
+            .to_vec(W)
         };
-        let parse = |bytes: &[u8]| AdsMethodParamInfo::try_from_slice(bytes).unwrap().0;
+        let parse = |bytes: &[u8]| AdsMethodParamInfo::try_from_slice(bytes, W).unwrap().0;
 
         let utf8 = string(&[AdsAttribute::new("TcEncoding", "UTF-8")]);
         assert_eq!(utf8[16], 0x41);
@@ -585,8 +490,8 @@ mod tests {
             "UDINT",
         )
         .with_attributes([AdsAttribute::new("unit", "items")]);
-        let bytes = original.to_vec();
-        let (parsed, consumed) = AdsMethodParamInfo::try_from_slice(&bytes).unwrap();
+        let bytes = original.to_vec(W);
+        let (parsed, consumed) = AdsMethodParamInfo::try_from_slice(&bytes, W).unwrap();
         assert_eq!(consumed, bytes.len());
         assert_eq!(parsed.attributes().len(), 1);
         assert!(parsed.flags().has_attributes());
@@ -594,24 +499,24 @@ mod tests {
 
     #[test]
     fn roundtrip_real_na_bytes() {
-        let (original, _) = AdsMethodParamInfo::try_from_slice(&na_bytes()).unwrap();
-        let bytes = original.to_vec();
-        let (parsed, _) = AdsMethodParamInfo::try_from_slice(&bytes).unwrap();
+        let (original, _) = AdsMethodParamInfo::try_from_slice(&na_bytes(), W).unwrap();
+        let bytes = original.to_vec(W);
+        let (parsed, _) = AdsMethodParamInfo::try_from_slice(&bytes, W).unwrap();
         assert_eq!(parsed, original);
     }
 
     #[test]
     fn roundtrip_real_nout_bytes() {
-        let (original, _) = AdsMethodParamInfo::try_from_slice(&nout_bytes()).unwrap();
-        let bytes = original.to_vec();
-        let (parsed, _) = AdsMethodParamInfo::try_from_slice(&bytes).unwrap();
+        let (original, _) = AdsMethodParamInfo::try_from_slice(&nout_bytes(), W).unwrap();
+        let bytes = original.to_vec(W);
+        let (parsed, _) = AdsMethodParamInfo::try_from_slice(&bytes, W).unwrap();
         assert_eq!(parsed, original);
     }
 
     #[test]
     fn too_short_header_returns_err() {
         assert!(matches!(
-            AdsMethodParamInfo::try_from_slice(&[0u8; 10]).unwrap_err(),
+            AdsMethodParamInfo::try_from_slice(&[0u8; 10], W).unwrap_err(),
             AdsTypeInfoError::TooShort {
                 expected: 48,
                 got: 10
@@ -628,7 +533,7 @@ mod tests {
         bytes[2] = 0;
         bytes[3] = 0;
         assert!(matches!(
-            AdsMethodParamInfo::try_from_slice(&bytes).unwrap_err(),
+            AdsMethodParamInfo::try_from_slice(&bytes, W).unwrap_err(),
             AdsTypeInfoError::EntryLengthMismatch {
                 expected: 200,
                 got: 58
@@ -638,6 +543,6 @@ mod tests {
 
     #[test]
     fn empty_slice_returns_err() {
-        assert!(AdsMethodParamInfo::try_from_slice(&[]).is_err());
+        assert!(AdsMethodParamInfo::try_from_slice(&[], W).is_err());
     }
 }

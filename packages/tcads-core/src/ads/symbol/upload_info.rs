@@ -1,5 +1,5 @@
-use super::AdsSymbolUploadFlags;
 use super::error::AdsSymbolUploadInfoError;
+use super::{AdsStringEncoding, AdsSymbolUploadFlags};
 
 /// Metadata describing the symbols and data types available on a PLC runtime.
 ///
@@ -119,6 +119,18 @@ impl AdsSymbolUploadInfo {
         match self {
             Self::V3(v) => Some(v.encoding_code_page),
             _ => None,
+        }
+    }
+
+    /// How the PLC stores the names, comments and attributes of its symbols and types.
+    ///
+    /// This is UTF-8 for the code page `65001`, which TwinCAT uses from 3.1.4026 onwards, and otherwise
+    /// Windows-1252. It says nothing about the values of `STRING` variables, see
+    /// [`is_utf8_encoded`](AdsSymbolUploadFlags::is_utf8_encoded).
+    pub fn text_encoding(&self) -> AdsStringEncoding {
+        match self.encoding_code_page() {
+            Some(65001) => AdsStringEncoding::Utf8,
+            _ => AdsStringEncoding::Windows1252,
         }
     }
 
@@ -738,5 +750,19 @@ mod tests {
     #[test]
     fn empty_returns_err() {
         assert!(AdsSymbolUploadInfo::try_from_slice(&[]).is_err());
+    }
+
+    #[test]
+    fn text_encoding_follows_the_code_page() {
+        let info = |code_page| {
+            let flags = AdsSymbolUploadFlags::empty();
+            let info = AdsSymbolUploadInfoV3::new(0, 0, 0, 0, 0, 0, 0, code_page, flags);
+            AdsSymbolUploadInfo::V3(info).text_encoding()
+        };
+        assert_eq!(info(65001), AdsStringEncoding::Utf8);
+        assert_eq!(info(1252), AdsStringEncoding::Windows1252);
+
+        let old = AdsSymbolUploadInfo::V1(AdsSymbolUploadInfoV1::new(0, 0));
+        assert_eq!(old.text_encoding(), AdsStringEncoding::Windows1252);
     }
 }

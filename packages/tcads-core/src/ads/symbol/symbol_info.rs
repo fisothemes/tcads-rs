@@ -1,4 +1,5 @@
 use super::error::AdsSymbolInfoError;
+use super::wire;
 use crate::{
     AdsAttribute, AdsRefactorInfo, AdsStringEncoding, AdsSymbol2Flags, AdsSymbolFlags, AdsTypeId,
     Guid, IndexGroup, IndexOffset,
@@ -19,32 +20,33 @@ use crate::{
 /// | 24     | 2    | `name_len`       | Length of symbol name excl. null             |
 /// | 26     | 2    | `type_len`       | Length of type name excl. null               |
 /// | 28     | 2    | `comment_len`    | Length of comment excl. null                 |
-/// | 30     | dyn  | `Strings`        | Windows-1252, null-terminated                |
+/// | 30     | dyn  | `Strings`        | Null-terminated, in the encoding of the PLC  |
 /// | dyn    | dyn  | `type_guid`      | 16-byte GUID if flag is set                  |
 /// | dyn    | dyn  | `Attributes`     | Prefixed by `u16` count if flag is set       |
 /// | dyn    | dyn  | `extended_flags` | 4 bytes ([`AdsSymbol2Flags`]) if flag is set |
 /// | dyn    | dyn  | `refactor_infos` | Chained [`AdsRefactorInfo`] if extended flag |
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct AdsSymbolInfo {
-    index_group: IndexGroup,
-    index_offset: IndexOffset,
-    size: u32,
-    data_type_id: AdsTypeId,
-    flags: AdsSymbolFlags,
+    pub(super) index_group: IndexGroup,
+    pub(super) index_offset: IndexOffset,
+    pub(super) size: u32,
+    pub(super) data_type_id: AdsTypeId,
+    pub(super) flags: AdsSymbolFlags,
     #[serde(default)]
-    extended_flags: Option<AdsSymbol2Flags>,
-    name: String,
-    type_name: String,
+    pub(super) extended_flags: Option<AdsSymbol2Flags>,
+    pub(super) name: String,
+    pub(super) type_name: String,
     #[serde(default)]
-    comment: String,
+    pub(super) comment: String,
     #[serde(default)]
-    guid: Option<Guid>,
+    pub(super) guid: Option<Guid>,
     #[serde(default)]
-    attributes: Vec<AdsAttribute>,
+    pub(super) attributes: Vec<AdsAttribute>,
     #[serde(default)]
-    refactor_infos: Vec<AdsRefactorInfo>,
-    #[serde(default)]
-    reserved: usize,
+    pub(super) refactor_infos: Vec<AdsRefactorInfo>,
+    /// Zeros until the length is a multiple of 8.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) rest: Vec<u8>,
 }
 
 impl AdsSymbolInfo {
@@ -107,10 +109,53 @@ impl AdsSymbolInfo {
         &self.refactor_infos
     }
 
-    /// Parses an [`AdsSymbolInfo`] from a byte slice.
+    /// Serializes this symbol to a byte vector.
     ///
-    /// Returns the parsed struct and the total number of bytes consumed (the `entry_length`).
-    pub fn try_from_slice(data: &[u8]) -> Result<(Self, usize), AdsSymbolInfoError> {
+    /// `encoding` is the one of the PLC that the bytes are for. A character that it does not have becomes
+    /// `?`.
+    pub fn to_vec(&self, encoding: AdsStringEncoding) -> Vec<u8> {
+        let texts = [self.name(), self.type_name(), self.comment()]
+            .map(|text| wire::encode(text, wire::LONG, encoding));
+
+        let mut buf = vec![0; 4]; // Add entry length later
+        buf.extend(self.index_group.to_bytes());
+        buf.extend(self.index_offset.to_bytes());
+        buf.extend(self.size.to_le_bytes());
+        buf.extend(self.data_type_id.to_bytes());
+        buf.extend(self.flags.to_bytes());
+        buf.extend([0; 2]); // Legacy array dimension count
+        wire::put_lengths(&mut buf, &texts);
+        wire::put_texts(&mut buf, &texts);
+        if self.flags.has_type_guid() {
+            buf.extend(self.guid.clone().unwrap_or_default().as_bytes());
+        }
+        if self.flags.has_attributes() {
+            wire::put_attributes(&mut buf, &self.attributes, encoding);
+        }
+        if self.flags.has_extended_flags() {
+            let extended = self.extended_flags.unwrap_or_default();
+            buf.extend(extended.to_bytes());
+            if extended.has_refactor_info() {
+                buf.extend(AdsRefactorInfo::entries_to_vec(
+                    &self.refactor_infos,
+                    encoding,
+                ));
+            }
+        }
+        buf.extend(&self.rest);
+        wire::put_entry_length(&mut buf);
+        buf
+    }
+
+    /// Parses an [`AdsSymbolInfo`] from a byte slice. Returns it and the number of bytes consumed.
+    ///
+    /// `encoding` is how the PLC stores names, comments and attributes. You get it from
+    /// [`AdsSymbolUploadInfo::text_encoding`](super::AdsSymbolUploadInfo::text_encoding). Text that is not
+    /// valid UTF-8 is read as Windows-1252.
+    pub fn try_from_slice(
+        data: &[u8],
+        encoding: AdsStringEncoding,
+    ) -> Result<(Self, usize), AdsSymbolInfoError> {
         if data.len() < Self::MIN_LENGTH {
             return Err(AdsSymbolInfoError::TooShort {
                 expected: Self::MIN_LENGTH,
@@ -124,6 +169,13 @@ impl AdsSymbolInfo {
             return Err(AdsSymbolInfoError::EntryLengthMismatch {
                 expected: entry_length,
                 got: data.len(),
+            });
+        }
+
+        if entry_length < Self::MIN_LENGTH {
+            return Err(AdsSymbolInfoError::TooShort {
+                expected: Self::MIN_LENGTH,
+                got: entry_length,
             });
         }
 
@@ -152,12 +204,9 @@ impl AdsSymbolInfo {
             });
         }
 
-        let (name, _, _) =
-            encoding_rs::WINDOWS_1252.decode(&entry[pos..name_end.saturating_sub(1)]);
-        let (type_name, _, _) =
-            encoding_rs::WINDOWS_1252.decode(&entry[name_end..type_end.saturating_sub(1)]);
-        let (comment, _, _) =
-            encoding_rs::WINDOWS_1252.decode(&entry[type_end..comment_end.saturating_sub(1)]);
+        let name = wire::decode(&entry[pos..name_end - 1], encoding);
+        let type_name = wire::decode(&entry[name_end..type_end - 1], encoding);
+        let comment = wire::decode(&entry[type_end..comment_end - 1], encoding);
 
         pos = comment_end;
 
@@ -172,17 +221,14 @@ impl AdsSymbolInfo {
             let attr_count = u16::from_le_bytes([entry[pos], entry[pos + 1]]) as usize;
             pos += 2;
 
-            attributes.reserve(attr_count);
             for _ in 0..attr_count {
-                if let Ok(attr) = AdsAttribute::try_from_slice(&entry[pos..]) {
-                    pos += attr.wire_size();
-                    attributes.push(attr);
-                } else {
-                    break; // Malformed attribute block, safely exit parsing
-                }
-                if pos >= entry_length {
+                // Malformed attribute block, safely exit parsing
+                let Ok((attr, length)) = AdsAttribute::try_from_slice(&entry[pos..], encoding)
+                else {
                     break;
-                }
+                };
+                pos += length;
+                attributes.push(attr);
             }
         }
 
@@ -201,8 +247,7 @@ impl AdsSymbolInfo {
 
             if ext.has_refactor_info()
                 && pos < entry_length
-                && let Ok((infos, consumed)) =
-                    AdsRefactorInfo::parse_chain(&entry[pos..entry_length])
+                && let Ok((infos, consumed)) = AdsRefactorInfo::parse_chain(&entry[pos..], encoding)
             {
                 refactor_infos = infos;
                 pos += consumed;
@@ -224,25 +269,16 @@ impl AdsSymbolInfo {
                 data_type_id,
                 flags,
                 extended_flags,
-                name: name.to_string(),
-                type_name: type_name.to_string(),
-                comment: comment.to_string(),
+                name,
+                type_name,
+                comment,
                 guid,
                 attributes,
                 refactor_infos,
-                reserved: entry_length.saturating_sub(pos),
+                rest: entry[pos..].to_vec(),
             },
             entry_length,
         ))
-    }
-}
-
-impl TryFrom<&[u8]> for AdsSymbolInfo {
-    type Error = AdsSymbolInfoError;
-
-    fn try_from(value: &[u8]) -> Result<Self, Self::Error> {
-        let (info, _) = Self::try_from_slice(value)?;
-        Ok(info)
     }
 }
 
@@ -261,12 +297,19 @@ impl TryFrom<&[u8]> for AdsSymbolInfo {
 pub struct AdsSymbolInfoIterator<'a> {
     data: &'a [u8],
     cursor: usize,
+    encoding: AdsStringEncoding,
 }
 
 impl<'a> AdsSymbolInfoIterator<'a> {
     /// Creates a new borrowed iterator from a raw byte payload containing multiple symbol information.
-    pub fn new(data: &'a [u8]) -> Self {
-        Self { data, cursor: 0 }
+    ///
+    /// See [`AdsSymbolInfo::try_from_slice`] for the encoding.
+    pub fn new(data: &'a [u8], encoding: AdsStringEncoding) -> Self {
+        Self {
+            data,
+            cursor: 0,
+            encoding,
+        }
     }
 
     /// Converts this borrowed iterator into an owned iterator by copying the underlying slice.
@@ -277,6 +320,7 @@ impl<'a> AdsSymbolInfoIterator<'a> {
         AdsSymbolInfoIteratorOwned {
             buffer: self.data.into(),
             cursor: self.cursor,
+            encoding: self.encoding,
         }
     }
 
@@ -287,6 +331,7 @@ impl<'a> AdsSymbolInfoIterator<'a> {
         AdsSymbolInfoIteratorOwned {
             buffer: self.data.to_vec(),
             cursor: self.cursor,
+            encoding: self.encoding,
         }
     }
 }
@@ -295,7 +340,7 @@ impl<'a> Iterator for AdsSymbolInfoIterator<'a> {
     type Item = Result<AdsSymbolInfo, AdsSymbolInfoError>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        utils::parse_next_entry(self.data, &mut self.cursor)
+        utils::parse_next_entry(self.data, &mut self.cursor, self.encoding)
     }
 }
 
@@ -308,12 +353,19 @@ impl<'a> Iterator for AdsSymbolInfoIterator<'a> {
 pub struct AdsSymbolInfoIteratorOwned {
     buffer: Vec<u8>,
     cursor: usize,
+    encoding: AdsStringEncoding,
 }
 
 impl AdsSymbolInfoIteratorOwned {
     /// Creates a new owned iterator from a raw byte payload.
-    pub fn new(buffer: Vec<u8>) -> Self {
-        Self { buffer, cursor: 0 }
+    ///
+    /// See [`AdsSymbolInfo::try_from_slice`] for the encoding.
+    pub fn new(buffer: Vec<u8>, encoding: AdsStringEncoding) -> Self {
+        Self {
+            buffer,
+            cursor: 0,
+            encoding,
+        }
     }
 
     /// Returns a borrowed view of this iterator.
@@ -324,6 +376,7 @@ impl AdsSymbolInfoIteratorOwned {
         AdsSymbolInfoIterator {
             data: &self.buffer,
             cursor: self.cursor,
+            encoding: self.encoding,
         }
     }
 }
@@ -332,7 +385,7 @@ impl Iterator for AdsSymbolInfoIteratorOwned {
     type Item = Result<AdsSymbolInfo, AdsSymbolInfoError>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        utils::parse_next_entry(&self.buffer, &mut self.cursor)
+        utils::parse_next_entry(&self.buffer, &mut self.cursor, self.encoding)
     }
 }
 
@@ -345,11 +398,14 @@ pub mod utils {
     ///
     /// - If the buffer is severely truncated or lacks a length header, it poisons the cursor
     ///   to prevent infinite iteration loops.
+    /// - If the length header is too small for an entry, it poisons the cursor too, because then
+    ///   nobody knows where the next entry starts.
     /// - If the struct parser fails but the boundaries are intact, it yields an `Err` but safely
     ///   advances the cursor to the next struct.
     pub fn parse_next_entry(
         data: &[u8],
         cursor: &mut usize,
+        encoding: AdsStringEncoding,
     ) -> Option<Result<AdsSymbolInfo, AdsSymbolInfoError>> {
         if *cursor >= data.len() {
             return None;
@@ -371,7 +427,16 @@ pub mod utils {
             data[*cursor + 3],
         ]) as usize;
 
-        if *cursor + entry_length > data.len() {
+        if entry_length < AdsSymbolInfo::MIN_LENGTH {
+            let err = AdsSymbolInfoError::TooShort {
+                expected: AdsSymbolInfo::MIN_LENGTH,
+                got: entry_length,
+            };
+            *cursor = data.len(); // Poison iterator
+            return Some(Err(err));
+        }
+
+        if entry_length > data.len() - *cursor {
             let err = AdsSymbolInfoError::EntryLengthMismatch {
                 expected: entry_length,
                 got: data.len() - *cursor,
@@ -383,6 +448,6 @@ pub mod utils {
         let entry_slice = &data[*cursor..*cursor + entry_length];
         *cursor += entry_length;
 
-        Some(AdsSymbolInfo::try_from(entry_slice))
+        Some(AdsSymbolInfo::try_from_slice(entry_slice, encoding).map(|(info, _)| info))
     }
 }

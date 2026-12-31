@@ -277,12 +277,8 @@ fn parts_of_variables() -> Result {
         let machine = types.get("Machine").unwrap().clone();
         let motor = types.get("Motor").unwrap().size();
         let motors = machine.field_infos()[1].offset();
-        let start = |name| symbols.get(name).unwrap().info().index_offset().as_u32();
-        let find = |path| {
-            symbols
-                .find(&types, path)
-                .map(|symbol| symbol.info().clone())
-        };
+        let start = |name| symbols.get(name).unwrap().index_offset().as_u32();
+        let find = |path| symbols.find(&types, path);
 
         // Upper and lower case do not matter
         let speed = find("gvl.Machines[1, 6].MOTORS[2].speed").unwrap();

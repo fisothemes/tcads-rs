@@ -158,15 +158,21 @@ struct Others {
 /// Compares every type of the PLC, byte by byte, apart from two things that we cannot know: the GUIDs of
 /// own types, and a flag which says that something persistent uses the type.
 fn compare(types: &AdsTypeSet, real: &[u8]) {
+    let encoding = types.target().encoding();
     let mut rest = real;
     while !rest.is_empty() {
-        let (info, length) = AdsTypeInfo::try_from_slice(rest).unwrap();
+        let (info, length) = AdsTypeInfo::try_from_slice(rest, encoding).unwrap();
         let (theirs, others) = rest.split_at(length);
         rest = others;
 
         let name = info.name();
         let ours = types.get(name).unwrap_or_else(|| panic!("no {name}"));
-        let mut bytes = types.get_bytes(name).unwrap().to_vec();
+        let mut bytes = ours.to_vec(encoding);
+        assert_eq!(
+            info.to_vec(encoding),
+            theirs,
+            "{name} read and written again"
+        );
         let mut theirs = theirs.to_vec();
         assert_eq!(bytes.len(), theirs.len(), "length of {name}");
 

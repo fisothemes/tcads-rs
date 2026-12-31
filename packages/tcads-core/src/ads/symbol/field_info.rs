@@ -1,5 +1,5 @@
 use super::error::AdsTypeInfoError;
-use super::{AdsArrayInfo, AdsAttribute, AdsStringEncoding, AdsTypeFlags, AdsTypeId, Guid};
+use super::{AdsArrayInfo, AdsAttribute, AdsStringEncoding, AdsTypeFlags, AdsTypeId, Guid, wire};
 
 /// Type information about a specific member or variable instance within a parent
 /// `Union`, `Struct`, or `Function Block`.
@@ -18,27 +18,32 @@ use super::{AdsArrayInfo, AdsAttribute, AdsStringEncoding, AdsTypeFlags, AdsType
 /// | 36     | 2    | `comment_len`     | Length of comment excl. null             |
 /// | 38     | 2    | `array_dim_count` | Usually 0 for fields                     |
 /// | 40     | 2    | `sub_item_count`  | Usually 0 for fields                     |
-/// | 42     | dyn  | `Strings`         | Windows-1252, null-terminated            |
+/// | 42     | dyn  | `Strings`         | Null-terminated, in the PLC's encoding   |
 /// | dyn    | dyn  | `type_guid`       | 16-byte GUID if flag is set              |
 /// | dyn    | dyn  | `Attributes`      | Prefixed by `u16` count if flag is set   |
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct AdsFieldInfo {
-    version: u32,
-    hash_value: u32,
-    type_hash_value: u32,
-    size: u32,
-    offset: u32,
-    type_id: AdsTypeId,
-    flags: AdsTypeFlags,
-    name: String,
+    pub(super) version: u32,
+    pub(super) hash_value: u32,
+    pub(super) type_hash_value: u32,
+    pub(super) size: u32,
+    pub(super) offset: u32,
+    pub(super) type_id: AdsTypeId,
+    pub(super) flags: AdsTypeFlags,
+    pub(super) name: String,
     #[serde(default)]
-    type_name: String,
+    pub(super) type_name: String,
     #[serde(default)]
-    comment: String,
+    pub(super) comment: String,
     #[serde(default)]
-    guid: Option<Guid>,
+    pub(super) guid: Option<Guid>,
     #[serde(default)]
-    attributes: Vec<AdsAttribute>,
+    pub(super) attributes: Vec<AdsAttribute>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) copy_mask: Vec<u8>,
+    /// What follows the attributes. We do not know any field that has something there.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) rest: Vec<u8>,
 }
 
 impl AdsFieldInfo {
@@ -112,131 +117,48 @@ impl AdsFieldInfo {
         AdsStringEncoding::from_attributes(self.attributes())
     }
 
-    /// Computes and returns the wire size in bytes.
-    pub fn wire_size(&self) -> usize {
-        let mut size = Self::MIN_LENGTH;
-
-        let (name_bytes, _, _) = encoding_rs::WINDOWS_1252.encode(self.name());
-        let (type_name_bytes, _, _) = encoding_rs::WINDOWS_1252.encode(self.type_name());
-        let (comment_bytes, _, _) = encoding_rs::WINDOWS_1252.encode(self.comment());
-
-        size += name_bytes.len() + 1;
-        size += type_name_bytes.len() + 1;
-        size += comment_bytes.len() + 1;
-
-        if self.flags.has_type_guid() {
-            size += Guid::LENGTH;
-        }
-
-        if self.flags.has_copy_mask() {
-            size += self.size as usize;
-        }
-
-        if self.flags().has_attributes() {
-            size += 2;
-            size += self
-                .attributes
-                .iter()
-                .map(|attr| attr.wire_size())
-                .sum::<usize>();
-        }
-
-        size
-    }
-
     /// Serializes this field info to a byte vector.
-    pub fn to_vec(&self) -> Vec<u8> {
-        let (name_bytes, _, _) = encoding_rs::WINDOWS_1252.encode(self.name());
-        let (type_name_bytes, _, _) = encoding_rs::WINDOWS_1252.encode(self.type_name());
-        let (comment_bytes, _, _) = encoding_rs::WINDOWS_1252.encode(self.comment());
+    pub fn to_vec(&self, encoding: AdsStringEncoding) -> Vec<u8> {
+        let texts = [self.name(), self.type_name(), self.comment()]
+            .map(|text| wire::encode(text, wire::LONG, encoding));
 
-        let mut entry_len = Self::MIN_LENGTH
-            + name_bytes.len()
-            + 1
-            + type_name_bytes.len()
-            + 1
-            + comment_bytes.len()
-            + 1;
-
-        if self.flags.has_type_guid() {
-            entry_len += Guid::LENGTH;
+        let mut buf = vec![0; 4]; // Add entry length later
+        for number in [
+            self.version,
+            self.hash_value,
+            self.type_hash_value,
+            self.size,
+            self.offset,
+            self.type_id.into(),
+            self.flags.bits(),
+        ] {
+            buf.extend(number.to_le_bytes());
         }
-
-        if self.flags.has_copy_mask() {
-            entry_len += self.size as usize;
-        }
-
-        let mut attr_bytes = Vec::new();
-        if self.flags.has_attributes() {
-            attr_bytes.extend_from_slice(&(self.attributes.len() as u16).to_le_bytes());
-            attr_bytes.extend(self.attributes.iter().flat_map(|a| a.to_vec()));
-            entry_len += attr_bytes.len();
-        };
-
-        let mut buf = Vec::with_capacity(entry_len);
-
-        // Header
-        buf.extend_from_slice(&(entry_len as u32).to_le_bytes());
-        buf.extend_from_slice(&self.version.to_le_bytes());
-        buf.extend_from_slice(&self.hash_value.to_le_bytes());
-        buf.extend_from_slice(&self.type_hash_value.to_le_bytes());
-        buf.extend_from_slice(&self.size.to_le_bytes());
-        buf.extend_from_slice(&self.offset.to_le_bytes());
-        buf.extend_from_slice(&self.type_id.to_bytes());
-        buf.extend_from_slice(&self.flags.to_bytes());
-        // String lengths (excl. null)
-        buf.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
-        buf.extend_from_slice(&(type_name_bytes.len() as u16).to_le_bytes());
-        buf.extend_from_slice(&(comment_bytes.len() as u16).to_le_bytes());
+        wire::put_lengths(&mut buf, &texts);
         // Counts (Array/Sub-items are 0 for FieldInfo)
-        buf.extend_from_slice(&0u16.to_le_bytes());
-        buf.extend_from_slice(&0u16.to_le_bytes());
-
-        // Dynamic Strings
-        buf.extend_from_slice(&name_bytes);
-        buf.push(0);
-        buf.extend_from_slice(&type_name_bytes);
-        buf.push(0);
-        buf.extend_from_slice(&comment_bytes);
-        buf.push(0);
-
+        buf.extend([0; 4]);
+        wire::put_texts(&mut buf, &texts);
         if self.flags.has_type_guid() {
-            buf.extend_from_slice(
-                self.guid
-                    .as_ref()
-                    .map_or(Guid::default().as_bytes(), |g| g.as_bytes()),
-            );
+            buf.extend(self.guid.clone().unwrap_or_default().as_bytes());
         }
-
         if self.flags.has_copy_mask() {
-            buf.resize(buf.len() + self.size as usize, 0);
+            buf.extend(&self.copy_mask);
         }
-
         if self.flags.has_attributes() {
-            buf.extend_from_slice(&attr_bytes);
+            wire::put_attributes(&mut buf, &self.attributes, encoding);
         }
-
+        buf.extend(&self.rest);
+        wire::put_entry_length(&mut buf);
         buf
     }
 
-    pub fn try_from_slice(data: &[u8]) -> Result<(Self, usize), AdsTypeInfoError> {
-        if data.len() < Self::MIN_LENGTH {
-            return Err(AdsTypeInfoError::TooShort {
-                expected: Self::MIN_LENGTH,
-                got: data.len(),
-            });
-        }
-
-        let entry_length = u32::from_le_bytes([data[0], data[1], data[2], data[3]]) as usize;
-
-        if data.len() < entry_length {
-            return Err(AdsTypeInfoError::EntryLengthMismatch {
-                expected: entry_length,
-                got: data.len(),
-            });
-        }
-
-        let entry = &data[..entry_length];
+    /// Parses from a byte slice. Returns the field and the number of bytes consumed.
+    pub fn try_from_slice(
+        data: &[u8],
+        encoding: AdsStringEncoding,
+    ) -> Result<(Self, usize), AdsTypeInfoError> {
+        let entry = wire::entry(data, Self::MIN_LENGTH)?;
+        let entry_length = entry.len();
 
         let version = u32::from_le_bytes([entry[4], entry[5], entry[6], entry[7]]);
         let hash_value = u32::from_le_bytes([entry[8], entry[9], entry[10], entry[11]]);
@@ -253,26 +175,9 @@ impl AdsFieldInfo {
 
         let mut pos = Self::MIN_LENGTH;
 
-        // Null-terminated strings
-        let name_end = pos + name_length + 1;
-        let type_end = name_end + type_name_length + 1;
-        let comment_end = type_end + comment_length + 1;
-
-        if entry_length < comment_end {
-            return Err(AdsTypeInfoError::EntryLengthMismatch {
-                expected: comment_end,
-                got: entry_length,
-            });
-        }
-
-        let (name, _, _) =
-            encoding_rs::WINDOWS_1252.decode(&entry[pos..name_end.saturating_sub(1)]);
-        let (type_name, _, _) =
-            encoding_rs::WINDOWS_1252.decode(&entry[name_end..type_end.saturating_sub(1)]);
-        let (comment, _, _) =
-            encoding_rs::WINDOWS_1252.decode(&entry[type_end..comment_end.saturating_sub(1)]);
-
-        pos = comment_end;
+        let name = wire::text(entry, &mut pos, name_length, encoding)?;
+        let type_name = wire::text(entry, &mut pos, type_name_length, encoding)?;
+        let comment = wire::text(entry, &mut pos, comment_length, encoding)?;
 
         // Skip array_infos
         // The array_infos count should be 0, but we're being cautious.
@@ -288,7 +193,7 @@ impl AdsFieldInfo {
             let sub_item_length =
                 u32::from_le_bytes([entry[pos], entry[pos + 1], entry[pos + 2], entry[pos + 3]])
                     as usize;
-            pos += sub_item_length;
+            pos = pos.saturating_add(sub_item_length).min(entry_length);
         }
 
         let mut guid = None;
@@ -297,9 +202,9 @@ impl AdsFieldInfo {
             pos += Guid::LENGTH;
         }
 
+        let mut copy_mask = Vec::new();
         if flags.has_copy_mask() {
-            // Legacy section, skip it
-            pos = (pos + size as usize).min(entry_length);
+            copy_mask = wire::take(entry, &mut pos, size as usize)?.to_vec();
         }
 
         // Skip method_infos
@@ -317,28 +222,19 @@ impl AdsFieldInfo {
                     entry[pos + 2],
                     entry[pos + 3],
                 ]) as usize;
-                pos += method_length;
+                pos = pos.saturating_add(method_length).min(entry_length);
             }
         }
 
         // Grab the attributes
         let mut attributes = Vec::new();
         if flags.has_attributes() && pos + 2 <= entry_length {
-            let attribute_count = u16::from_le_bytes([entry[pos], entry[pos + 1]]) as usize;
-            pos += 2;
-
-            attributes.reserve(attribute_count);
-            for _ in 0..attribute_count {
-                let attr = AdsAttribute::try_from_slice(&entry[pos..])?;
-                pos += attr.wire_size();
-                attributes.push(attr);
-                if pos >= entry_length {
-                    break;
-                }
-            }
+            let count = wire::count(entry, &mut pos)?;
+            attributes = wire::attributes(entry, &mut pos, count, encoding)?;
         }
 
-        // Skip the rest of the entry
+        // The methods were skipped, so the flag must not announce them
+        let flags = flags - AdsTypeFlags::METHOD_INFOS;
 
         Ok((
             Self {
@@ -349,11 +245,13 @@ impl AdsFieldInfo {
                 offset,
                 type_id,
                 flags,
-                name: name.into_owned(),
-                type_name: type_name.into_owned(),
-                comment: comment.into_owned(),
+                name,
+                type_name,
+                comment,
                 guid,
                 attributes,
+                copy_mask,
+                rest: entry.get(pos..).unwrap_or_default().to_vec(),
             },
             entry_length,
         ))
@@ -363,6 +261,8 @@ impl AdsFieldInfo {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const W: AdsStringEncoding = AdsStringEncoding::Windows1252;
 
     /// Captured bytes
     #[rustfmt::skip]
@@ -383,7 +283,7 @@ mod tests {
     fn test_parse_complex_field_capture() {
         let data = complex_field_bytes();
         let (field, consumed) =
-            AdsFieldInfo::try_from_slice(data).expect("Should parse complex field");
+            AdsFieldInfo::try_from_slice(data, W).expect("Should parse complex field");
 
         assert_eq!(consumed, 147);
         assert_eq!(field.name(), "OutField2");
@@ -406,20 +306,11 @@ mod tests {
     }
 
     #[test]
-    fn test_complex_field_wire_size() {
-        let data = complex_field_bytes();
-        let (field, _) = AdsFieldInfo::try_from_slice(data).unwrap();
-
-        // The computed wire size must exactly match the entry_length from the capture
-        assert_eq!(field.wire_size(), 147);
-    }
-
-    #[test]
     fn test_complex_field_roundtrip() {
         let data = complex_field_bytes();
-        let (field, _) = AdsFieldInfo::try_from_slice(data).unwrap();
+        let (field, _) = AdsFieldInfo::try_from_slice(data, W).unwrap();
 
-        let serialized = field.to_vec();
+        let serialized = field.to_vec(W);
 
         // Verify byte-for-byte symmetry
         assert_eq!(serialized, data);

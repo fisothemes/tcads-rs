@@ -107,10 +107,14 @@ pub fn info_and_handle_requests(path: &str) -> [SumReadWriteRequest<'_>; 2] {
 /// The results are separate, because one can fail without the other. If only the handle arrived,
 /// the caller has to release it.
 ///
+/// `encoding` is the one of names and comments, see
+/// [`AdsSymbolUploadInfo::text_encoding`](tcads_core::AdsSymbolUploadInfo::text_encoding).
+///
 /// The info is `None` if it did not fit in [`SYMBOL_INFO_LEN`]. The caller has to ask for it again,
 /// with more room.
 pub fn parse_info_and_handle(
     reply: &SumReadWriteResponseOwned,
+    encoding: AdsStringEncoding,
 ) -> (
     crate::Result<Option<AdsSymbolInfo>>,
     crate::Result<SymbolHandle>,
@@ -125,8 +129,8 @@ pub fn parse_info_and_handle(
 
     let info = match items.next() {
         Some(item) if is_cut_short(&item) => Ok(None),
-        Some(Ok(data)) => AdsSymbolInfo::try_from(data)
-            .map(Some)
+        Some(Ok(data)) => AdsSymbolInfo::try_from_slice(data, encoding)
+            .map(|(info, _)| Some(info))
             .map_err(crate::Error::from),
         Some(Err(code)) => Err(code.into()),
         None => Err(missing()),
@@ -443,6 +447,15 @@ pub fn decode<T: serde::de::DeserializeOwned>(
 mod tests {
     use super::super::test_types::{dint, structure, symbol, symbol_bytes};
     use super::*;
+
+    fn parse_reply(
+        reply: &SumReadWriteResponseOwned,
+    ) -> (
+        crate::Result<Option<AdsSymbolInfo>>,
+        crate::Result<SymbolHandle>,
+    ) {
+        parse_info_and_handle(reply, AdsStringEncoding::Windows1252)
+    }
     use crate::Error;
     use tcads_core::AdsSymbolFlags;
 
@@ -498,11 +511,11 @@ mod tests {
         let ok = AdsReturnCode::Ok;
         let not_found = AdsReturnCode::AdsErrDeviceSymbolNotFound;
 
-        let (a, b) = parse_info_and_handle(&reply(&[(ok, &info), (ok, &[7, 0, 0, 0])]));
+        let (a, b) = parse_reply(&reply(&[(ok, &info), (ok, &[7, 0, 0, 0])]));
         assert_eq!(a.unwrap().unwrap().type_name(), "DINT");
         assert_eq!(b.unwrap(), handle(7));
 
-        let (a, b) = parse_info_and_handle(&reply(&[(not_found, &[]), (ok, &[7, 0, 0, 0])]));
+        let (a, b) = parse_reply(&reply(&[(not_found, &[]), (ok, &[7, 0, 0, 0])]));
         assert!(matches!(a, Err(Error::AdsReturnCode(code)) if code == not_found));
         assert_eq!(b.unwrap(), handle(7));
     }
@@ -514,7 +527,7 @@ mod tests {
         let too_small = AdsReturnCode::AdsErrDeviceInvalidSize;
 
         for item in [(ok, &info[..20]), (too_small, &[][..])] {
-            let (a, b) = parse_info_and_handle(&reply(&[item, (ok, &[7, 0, 0, 0])]));
+            let (a, b) = parse_reply(&reply(&[item, (ok, &[7, 0, 0, 0])]));
             assert!(a.unwrap().is_none());
             assert_eq!(b.unwrap(), handle(7));
         }
@@ -522,11 +535,11 @@ mod tests {
 
     #[test]
     fn a_broken_reply_has_no_info_and_no_handle() {
-        let (a, b) = parse_info_and_handle(&reply(&[]));
+        let (a, b) = parse_reply(&reply(&[]));
         assert!(a.is_err() && b.is_err());
 
         let ok = AdsReturnCode::Ok;
-        let (a, b) = parse_info_and_handle(&reply(&[(ok, &[1]), (ok, &[7, 0])]));
+        let (a, b) = parse_reply(&reply(&[(ok, &[1]), (ok, &[7, 0])]));
         assert!(a.is_err() && b.is_err());
     }
 
@@ -553,7 +566,9 @@ mod tests {
 
         let mut bytes = symbol_bytes("b", "REFERENCE TO DINT", 8);
         bytes[20..22].copy_from_slice(&AdsSymbolFlags::REFERENCE_TO.to_bytes());
-        let reference = AdsSymbolInfo::try_from(bytes.as_slice()).unwrap();
+        let reference = AdsSymbolInfo::try_from_slice(&bytes, AdsStringEncoding::Windows1252)
+            .unwrap()
+            .0;
         store_preloaded(&cache, &reference).unwrap();
         assert!(cache.get("b").unwrap().is_none());
     }
@@ -576,7 +591,9 @@ mod tests {
 
         let mut bytes = symbol_bytes("a", "STRING(20)", 21);
         bytes[16..20].copy_from_slice(&AdsTypeId::String.to_bytes());
-        let string = AdsSymbolInfo::try_from(bytes.as_slice()).unwrap();
+        let string = AdsSymbolInfo::try_from_slice(&bytes, AdsStringEncoding::Windows1252)
+            .unwrap()
+            .0;
         for (path, array) in [
             ("MAIN.a[1]", Some("MAIN.a")),
             ("MAIN.a[1, 2]", Some("MAIN.a")),

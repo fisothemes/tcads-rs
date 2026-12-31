@@ -18,6 +18,7 @@ pub mod type_info;
 pub mod type_set;
 pub mod upload_flags;
 pub mod upload_info;
+mod wire;
 
 use super::error;
 pub use ads_type::{AdsMethods, AdsMethodsFormatter, AdsType, AdsTypeFormatter, AdsTypeTarget};
@@ -34,7 +35,7 @@ pub use string_encoding::AdsStringEncoding;
 pub use symbol_flags::{AdsSymbol2Flags, AdsSymbolFlags};
 pub use symbol_handle::SymbolHandle;
 pub use symbol_info::{AdsSymbolInfo, AdsSymbolInfoIterator, AdsSymbolInfoIteratorOwned};
-pub use symbol_set::{AdsSymbolEntry, AdsSymbolSet};
+pub use symbol_set::AdsSymbolSet;
 pub use type_category::AdsTypeCategory;
 pub use type_flags::AdsTypeFlags;
 pub use type_id::AdsTypeId;

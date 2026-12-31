@@ -74,20 +74,19 @@ impl AdsTypeTarget {
         }
     }
 
-    pub(crate) fn encode(&self, text: &str) -> Result<Vec<u8>, AdsDescribeError> {
-        let not_possible = || AdsDescribeError::InvalidText { text: text.into() };
-        if text.contains('\0') {
-            return Err(not_possible());
-        }
-        match self.encoding {
-            AdsStringEncoding::Utf8 => Ok(text.into()),
+    /// Returns the text if the PLC can store it in `max` bytes.
+    pub(crate) fn text(&self, text: &str, max: usize) -> Result<String, AdsDescribeError> {
+        let length = match self.encoding {
+            AdsStringEncoding::Utf8 => Some(text.len()),
             AdsStringEncoding::Windows1252 => {
-                let (bytes, _, lost) = encoding_rs::WINDOWS_1252.encode(text);
-                if lost {
-                    return Err(not_possible());
-                }
-                Ok(bytes.into_owned())
+                let (bytes, _, is_wrong) = encoding_rs::WINDOWS_1252.encode(text);
+                (!is_wrong).then_some(bytes.len())
             }
+        };
+        match length {
+            Some(got) if got > max => Err(AdsDescribeError::TooLong { max, got }),
+            Some(_) if !text.contains('\0') => Ok(text.into()),
+            _ => Err(AdsDescribeError::InvalidText { text: text.into() }),
         }
     }
 }

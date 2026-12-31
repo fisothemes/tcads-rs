@@ -1056,7 +1056,8 @@ impl AdsRuntime {
             multi::SYMBOL_INFO_LEN,
         )?;
 
-        Ok(AdsSymbolInfo::try_from(entry.as_slice())?)
+        let encoding = self.text_encoding()?;
+        Ok(AdsSymbolInfo::try_from_slice(&entry, encoding)?.0)
     }
 
     /// Fetches metadata for multiple TwinCAT symbols by their instance paths.
@@ -1078,9 +1079,11 @@ impl AdsRuntime {
             multi::SYMBOL_INFO_LEN,
         )?;
 
-        Ok(entries
-            .into_iter()
-            .map(|entry| AdsSymbolInfo::try_from(entry?.as_slice()).map_err(crate::Error::from)))
+        let encoding = self.text_encoding()?;
+        Ok(entries.into_iter().map(move |entry| {
+            let (info, _) = AdsSymbolInfo::try_from_slice(&entry?, encoding)?;
+            Ok(info)
+        }))
     }
 
     /// Downloads the entire Symbol dictionary from the PLC.
@@ -1102,7 +1105,10 @@ impl AdsRuntime {
             blob_size,
         )?;
 
-        Ok(AdsSymbolInfoIteratorOwned::new(raw_blob).map(|res| res.map_err(crate::Error::from)))
+        Ok(
+            AdsSymbolInfoIteratorOwned::new(raw_blob, info.text_encoding())
+                .map(|res| res.map_err(crate::Error::from)),
+        )
     }
 
     /// Fetches the Data Type definition of a specific type by name (e.g. `"BOOL"`).
@@ -1113,7 +1119,8 @@ impl AdsRuntime {
             multi::TYPE_INFO_LEN,
         )?;
 
-        Ok(AdsTypeInfo::try_from(entry.as_slice())?)
+        let encoding = self.text_encoding()?;
+        Ok(AdsTypeInfo::try_from_slice(&entry, encoding)?.0)
     }
 
     /// Fetches multiple Data Type definitions.
@@ -1135,9 +1142,11 @@ impl AdsRuntime {
             multi::TYPE_INFO_LEN,
         )?;
 
-        Ok(entries
-            .into_iter()
-            .map(|entry| AdsTypeInfo::try_from(entry?.as_slice()).map_err(crate::Error::from)))
+        let encoding = self.text_encoding()?;
+        Ok(entries.into_iter().map(move |entry| {
+            let (info, _) = AdsTypeInfo::try_from_slice(&entry?, encoding)?;
+            Ok(info)
+        }))
     }
 
     /// Downloads the entire Data Type dictionary from the PLC.
@@ -1150,10 +1159,8 @@ impl AdsRuntime {
         // There is no data type blob size for V1, so we just use a huge number.
         // This is safe because we know the size of the upload info is 8 bytes
         // and the data type blob size is 4 bytes
-        let size = self
-            .get_upload_info()?
-            .data_type_blob_size()
-            .unwrap_or(1_048_576 * 4);
+        let info = self.get_upload_info()?;
+        let size = info.data_type_blob_size().unwrap_or(1_048_576 * 4);
 
         let raw_blob = self.device.read(
             self.target,
@@ -1162,7 +1169,10 @@ impl AdsRuntime {
             size,
         )?;
 
-        Ok(AdsTypeInfoIteratorOwned::new(raw_blob).map(|res| res.map_err(crate::Error::from)))
+        Ok(
+            AdsTypeInfoIteratorOwned::new(raw_blob, info.text_encoding())
+                .map(|res| res.map_err(crate::Error::from)),
+        )
     }
 
     /// Explicitly cancels a subscription to any notification created by this device.
@@ -1187,8 +1197,22 @@ impl AdsRuntime {
             Some(flags) if flags.is_utf8_encoded() => AdsStringEncoding::Utf8,
             _ => AdsStringEncoding::Windows1252,
         };
-        self.symbols
-            .get_or_create(info.platform_ptr_size().unwrap_or(8), encoding)
+        self.symbols.get_or_create(
+            info.platform_ptr_size().unwrap_or(8),
+            encoding,
+            info.text_encoding(),
+        )
+    }
+
+    /// Returns how the PLC stores names, comments and attributes. Asks the PLC only once.
+    ///
+    /// A device that cannot answer this still has descriptions, so they are read as Windows-1252.
+    fn text_encoding(&self) -> crate::Result<AdsStringEncoding> {
+        match self.symbol_cache() {
+            Ok(cache) => Ok(cache.text_encoding()),
+            Err(crate::Error::AdsReturnCode(_)) => Ok(AdsStringEncoding::Windows1252),
+            Err(e) => Err(e),
+        }
     }
 
     /// Resolves a symbol path to a cached, handle-bearing [`SymbolEntry`],
@@ -1219,7 +1243,7 @@ impl AdsRuntime {
         // One request for both, because a network trip costs far more than anything else here.
         let requests = multi::info_and_handle_requests(path);
         let reply = self.device.read_write_multi(self.target, requests)?;
-        let (info, handle) = multi::parse_info_and_handle(&reply);
+        let (info, handle) = multi::parse_info_and_handle(&reply, cache.text_encoding());
         let info = match info {
             Ok(Some(info)) => Ok(info),
             Ok(None) => self.get_symbol_info(path),

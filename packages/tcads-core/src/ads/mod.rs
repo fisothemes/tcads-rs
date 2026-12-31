@@ -110,8 +110,8 @@ pub use sum::{
 pub use symbol::{
     AdsArrayInfo, AdsAttribute, AdsEnumInfo, AdsFieldInfo, AdsMethodFlags, AdsMethodInfo,
     AdsMethodParamFlags, AdsMethodParamInfo, AdsMethodReturnTypeInfo, AdsMethods,
-    AdsMethodsFormatter, AdsRefactorInfo, AdsStringEncoding, AdsSymbol2Flags, AdsSymbolEntry,
-    AdsSymbolFlags, AdsSymbolInfo, AdsSymbolInfoIterator, AdsSymbolInfoIteratorOwned, AdsSymbolSet,
+    AdsMethodsFormatter, AdsRefactorInfo, AdsStringEncoding, AdsSymbol2Flags, AdsSymbolFlags,
+    AdsSymbolInfo, AdsSymbolInfoIterator, AdsSymbolInfoIteratorOwned, AdsSymbolSet,
     AdsSymbolUploadFlags, AdsSymbolUploadInfo, AdsSymbolUploadInfoV1, AdsSymbolUploadInfoV2,
     AdsSymbolUploadInfoV3, AdsType, AdsTypeCategory, AdsTypeFlags, AdsTypeFormatter, AdsTypeId,
     AdsTypeInfo, AdsTypeInfoIterator, AdsTypeInfoIteratorOwned, AdsTypeSet, AdsTypeTarget, Guid,

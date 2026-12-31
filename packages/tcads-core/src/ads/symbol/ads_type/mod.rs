@@ -10,7 +10,6 @@ pub(crate) mod guid_rules;
 pub(crate) mod layout;
 pub(crate) mod model;
 mod target;
-pub(crate) mod write;
 
 pub use formatter::{
     AdsEnumFormatter, AdsFieldOptions, AdsMethodFormatter, AdsMethodsFormatter, AdsStructFormatter,

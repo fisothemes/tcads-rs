@@ -3,7 +3,8 @@
 
 use std::ops::Range;
 use tcads_core::{
-    AdsMethodFlags, AdsMethodParamFlags, AdsSymbolInfo, AdsTypeFlags, AdsTypeId, AdsTypeInfo,
+    AdsMethodFlags, AdsMethodParamFlags, AdsStringEncoding, AdsSymbolInfo, AdsTypeFlags, AdsTypeId,
+    AdsTypeInfo,
 };
 
 /// The part that the description of a type and of a field have in common. `bytes` is where a field
@@ -47,7 +48,9 @@ fn with_length(mut bytes: Vec<u8>) -> Vec<u8> {
 }
 
 fn parse(bytes: Vec<u8>) -> AdsTypeInfo {
-    AdsTypeInfo::try_from_slice(&bytes).unwrap().0
+    AdsTypeInfo::try_from_slice(&bytes, AdsStringEncoding::Windows1252)
+        .unwrap()
+        .0
 }
 
 pub fn dint() -> AdsTypeInfo {
@@ -178,7 +181,10 @@ pub fn symbol_bytes(name: &str, type_name: &str, size: u32) -> Vec<u8> {
 }
 
 pub fn symbol(name: &str, type_name: &str, size: u32) -> AdsSymbolInfo {
-    AdsSymbolInfo::try_from_slice(&symbol_bytes(name, type_name, size))
-        .unwrap()
-        .0
+    AdsSymbolInfo::try_from_slice(
+        &symbol_bytes(name, type_name, size),
+        AdsStringEncoding::Windows1252,
+    )
+    .unwrap()
+    .0
 }

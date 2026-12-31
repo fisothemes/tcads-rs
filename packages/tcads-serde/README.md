@@ -93,13 +93,20 @@ Put them in an `AdsTypeCache`:
 
 ```rust
 use tcads_serde::AdsTypeCache;
-use tcads_serde::core::{AdsTypeInfo, AdsTypeInfoIteratorOwned};
+use tcads_serde::core::{AdsSymbolUploadInfo, AdsTypeInfo, AdsTypeInfoIteratorOwned};
 
-fn load_types(descriptions: Vec<u8>) -> Result<AdsTypeCache, Box<dyn std::error::Error>> {
+/// `info` is the answer for `0xF00F`, and `descriptions` the one for `0xF00E`.
+fn load_types(
+    info: &[u8],
+    descriptions: Vec<u8>,
+) -> Result<AdsTypeCache, Box<dyn std::error::Error>> {
+    // The PLC says how it stores names and comments, and how large a pointer is
+    let info = AdsSymbolUploadInfo::try_from_slice(info)?;
     let types: Vec<AdsTypeInfo> =
-        AdsTypeInfoIteratorOwned::new(descriptions).collect::<Result<_, _>>()?;
+        AdsTypeInfoIteratorOwned::new(descriptions, info.text_encoding())
+            .collect::<Result<_, _>>()?;
 
-    let mut cache = AdsTypeCache::new(8); // Pointer size: 8 bytes on a 64-bit PLC
+    let mut cache = AdsTypeCache::new(info.platform_ptr_size().unwrap_or(8));
     cache.insert_all(types);
     Ok(cache)
 }

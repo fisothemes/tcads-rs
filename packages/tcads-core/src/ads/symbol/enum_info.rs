@@ -1,4 +1,5 @@
 pub use super::AdsAttribute;
+use super::{AdsStringEncoding, wire};
 use crate::ads::symbol::error::AdsTypeInfoError;
 
 /// One variant of a TwinCAT enum type.
@@ -108,29 +109,13 @@ impl AdsEnumInfo {
         &self.attributes
     }
 
-    /// Returns the wire size of the standard enum section.
-    pub fn standard_wire_size(&self) -> usize {
-        let (name_bytes, _, _) = encoding_rs::WINDOWS_1252.encode(&self.name);
-        // 1 (name_len) + encoded name + 1 (null) + raw value bytes
-        1 + name_bytes.len() + 1 + self.value.len()
-    }
-
-    /// Returns the wire size of the extended enum section.
-    pub fn extended_wire_size(&self) -> usize {
-        if self.comment.is_empty() && self.attributes.is_empty() {
-            return 0;
-        }
-        let (comment_bytes, _, _) = encoding_rs::WINDOWS_1252.encode(&self.comment);
-        // 2 (entry_len) + 1 (comment_len) + 1 (attr_count) + comment + 1 (null) + attributes
-        4 + comment_bytes.len() + 1 + self.attributes.iter().map(|a| a.wire_size()).sum::<usize>()
-    }
-
     /// Parses an Enum Info entry from a byte slice and extracts the name and value.
     ///
     /// Note: `value_size` is required because the raw value length is dictated by the parent type.
     pub fn try_from_slice(
         data: &[u8],
         value_size: usize,
+        encoding: AdsStringEncoding,
     ) -> Result<(Self, usize), AdsTypeInfoError> {
         if data.is_empty() {
             return Err(AdsTypeInfoError::TooShort {
@@ -142,7 +127,7 @@ impl AdsEnumInfo {
         let name_len = data[0] as usize;
         let name_end = 1 + name_len + 1;
 
-        let total_size = name_end + value_size;
+        let total_size = name_end.saturating_add(value_size);
         if data.len() < total_size {
             return Err(AdsTypeInfoError::TooShort {
                 expected: total_size,
@@ -150,13 +135,10 @@ impl AdsEnumInfo {
             });
         }
 
-        let (name, _, _) = encoding_rs::WINDOWS_1252.decode(&data[1..name_end.saturating_sub(1)]);
-        let value = data[name_end..total_size].to_vec();
-
         Ok((
             Self {
-                name: name.into_owned(),
-                value,
+                name: wire::decode(&data[1..name_end - 1], encoding),
+                value: data[name_end..total_size].to_vec(),
                 comment: String::new(),
                 attributes: Vec::new(),
             },
@@ -166,7 +148,11 @@ impl AdsEnumInfo {
 
     /// Parsing the trailing Extended Enum (comment + attributes) payload and mutates the struct.
     /// Returns the number of bytes consumed so the cursor can advance.
-    pub fn extend_from_slice(&mut self, data: &[u8]) -> Result<usize, AdsTypeInfoError> {
+    pub fn extend_from_slice(
+        &mut self,
+        data: &[u8],
+        encoding: AdsStringEncoding,
+    ) -> Result<usize, AdsTypeInfoError> {
         const MIN_LENGTH: usize = 4;
 
         if data.len() < MIN_LENGTH {
@@ -177,32 +163,29 @@ impl AdsEnumInfo {
         }
 
         let entry_length = u16::from_le_bytes([data[0], data[1]]) as usize;
-        if data.len() < entry_length {
+        let Some(entry) = data.get(..entry_length) else {
             return Err(AdsTypeInfoError::EntryLengthMismatch {
                 expected: entry_length,
                 got: data.len(),
             });
+        };
+        if entry_length < MIN_LENGTH {
+            return Err(AdsTypeInfoError::TooShort {
+                expected: MIN_LENGTH,
+                got: entry_length,
+            });
         }
 
-        let comment_len = data[2] as usize;
-        let attr_count = data[3] as usize;
+        let comment_len = entry[2] as usize;
+        let attr_count = entry[3] as usize;
 
         let mut pos = MIN_LENGTH;
-
-        let comment_end = pos + comment_len + 1;
-        if comment_len > 0 {
-            let (c, _, _) =
-                encoding_rs::WINDOWS_1252.decode(&data[pos..comment_end.saturating_sub(1)]);
-            self.comment = c.into_owned();
+        let comment = wire::text(entry, &mut pos, comment_len, encoding)?;
+        if !comment.is_empty() {
+            self.comment = comment;
         }
-        pos = comment_end;
-
-        self.attributes.reserve(attr_count);
-        for _ in 0..attr_count {
-            let attr = AdsAttribute::try_from_slice(&data[pos..])?;
-            pos += attr.wire_size();
-            self.attributes.push(attr);
-        }
+        self.attributes
+            .extend(wire::attributes(entry, &mut pos, attr_count, encoding)?);
 
         Ok(entry_length)
     }
@@ -211,57 +194,35 @@ impl AdsEnumInfo {
     ///
     /// Returns `(standard_bytes, extended_bytes)`:
     /// - **`standard_bytes`**: The base wire format (name length, name, null terminator, raw value).
-    /// - **`extended_bytes`**: The extended metadata (entry length, comment, attributes).
-    ///   If the enum has no comment or attributes, this vector will be empty.
-    pub fn to_vec(&self) -> (Vec<u8>, Vec<u8>) {
-        let mut standard = Vec::new();
+    /// - **`extended_bytes`**: The extended metadata (entry length, comment, attributes). A type writes
+    ///   it for all of its values or for none.
+    ///
+    /// A name or comment has at most 255 bytes, and the rest is cut off.
+    pub fn to_vec(&self, encoding: AdsStringEncoding) -> (Vec<u8>, Vec<u8>) {
+        let name = wire::encode(&self.name, wire::SHORT, encoding);
+        let mut standard = vec![name.len() as u8];
+        wire::put_texts(&mut standard, &[name]);
+        standard.extend(&self.value);
 
-        let (name_enc, _, _) = encoding_rs::WINDOWS_1252.encode(&self.name);
-
-        standard.push(name_enc.len().min(255) as u8);
-        standard.extend_from_slice(&name_enc);
-        standard.push(0); // Null terminator
-        standard.extend_from_slice(&self.value);
-
-        let mut extended = Vec::new();
-
-        if !self.comment.is_empty() || !self.attributes.is_empty() {
-            extended.extend_from_slice(&[0, 0]);
-
-            let (comment_enc, _, _) = encoding_rs::WINDOWS_1252.encode(&self.comment);
-
-            extended.push(comment_enc.len().min(255) as u8);
-            extended.push(self.attributes.len().min(255) as u8);
-
-            if !comment_enc.is_empty() {
-                extended.extend_from_slice(&comment_enc);
-            }
-            extended.push(0); // The parser always requires a null terminator
-
-            for attr in &self.attributes {
-                extended.extend_from_slice(&attr.to_vec());
-            }
-
-            let len = extended.len() as u16;
-            extended[0..2].copy_from_slice(&len.to_le_bytes());
+        let comment = wire::encode(&self.comment, wire::SHORT, encoding);
+        let attributes = &self.attributes[..self.attributes.len().min(wire::SHORT)];
+        let mut extended = vec![0, 0, comment.len() as u8, attributes.len() as u8];
+        wire::put_texts(&mut extended, &[comment]);
+        for attribute in attributes {
+            extended.extend(attribute.to_vec(encoding));
         }
+        let length = extended.len() as u16;
+        extended[..2].copy_from_slice(&length.to_le_bytes());
 
         (standard, extended)
-    }
-}
-
-impl TryFrom<&[u8]> for AdsEnumInfo {
-    type Error = AdsTypeInfoError;
-
-    fn try_from(value: &[u8]) -> Result<Self, Self::Error> {
-        let (info, _) = Self::try_from_slice(value, 0)?;
-        Ok(info)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const W: AdsStringEncoding = AdsStringEncoding::Windows1252;
 
     #[test]
     fn test_enum_builders() {
@@ -279,7 +240,7 @@ mod tests {
     fn test_parse_standard_enum() {
         let bytes = [7, b'P', b'S', b'_', b'N', b'o', b'n', b'e', 0, 0x00];
 
-        let (info, consumed) = AdsEnumInfo::try_from_slice(&bytes, 1).unwrap();
+        let (info, consumed) = AdsEnumInfo::try_from_slice(&bytes, 1, W).unwrap();
 
         assert_eq!(consumed, 10);
         assert_eq!(info.name(), "PS_None");
@@ -292,21 +253,12 @@ mod tests {
     fn test_roundtrip_standard_enum() {
         let original = AdsEnumInfo::new("PS_All", vec![0x01]);
 
-        let (std_bytes, ext_bytes) = original.to_vec();
+        let (std_bytes, ext_bytes) = original.to_vec(W);
 
-        assert!(ext_bytes.is_empty());
+        assert_eq!(ext_bytes, [5, 0, 0, 0, 0], "TwinCAT sends an empty entry");
 
-        let (parsed, _) = AdsEnumInfo::try_from_slice(&std_bytes, 1).unwrap();
+        let (parsed, _) = AdsEnumInfo::try_from_slice(&std_bytes, 1, W).unwrap();
         assert_eq!(original, parsed);
-    }
-
-    #[test]
-    fn test_standard_wire_size_logic() {
-        let variant = AdsEnumInfo::new("PS_None", 0u8.to_le_bytes());
-        assert_eq!(variant.standard_wire_size(), 10);
-
-        let variant_complex = AdsEnumInfo::new("Static", 1u32.to_le_bytes());
-        assert_eq!(variant_complex.standard_wire_size(), 12);
     }
 
     #[test]
@@ -318,33 +270,19 @@ mod tests {
             [AdsAttribute::new("State", "Warning")],
         );
 
-        let (std_bytes, ext_bytes) = original.to_vec();
+        let (std_bytes, ext_bytes) = original.to_vec(W);
 
-        let (mut parsed, _) = AdsEnumInfo::try_from_slice(&std_bytes, 1).unwrap();
+        let (mut parsed, _) = AdsEnumInfo::try_from_slice(&std_bytes, 1, W).unwrap();
 
         assert_eq!(parsed.name(), "PS_Partial");
         assert_eq!(parsed.value(), &[0x02]);
         assert!(parsed.comment().is_empty());
 
         assert!(!ext_bytes.is_empty());
-        let consumed = parsed.extend_from_slice(&ext_bytes).unwrap();
+        let consumed = parsed.extend_from_slice(&ext_bytes, W).unwrap();
 
         assert_eq!(consumed, ext_bytes.len());
 
         assert_eq!(original, parsed);
-    }
-
-    #[test]
-    fn test_extended_wire_size_logic() {
-        let variant = AdsEnumInfo::new("PS_Partial", vec![0x02])
-            .with_comment("Few restored")
-            .with_attributes([AdsAttribute::new("Unit", "ms")]);
-
-        let (comment_enc, _, _) = encoding_rs::WINDOWS_1252.encode("Few restored");
-        let attr_size = AdsAttribute::new("Unit", "ms").wire_size();
-
-        let expected = 4 + comment_enc.len() + 1 + attr_size;
-
-        assert_eq!(variant.extended_wire_size(), expected);
     }
 }

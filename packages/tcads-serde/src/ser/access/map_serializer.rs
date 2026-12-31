@@ -192,7 +192,9 @@ mod tests {
         entry[28] = 1; // Flags: data type
         entry[32] = 4; // Length of the name
         entry[42..46].copy_from_slice(b"BYTE");
-        AdsTypeInfo::try_from_slice(&entry).unwrap().0
+        AdsTypeInfo::try_from_slice(&entry, AdsStringEncoding::Windows1252)
+            .unwrap()
+            .0
     }
 
     /// Writes a map with these names over a struct or union with the fields `a` and `b`.

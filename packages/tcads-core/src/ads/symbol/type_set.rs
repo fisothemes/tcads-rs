@@ -1,10 +1,9 @@
-use super::ads_type::model::{FieldModel, GuidSource, TypeModel};
-use super::ads_type::write::{self, Part};
+use super::ads_type::model::{FieldModel, GuidSource, Part, TypeModel};
 use super::ads_type::{
     AdsType, AdsTypeFormatter, AdsTypeTarget, builtin, guid_rules, indirect_field_flags, invalid,
 };
 use super::{AdsTypeFlags, AdsTypeId, AdsTypeInfo, Guid};
-use crate::ads::error::{AdsDescribeError, AdsTypeInfoError};
+use crate::ads::error::AdsDescribeError;
 use std::any::type_name;
 use std::collections::{BTreeMap, HashMap};
 
@@ -35,12 +34,6 @@ type Result<T = ()> = std::result::Result<T, AdsDescribeError>;
 ///     Ok(())
 /// }
 /// ```
-///
-/// # Text
-///
-/// A PLC with TwinCAT 3.1.4026 sends names and comments as UTF-8, but [`AdsTypeInfo`] reads them as
-/// Windows-1252. In the [`AdsTypeInfo`]s of this set, a comment such as `Größe` is therefore wrong for
-/// that target. The bytes for a client are right.
 #[derive(Debug, Clone)]
 pub struct AdsTypeSet {
     target: AdsTypeTarget,
@@ -56,21 +49,7 @@ struct Slot {
     rust: &'static str,
     /// Missing while the type is being described.
     model: Option<TypeModel>,
-    entry: Option<Entry>,
-}
-
-#[derive(Debug, Clone)]
-struct Entry {
-    guid: Guid,
-    bytes: Vec<u8>,
-    info: AdsTypeInfo,
-}
-
-impl Entry {
-    fn new(guid: Guid, bytes: Vec<u8>) -> Result<Self> {
-        let (info, _) = AdsTypeInfo::try_from_slice(&bytes)?;
-        Ok(Self { guid, bytes, info })
-    }
+    info: Option<AdsTypeInfo>,
 }
 
 /// Upper and lower case are the same in a PLC.
@@ -133,8 +112,8 @@ impl AdsTypeSet {
     /// Adds the types that a PLC sent, so that your own types can use them. Types that are already there
     /// stay as they are.
     ///
-    /// `entries` is the answer of the PLC to `IndexGroup::DATA_TYPE_UPLOAD`. Its bytes are kept, so a
-    /// client gets exactly what the PLC sent. Returns how many types were added.
+    /// `entries` is the answer of the PLC to `IndexGroup::DATA_TYPE_UPLOAD`. Returns how many types were
+    /// added.
     ///
     /// If this fails, the set does not change.
     ///
@@ -146,20 +125,9 @@ impl AdsTypeSet {
         let mut imported = BTreeMap::new();
         let mut rest = entries;
         while !rest.is_empty() {
-            let length = rest
-                .first_chunk()
-                .map_or(0, |b| u32::from_le_bytes(*b) as usize);
-            if length < AdsTypeInfo::MIN_LENGTH {
-                return Err(AdsTypeInfoError::TooShort {
-                    expected: AdsTypeInfo::MIN_LENGTH,
-                    got: length,
-                }
-                .into());
-            }
-            let (info, length) = AdsTypeInfo::try_from_slice(rest)?;
-            let (entry, others) = rest.split_at(length);
-            imported.insert(key(info.name()), (info, entry));
-            rest = others;
+            let (info, length) = AdsTypeInfo::try_from_slice(rest, self.target.encoding())?;
+            imported.insert(key(info.name()), info);
+            rest = &rest[length..];
         }
 
         let mut import = Import {
@@ -168,7 +136,7 @@ impl AdsTypeSet {
             aligns: HashMap::new(),
         };
         let mut count = 0;
-        for (key, (info, bytes)) in &imported {
+        for (key, info) in &imported {
             if self.types.contains_key(key) {
                 continue;
             }
@@ -176,11 +144,7 @@ impl AdsTypeSet {
                 name: info.name().into(),
                 rust: "",
                 model: Some(import.model(info)),
-                entry: Some(Entry {
-                    guid: info.guid().cloned().unwrap_or_default(),
-                    bytes: bytes.to_vec(),
-                    info: info.clone(),
-                }),
+                info: Some(info.clone()),
             };
             self.types.insert(key.clone(), slot);
             count += 1;
@@ -190,27 +154,18 @@ impl AdsTypeSet {
 
     /// Finds a type by its PLC name.
     pub fn get(&self, name: &str) -> Option<&AdsTypeInfo> {
-        self.entry(name).map(|entry| &entry.info)
-    }
-
-    /// The bytes of one type, as the PLC would send them. This is the answer to
-    /// `IndexGroup::DATA_TYPE_INFO_BY_NAME_EX`.
-    ///
-    /// Do not use [`AdsTypeInfo::to_vec`] for this, because it does not know the encoding of the PLC.
-    pub fn get_bytes(&self, name: &str) -> Option<&[u8]> {
-        self.entry(name).map(|entry| &entry.bytes[..])
+        self.types.get(&key(name))?.info.as_ref()
     }
 
     /// The bytes of all types, sorted by name. This is the answer to `IndexGroup::DATA_TYPE_UPLOAD`.
     pub fn to_vec(&self) -> Vec<u8> {
-        let entries = self.types.values().filter_map(|slot| slot.entry.as_ref());
-        entries.flat_map(|entry| entry.bytes.clone()).collect()
+        let encoding = self.target.encoding();
+        self.iter().flat_map(|info| info.to_vec(encoding)).collect()
     }
 
     /// Goes through all types, sorted by name.
     pub fn iter(&self) -> impl Iterator<Item = &AdsTypeInfo> {
-        let entries = self.types.values().filter_map(|slot| slot.entry.as_ref());
-        entries.map(|entry| &entry.info)
+        self.types.values().filter_map(|slot| slot.info.as_ref())
     }
 
     /// The number of types.
@@ -221,10 +176,6 @@ impl AdsTypeSet {
     /// Returns `true` if there are no types.
     pub fn is_empty(&self) -> bool {
         self.types.is_empty()
-    }
-
-    fn entry(&self, name: &str) -> Option<&Entry> {
-        self.types.get(&key(name))?.entry.as_ref()
     }
 
     /// Runs `action` and writes the new types. If anything fails, they are removed again.
@@ -276,7 +227,7 @@ impl AdsTypeSet {
             name: name.into(),
             rust,
             model: None,
-            entry: None,
+            info: None,
         };
         self.types.insert(key.clone(), slot);
         self.new.push(key.clone());
@@ -429,7 +380,7 @@ impl AdsTypeSet {
                 continue;
             };
             let guid = self.guid(&model.name, &mut guids)?;
-            let bytes = write::type_entry(self.target, model, &guid, |name| {
+            let info = model.info(self.target, guid, |name| {
                 let model = self.model(name)?;
                 Ok(Part {
                     size: model.size,
@@ -438,9 +389,8 @@ impl AdsTypeSet {
                     guid: self.guid(name, &mut guids)?,
                 })
             })?;
-            let entry = Entry::new(guid, bytes)?;
             if let Some(slot) = self.types.get_mut(&key) {
-                slot.entry = Some(entry);
+                slot.info = Some(info);
             }
         }
         self.new.clear();
@@ -452,8 +402,8 @@ impl AdsTypeSet {
     }
 
     fn guid(&self, name: &str, known: &mut HashMap<String, Guid>) -> Result<Guid> {
-        if let Some(entry) = self.entry(name) {
-            return Ok(entry.guid.clone());
+        if let Some(info) = self.get(name) {
+            return Ok(info.guid().cloned().unwrap_or_default());
         }
         let key = key(name);
         if let Some(guid) = known.get(&key) {
@@ -490,8 +440,11 @@ impl IntoIterator for AdsTypeSet {
     type IntoIter = std::vec::IntoIter<AdsTypeInfo>;
 
     fn into_iter(self) -> Self::IntoIter {
-        let entries = self.types.into_values().filter_map(|slot| slot.entry);
-        let infos: Vec<_> = entries.map(|entry| entry.info).collect();
+        let infos: Vec<_> = self
+            .types
+            .into_values()
+            .filter_map(|slot| slot.info)
+            .collect();
         infos.into_iter()
     }
 }
@@ -517,7 +470,7 @@ fn split_array(name: &str) -> Option<(Vec<(i32, i32)>, &str)> {
 /// Works out what a PLC does not say about its types.
 struct Import<'a> {
     target: AdsTypeTarget,
-    types: &'a BTreeMap<String, (AdsTypeInfo, &'a [u8])>,
+    types: &'a BTreeMap<String, AdsTypeInfo>,
     aligns: HashMap<String, u32>,
 }
 
@@ -564,7 +517,7 @@ impl Import<'_> {
             model.field_flags = indirect_field_flags(self.target, is_reference);
             let target = self.types.get(&key(info.type_name()));
             model.field_type_id = match target {
-                Some((target, _)) if !is_indirect(target) => target.type_id(),
+                Some(target) if !is_indirect(target) => target.type_id(),
                 _ => AdsTypeId::BigType,
             };
         } else if has_attribute(info, "TcPlcInterfaceType") {
@@ -580,7 +533,7 @@ impl Import<'_> {
         }
         self.aligns.insert(key.clone(), 1); // In case that broken types contain themselves
         let align = match self.types.get(&key) {
-            Some((info, _)) => self.align_of(info),
+            Some(info) => self.align_of(info),
             None => 1,
         };
         self.aligns.insert(key, align);
@@ -829,7 +782,7 @@ mod tests {
                     .finish()
             })?;
         }
-        assert_eq!(types.get_bytes("ST_Own"), plc.get_bytes("ST_Own"));
+        assert_eq!(types.get("ST_Own"), plc.get("ST_Own"));
         assert_eq!(types.to_vec(), plc.to_vec());
         Ok(())
     }

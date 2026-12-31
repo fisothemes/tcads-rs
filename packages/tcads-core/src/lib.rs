@@ -39,7 +39,7 @@ pub use ads::{
     AdsNotificationAttrib, AdsNotificationHandle, AdsOsType, AdsOsVersion, AdsPlatform,
     AdsPortFlags, AdsPortInfo, AdsPortType, AdsProductVersion, AdsR0CpuLatency, AdsR0CpuSettings,
     AdsRefactorInfo, AdsRemoteInfo, AdsReturnCode, AdsRouteFlags, AdsRouteInfo, AdsRouterInfo,
-    AdsState, AdsStringEncoding, AdsSymbol2Flags, AdsSymbolEntry, AdsSymbolFlags, AdsSymbolInfo,
+    AdsState, AdsStringEncoding, AdsSymbol2Flags, AdsSymbolFlags, AdsSymbolInfo,
     AdsSymbolInfoIterator, AdsSymbolInfoIteratorOwned, AdsSymbolSet, AdsSymbolUploadFlags,
     AdsSymbolUploadInfo, AdsSymbolUploadInfoV1, AdsSymbolUploadInfoV2, AdsSymbolUploadInfoV3,
     AdsSystemState, AdsSystemStateFlags, AdsTargetType, AdsTaskAccount, AdsTimeZoneChange,

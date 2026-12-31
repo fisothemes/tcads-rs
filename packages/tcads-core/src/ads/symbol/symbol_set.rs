@@ -1,10 +1,10 @@
 use super::ads_type::model::TypeModel;
-use super::ads_type::write::{count, with_length};
 use super::ads_type::{AdsType, AdsTypeTarget};
 use super::type_set::key;
+use super::wire::LONG;
 use super::{
-    AdsSymbol2Flags, AdsSymbolFlags, AdsSymbolInfo, AdsSymbolUploadFlags, AdsSymbolUploadInfoV3,
-    AdsTypeFlags, AdsTypeSet,
+    AdsStringEncoding, AdsSymbol2Flags, AdsSymbolFlags, AdsSymbolInfo, AdsSymbolUploadFlags,
+    AdsSymbolUploadInfoV3, AdsTypeFlags, AdsTypeSet,
 };
 use crate::IndexGroup;
 use crate::ads::error::AdsDescribeError;
@@ -35,35 +35,16 @@ type Result<T = ()> = std::result::Result<T, AdsDescribeError>;
 ///
 ///     // A client can also ask for a part of a variable
 ///     let speed = symbols.find(&types, "MAIN.aSpeed[2]").unwrap();
-///     assert_eq!(speed.info().type_name(), "LREAL");
-///     assert_eq!(speed.info().index_offset().as_u32(), 24);
+///     assert_eq!(speed.type_name(), "LREAL");
+///     assert_eq!(speed.index_offset().as_u32(), 24);
 ///     Ok(())
 /// }
 /// ```
 #[derive(Debug, Clone, Default)]
 pub struct AdsSymbolSet {
-    symbols: BTreeMap<String, AdsSymbolEntry>,
+    symbols: BTreeMap<String, AdsSymbolInfo>,
     /// Where the next variable can start.
     end: u32,
-}
-
-/// A variable, or a part of one, with the bytes that a PLC would send for it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AdsSymbolEntry {
-    info: AdsSymbolInfo,
-    bytes: Vec<u8>,
-}
-
-impl AdsSymbolEntry {
-    /// The name, type and place of the variable.
-    pub fn info(&self) -> &AdsSymbolInfo {
-        &self.info
-    }
-
-    /// The answer to `IndexGroup::SYMBOL_INFO_BY_NAME_EX`.
-    pub fn as_bytes(&self) -> &[u8] {
-        &self.bytes
-    }
 }
 
 impl AdsSymbolSet {
@@ -113,7 +94,7 @@ impl AdsSymbolSet {
             let model = types.model(&field.type_name)?;
             let offset = start.checked_add(field.offset);
             let offset = offset.ok_or_else(|| too_large(&name))?;
-            new.extend(self.entry(types, &name, model, offset)?);
+            new.extend(self.create(types, &name, model, offset)?);
         }
         let end = start.checked_add(list.size);
         self.end = end.ok_or_else(|| too_large(name))?;
@@ -122,7 +103,7 @@ impl AdsSymbolSet {
     }
 
     /// Finds a variable by its full name.
-    pub fn get(&self, name: &str) -> Option<&AdsSymbolEntry> {
+    pub fn get(&self, name: &str) -> Option<&AdsSymbolInfo> {
         self.symbols.get(&key(name))
     }
 
@@ -132,12 +113,12 @@ impl AdsSymbolSet {
     /// other variables are in [`IndexGroup::PLC_DATA_BYTES`].
     ///
     /// Returns `None` for something behind a pointer or reference, and for a field that is not stored.
-    pub fn find(&self, types: &AdsTypeSet, path: &str) -> Option<AdsSymbolEntry> {
+    pub fn find(&self, types: &AdsTypeSet, path: &str) -> Option<AdsSymbolInfo> {
         if let Some(symbol) = self.get(path) {
             return Some(symbol.clone());
         }
         let place = self.locate(types, path)?;
-        entry(types, path, place.model, place.offset, place.bit).ok()
+        describe(types, path, place.model, place.offset, place.bit).ok()
     }
 
     /// The number of bytes that the variables need.
@@ -146,13 +127,14 @@ impl AdsSymbolSet {
     }
 
     /// The bytes of all variables, sorted by name. This is the answer to `IndexGroup::SYMBOL_UPLOAD`.
-    pub fn to_vec(&self) -> Vec<u8> {
-        let symbols = self.symbols.values();
-        symbols.flat_map(|symbol| symbol.bytes.clone()).collect()
+    ///
+    /// `encoding` is the one of the PLC, such as `types.target().encoding()`.
+    pub fn to_vec(&self, encoding: AdsStringEncoding) -> Vec<u8> {
+        self.iter().flat_map(|info| info.to_vec(encoding)).collect()
     }
 
     /// Goes through all variables, sorted by name.
-    pub fn iter(&self) -> impl Iterator<Item = &AdsSymbolEntry> {
+    pub fn iter(&self) -> impl Iterator<Item = &AdsSymbolInfo> {
         self.symbols.values()
     }
 
@@ -178,7 +160,7 @@ impl AdsSymbolSet {
         );
         AdsSymbolUploadInfoV3::new(
             self.len() as u32,
-            self.to_vec().len() as u32,
+            self.to_vec(types.target().encoding()).len() as u32,
             types.len() as u32,
             types.to_vec().len() as u32,
             0,
@@ -194,7 +176,7 @@ impl AdsSymbolSet {
         let start = self.next_start(name, model.align)?;
         let end = start.checked_add(model.size);
         let end = end.ok_or_else(|| too_large(name))?;
-        if let Some((key, entry)) = self.entry(types, name, model, start)? {
+        if let Some((key, entry)) = self.create(types, name, model, start)? {
             self.symbols.insert(key, entry);
             self.end = end;
         }
@@ -207,13 +189,13 @@ impl AdsSymbolSet {
     }
 
     /// Checks and creates a variable. `None` if it has no data.
-    fn entry(
+    fn create(
         &self,
         types: &AdsTypeSet,
         name: &str,
         model: &TypeModel,
         offset: u32,
-    ) -> Result<Option<(String, AdsSymbolEntry)>> {
+    ) -> Result<Option<(String, AdsSymbolInfo)>> {
         if name.is_empty() {
             return Err(invalid(name, "it has no name"));
         }
@@ -226,7 +208,7 @@ impl AdsSymbolSet {
         if model.size == 0 {
             return Ok(None);
         }
-        let entry = entry(types, name, model, offset, None)?;
+        let entry = describe(types, name, model, offset, None)?;
         Ok(Some((key(name), entry)))
     }
 
@@ -238,8 +220,8 @@ impl AdsSymbolSet {
             .find_map(|(symbol, rest)| Some((symbol?, rest)))?;
 
         let mut place = Place {
-            model: types.model(symbol.info.type_name()).ok()?,
-            offset: symbol.info.index_offset().as_u32(),
+            model: types.model(symbol.type_name()).ok()?,
+            offset: symbol.index_offset().as_u32(),
             bit: None,
         };
         while !rest.is_empty() {
@@ -322,13 +304,13 @@ fn without_alias<'t>(types: &'t AdsTypeSet, mut model: &'t TypeModel) -> Option<
     Some(model)
 }
 
-fn entry(
+fn describe(
     types: &AdsTypeSet,
     name: &str,
     model: &TypeModel,
     offset: u32,
     bit: Option<u32>,
-) -> Result<AdsSymbolEntry> {
+) -> Result<AdsSymbolInfo> {
     let target: AdsTypeTarget = types.target();
     let field_flags = model.field_flags;
 
@@ -364,38 +346,25 @@ fn entry(
         None => (IndexGroup::PLC_DATA_BYTES, offset),
     };
 
-    let texts = [
-        target.encode(name)?,
-        target.encode(&model.name)?,
-        Vec::new(), // Comment
-    ];
-    let mut bytes = vec![0; 4]; // The length is added at the end
-    for number in [
-        index_group.as_u32(),
-        index_offset,
-        model.size,
-        model.field_type_id.into(),
-    ] {
-        bytes.extend(number.to_le_bytes());
-    }
-    bytes.extend(flags.to_bytes());
-    bytes.extend([0; 2]);
-    for text in &texts {
-        bytes.extend(count(text.len())?);
-    }
-    for text in texts {
-        bytes.extend(text);
-        bytes.push(0);
-    }
-    bytes.extend(types.guid_of(&model.name)?.as_bytes());
-    if !extended.is_empty() {
-        bytes.extend(extended.to_bytes());
-    }
-    bytes.resize(bytes.len().next_multiple_of(8), 0);
-
-    let bytes = with_length(bytes)?;
-    let (info, _) = AdsSymbolInfo::try_from_slice(&bytes)?;
-    Ok(AdsSymbolEntry { info, bytes })
+    let mut info = AdsSymbolInfo {
+        index_group,
+        index_offset: index_offset.into(),
+        size: model.size,
+        data_type_id: model.field_type_id,
+        flags,
+        extended_flags: (!extended.is_empty()).then_some(extended),
+        name: target.text(name, LONG)?,
+        type_name: target.text(&model.name, LONG)?,
+        comment: String::new(),
+        guid: Some(types.guid_of(&model.name)?),
+        attributes: Vec::new(),
+        refactor_infos: Vec::new(),
+        rest: Vec::new(),
+    };
+    // The length of an entry is a multiple of 8
+    let length = info.to_vec(target.encoding()).len();
+    info.rest = vec![0; length.next_multiple_of(8) - length];
+    Ok(info)
 }
 
 fn invalid(name: &str, reason: &str) -> AdsDescribeError {
@@ -422,8 +391,8 @@ mod tests {
         symbols.add::<f64>(&mut types, "main.a")?;
         symbols.add_named(&mut types, "MAIN.p", "POINTER TO INT")?;
 
-        let bytes = symbols.to_vec();
-        let sent: Vec<_> = AdsSymbolInfoIterator::new(&bytes)
+        let bytes = symbols.to_vec(types.target().encoding());
+        let sent: Vec<_> = AdsSymbolInfoIterator::new(&bytes, types.target().encoding())
             .map(|info| info.unwrap())
             .map(|info| (info.name().to_string(), info.index_offset().as_u32()))
             .collect();

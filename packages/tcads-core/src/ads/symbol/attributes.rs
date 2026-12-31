@@ -1,4 +1,5 @@
 use super::error::AdsTypeInfoError;
+use super::{AdsStringEncoding, wire};
 
 /// A key-value attribute attached to a type or symbol entry.
 ///
@@ -10,8 +11,8 @@ use super::error::AdsTypeInfoError;
 /// |--------|------|----------------------------------------|
 /// | 0      | 1    | `name_len` (u8, excl. null)            |
 /// | 1      | 1    | `value_len` (u8, excl. null)           |
-/// | 2      | n+1  | `name` (null-terminated Windows-1252)  |
-/// | 3+n    | m+1  | `value` (null-terminated Windows-1252) |
+/// | 2      | n+1  | `name` (null-terminated)               |
+/// | 3+n    | m+1  | `value` (null-terminated)              |
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct AdsAttribute {
     name: String,
@@ -40,16 +41,11 @@ impl AdsAttribute {
         &self.value
     }
 
-    /// Returns the wire size of this attribute in bytes.
-    pub fn wire_size(&self) -> usize {
-        let (name, _, _) = encoding_rs::WINDOWS_1252.encode(&self.name);
-        let (value, _, _) = encoding_rs::WINDOWS_1252.encode(&self.value);
-
-        2 + name.len() + 1 + value.len() + 1
-    }
-
-    /// Parses from a byte slice.
-    pub fn try_from_slice(data: &[u8]) -> Result<Self, AdsTypeInfoError> {
+    /// Parses from a byte slice. Returns the attribute and the number of bytes consumed.
+    pub fn try_from_slice(
+        data: &[u8],
+        encoding: AdsStringEncoding,
+    ) -> Result<(Self, usize), AdsTypeInfoError> {
         if data.len() < Self::MIN_LENGTH {
             return Err(AdsTypeInfoError::TooShort {
                 expected: Self::MIN_LENGTH,
@@ -68,49 +64,23 @@ impl AdsAttribute {
             });
         }
 
-        // TwinCAT strings are Windows-1252, not strictly UTF-8.
-        // This prevents panics on characters like '°C' or umlauts.
-        let (name, _, _) = encoding_rs::WINDOWS_1252.decode(&data[2..name_end.saturating_sub(1)]);
-        let (value, _, _) =
-            encoding_rs::WINDOWS_1252.decode(&data[name_end..value_end.saturating_sub(1)]);
-
-        Ok(Self {
-            name: name.into_owned(),
-            value: value.into_owned(),
-        })
+        let attribute = Self {
+            name: wire::decode(&data[2..name_end - 1], encoding),
+            value: wire::decode(&data[name_end..value_end - 1], encoding),
+        };
+        Ok((attribute, value_end))
     }
 
     /// Serializes this attribute to a byte vector.
-    pub fn to_vec(&self) -> Vec<u8> {
-        let (name, _, _) = encoding_rs::WINDOWS_1252.encode(&self.name);
-        let (value, _, _) = encoding_rs::WINDOWS_1252.encode(&self.value);
+    ///
+    /// A name or value has at most 255 bytes, and the rest is cut off.
+    pub fn to_vec(&self, encoding: AdsStringEncoding) -> Vec<u8> {
+        let name = wire::encode(&self.name, wire::SHORT, encoding);
+        let value = wire::encode(&self.value, wire::SHORT, encoding);
 
-        let mut buf = Vec::with_capacity(2 + name.len() + 1 + value.len() + 1);
-
-        // Truncate lengths to 255 to fit in u8 per the protocol spec
-        buf.push(name.len().min(255) as u8);
-        buf.push(value.len().min(255) as u8);
-
-        buf.extend_from_slice(&name);
-        buf.push(0); // Null terminator
-
-        buf.extend_from_slice(&value);
-        buf.push(0); // Null terminator
-
+        let mut buf = vec![name.len() as u8, value.len() as u8];
+        wire::put_texts(&mut buf, &[name, value]);
         buf
-    }
-}
-
-impl TryFrom<&[u8]> for AdsAttribute {
-    type Error = AdsTypeInfoError;
-    fn try_from(data: &[u8]) -> Result<Self, Self::Error> {
-        Self::try_from_slice(data)
-    }
-}
-
-impl From<AdsAttribute> for Vec<u8> {
-    fn from(attr: AdsAttribute) -> Self {
-        attr.to_vec()
     }
 }
 
@@ -122,6 +92,8 @@ mod tests {
     };
     use super::*;
 
+    const W: AdsStringEncoding = AdsStringEncoding::Windows1252;
+
     #[test]
     fn parses_attribute() {
         // attribute 'unit' := 'mm'
@@ -129,10 +101,9 @@ mod tests {
         // "unit\0" "mm\0"
         let bytes = [4, 2, b'u', b'n', b'i', b't', 0, b'm', b'm', 0];
 
-        let attr = AdsAttribute::try_from_slice(&bytes).unwrap();
+        let attr = AdsAttribute::try_from_slice(&bytes, W).unwrap().0;
         assert_eq!(attr.name(), "unit");
         assert_eq!(attr.value(), "mm");
-        assert_eq!(attr.wire_size(), 10);
     }
 
     #[test]
@@ -140,35 +111,33 @@ mod tests {
         // attribute 'unit' := '°C' (degree symbol is 0xB0 in Windows-1252)
         let bytes = [4, 2, b'u', b'n', b'i', b't', 0, 0xB0, b'C', 0];
 
-        let attr = AdsAttribute::try_from_slice(&bytes).unwrap();
+        let attr = AdsAttribute::try_from_slice(&bytes, W).unwrap().0;
         assert_eq!(attr.value(), "°C");
     }
 
     #[test]
     fn roundtrip() {
         let original = AdsAttribute::new("DisplayMinValue", "0");
-        let bytes = original.to_vec();
-        let parsed = AdsAttribute::try_from_slice(&bytes).unwrap();
+        let bytes = original.to_vec(W);
+        let parsed = AdsAttribute::try_from_slice(&bytes, W).unwrap().0;
         assert_eq!(original, parsed);
     }
 
     #[test]
     fn writes_windows_1252_encoding() {
         let bytes = [4, 2, b'u', b'n', b'i', b't', 0, 0xB0, b'C', 0];
-        let attr = AdsAttribute::try_from_slice(&bytes).unwrap();
+        let attr = AdsAttribute::try_from_slice(&bytes, W).unwrap().0;
 
-        assert_eq!(attr.wire_size(), bytes.len());
-        assert_eq!(attr.to_vec(), bytes);
+        assert_eq!(attr.to_vec(W), bytes);
     }
 
     #[test]
     fn every_character_comes_back_as_it_was_sent() {
         for character in 1..=255 {
             let bytes = [1, 1, character, 0, character, 0];
-            let attr = AdsAttribute::try_from_slice(&bytes).unwrap();
+            let attr = AdsAttribute::try_from_slice(&bytes, W).unwrap().0;
 
-            assert_eq!(attr.wire_size(), bytes.len(), "{character:#04x}");
-            assert_eq!(attr.to_vec(), bytes, "{character:#04x}");
+            assert_eq!(attr.to_vec(W), bytes, "{character:#04x}");
         }
     }
 
@@ -198,22 +167,20 @@ mod tests {
     fn a_type_finds_what_follows_an_attribute() {
         let flags = AdsTypeFlags::ATTRIBUTES.to_bytes();
         let bytes = entry(AdsTypeInfo::MIN_LENGTH, 28, &flags, &[]);
-        let (info, _) = AdsTypeInfo::try_from_slice(&bytes).unwrap();
+        let (info, _) = AdsTypeInfo::try_from_slice(&bytes, W).unwrap();
 
         assert_eq!(info.attributes(), two_attributes());
-        assert_eq!(info.wire_size(), bytes.len());
-        assert_eq!(info.to_vec(), bytes);
+        assert_eq!(info.to_vec(W), bytes);
     }
 
     #[test]
     fn a_field_finds_what_follows_an_attribute() {
         let flags = AdsTypeFlags::ATTRIBUTES.to_bytes();
         let bytes = entry(AdsFieldInfo::MIN_LENGTH, 28, &flags, &[]);
-        let (info, _) = AdsFieldInfo::try_from_slice(&bytes).unwrap();
+        let (info, _) = AdsFieldInfo::try_from_slice(&bytes, W).unwrap();
 
         assert_eq!(info.attributes(), two_attributes());
-        assert_eq!(info.wire_size(), bytes.len());
-        assert_eq!(info.to_vec(), bytes);
+        assert_eq!(info.to_vec(W), bytes);
     }
 
     #[test]
@@ -221,7 +188,7 @@ mod tests {
         let flags = AdsSymbolFlags::ATTRIBUTES | AdsSymbolFlags::EXTENDED_FLAGS;
         let extended = 0x10u32.to_le_bytes();
         let bytes = entry(AdsSymbolInfo::MIN_LENGTH, 20, &flags.to_bytes(), &extended);
-        let (info, _) = AdsSymbolInfo::try_from_slice(&bytes).unwrap();
+        let (info, _) = AdsSymbolInfo::try_from_slice(&bytes, W).unwrap();
 
         assert_eq!(info.attributes(), two_attributes());
         assert_eq!(info.extended_flags().unwrap().to_bytes(), extended);
@@ -231,22 +198,20 @@ mod tests {
     fn a_method_finds_what_follows_an_attribute() {
         let flags = AdsMethodFlags::ATTRIBUTES.to_bytes();
         let bytes = entry(AdsMethodInfo::MIN_LENGTH, 44, &flags, &[]);
-        let (info, _) = AdsMethodInfo::try_from_slice(&bytes).unwrap();
+        let (info, _) = AdsMethodInfo::try_from_slice(&bytes, W).unwrap();
 
         assert_eq!(info.attributes(), two_attributes());
-        assert_eq!(info.wire_size(), bytes.len());
-        assert_eq!(info.to_vec(), bytes);
+        assert_eq!(info.to_vec(W), bytes);
     }
 
     #[test]
     fn a_method_parameter_finds_what_follows_an_attribute() {
         let flags = AdsMethodParamFlags::ATTRIBUTES.to_bytes();
         let bytes = entry(AdsMethodParamInfo::MIN_LENGTH, 16, &flags, &[]);
-        let (info, _) = AdsMethodParamInfo::try_from_slice(&bytes).unwrap();
+        let (info, _) = AdsMethodParamInfo::try_from_slice(&bytes, W).unwrap();
 
         assert_eq!(info.attributes(), two_attributes());
-        assert_eq!(info.wire_size(), bytes.len());
-        assert_eq!(info.to_vec(), bytes);
+        assert_eq!(info.to_vec(W), bytes);
     }
 
     #[test]
@@ -254,10 +219,9 @@ mod tests {
         // Length, length of the comment, number of attributes, comment
         let bytes = [&[21, 0, 0, 2, 0], &TWO_ATTRIBUTES[..]].concat();
         let mut info = AdsEnumInfo::new("A", [1]);
-        info.extend_from_slice(&bytes).unwrap();
+        info.extend_from_slice(&bytes, W).unwrap();
 
         assert_eq!(info.attributes(), two_attributes());
-        assert_eq!(info.extended_wire_size(), bytes.len());
-        assert_eq!(info.to_vec().1, bytes);
+        assert_eq!(info.to_vec(W).1, bytes);
     }
 }

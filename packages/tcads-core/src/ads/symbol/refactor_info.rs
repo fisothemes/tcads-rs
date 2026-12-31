@@ -1,4 +1,5 @@
 use super::error::AdsTypeInfoError;
+use super::{AdsStringEncoding, wire};
 
 /// Refactoring history entry attached to a TwinCAT data type.
 ///
@@ -14,13 +15,13 @@ use super::error::AdsTypeInfoError;
 ///
 /// | Offset | Size          | Field              | Description                                       |
 /// |--------|---------------|--------------------|---------------------------------------------------|
-/// | 0      | 4             | packed             | `refactor_count` (bits masked by `0x01111111`)    |
-/// |        |               |                    | `next_refactor_info` (bit 24, mask `0x01000000`)  |
+/// | 0      | 4             | packed             | `refactor_count` (the lower 31 bits)              |
+/// |        |               |                    | `next_refactor_info` (the highest bit)            |
 /// | 4      | 2             | `name_length`      | Byte length of name excl. null                    |
-/// | 6      | `name_len + 1`| `name`             | Windows-1252, null-terminated                     |
+/// | 6      | `name_len + 1`| `name`             | Null-terminated, in the encoding of the PLC       |
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct AdsRefactorInfo {
-    /// Refactor version counter, extracted from bits masked by `0x01111111`.
+    /// Refactor version counter, which is the lower 31 bits.
     refactor_count: u32,
     next_refactor_info: bool,
     #[serde(default)]
@@ -32,10 +33,10 @@ impl AdsRefactorInfo {
     pub const MIN_LENGTH: usize = 7;
 
     /// Mask for extracting `refactor_count` from the packed `u32`.
-    pub const REFACTOR_COUNT_MASK: u32 = 0x01111111;
+    pub const REFACTOR_COUNT_MASK: u32 = 0x7FFF_FFFF;
 
     /// Mask for extracting the `next_refactor_info` flag from the packed `u32`.
-    pub const NEXT_REFACTOR_INFO_MASK: u32 = 0x01000000;
+    pub const NEXT_REFACTOR_INFO_MASK: u32 = 0x8000_0000;
 
     /// Creates a new instance.
     pub fn new(count: u32, name: impl Into<Option<String>>) -> Self {
@@ -61,65 +62,44 @@ impl AdsRefactorInfo {
         self.name.as_deref()
     }
 
-    /// Returns the wire size of this entry in bytes when serialised with the given
-    /// `has_next` flag. The flag affects the packed `u32` value but not the length.
-    pub fn wire_size(&self) -> usize {
-        let name_len = self.name.as_deref().map_or(0, str::len);
-        6 + name_len + 1 // 4 packed + 2 name_length + name + null
-    }
-
     /// Serializes this entry into bytes.
     ///
     /// `has_next` controls the [`NEXT_REFACTOR_INFO_MASK`](Self::NEXT_REFACTOR_INFO_MASK)
     /// bit in the packed field, and the caller is responsible for setting it correctly
     /// based on whether another entry follows. Use [`entries_to_vec`](Self::entries_to_vec)
     /// to serialise a full chain without managing this manually
-    pub fn to_vec_with_next(&self, has_next: bool) -> Vec<u8> {
-        let entry_length = self.wire_size();
-
+    pub fn to_vec_with_next(&self, has_next: bool, encoding: AdsStringEncoding) -> Vec<u8> {
         let mut packed = self.refactor_count & Self::REFACTOR_COUNT_MASK;
         if has_next {
             packed |= Self::NEXT_REFACTOR_INFO_MASK;
         }
+        let name = self.name.as_deref().unwrap_or_default();
+        let texts = [wire::encode(name, wire::LONG, encoding)];
 
-        let (name_enc, name_len) = match &self.name {
-            Some(n) => {
-                let (enc, _, _) = encoding_rs::WINDOWS_1252.encode(n);
-                let len = enc.len();
-                (enc.into_owned(), len)
-            }
-            None => (Vec::new(), 0),
-        };
-
-        let mut buf = Vec::with_capacity(entry_length);
-
-        buf.extend_from_slice(&packed.to_le_bytes());
-        buf.extend_from_slice(&(name_len as u16).to_le_bytes());
-        buf.extend_from_slice(&name_enc);
-        buf.push(0);
-
+        let mut buf = packed.to_le_bytes().to_vec();
+        wire::put_lengths(&mut buf, &texts);
+        wire::put_texts(&mut buf, &texts);
         buf
     }
 
-    /// Serializes a slice of [`AdsRefactorInfo`] entries as a complete `REFACTOR_INFO`
-    /// section, including a `u16` count prefix.
+    /// Serializes a slice of [`AdsRefactorInfo`] entries as a complete `REFACTOR_INFO` section.
     ///
     /// The [`next_refactor_info`](Self::next_refactor_info) chain flag is set automatically
     /// on all entries except the last.
-    pub fn entries_to_vec(entries: &[Self]) -> Vec<u8> {
-        let mut buf = Vec::with_capacity(entries.iter().map(|e| e.wire_size()).sum::<usize>() + 2);
-
-        buf.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+    pub fn entries_to_vec(entries: &[Self], encoding: AdsStringEncoding) -> Vec<u8> {
+        let mut buf = Vec::new();
         for (i, entry) in entries.iter().enumerate() {
-            let has_next = i < entries.len().saturating_sub(1);
-            buf.extend_from_slice(&entry.to_vec_with_next(has_next));
+            buf.extend(entry.to_vec_with_next(i + 1 < entries.len(), encoding));
         }
         buf
     }
 
     /// Parses an [`AdsRefactorInfo`] from a byte slice.
     /// Returns the parsed struct and the number of bytes consumed.
-    pub fn try_from_slice(data: &[u8]) -> Result<(Self, usize), AdsTypeInfoError> {
+    pub fn try_from_slice(
+        data: &[u8],
+        encoding: AdsStringEncoding,
+    ) -> Result<(Self, usize), AdsTypeInfoError> {
         if data.len() < Self::MIN_LENGTH {
             return Err(AdsTypeInfoError::TooShort {
                 expected: Self::MIN_LENGTH,
@@ -141,12 +121,7 @@ impl AdsRefactorInfo {
             });
         }
 
-        let name = if name_length > 0 {
-            let (s, _, _) = encoding_rs::WINDOWS_1252.decode(&data[6..6 + name_length]);
-            Some(s.into_owned())
-        } else {
-            None
-        };
+        let name = (name_length > 0).then(|| wire::decode(&data[6..name_end - 1], encoding));
 
         Ok((
             Self {
@@ -162,12 +137,15 @@ impl AdsRefactorInfo {
     /// [`next_refactor_info`](Self::next_refactor_info) links until the chain ends.
     ///
     /// Returns the parsed entries and the total number of bytes consumed.
-    pub fn parse_chain(data: &[u8]) -> Result<(Vec<Self>, usize), AdsTypeInfoError> {
+    pub fn parse_chain(
+        data: &[u8],
+        encoding: AdsStringEncoding,
+    ) -> Result<(Vec<Self>, usize), AdsTypeInfoError> {
         let mut entries = Vec::new();
         let mut pos = 0;
 
         loop {
-            let (entry, consumed) = Self::try_from_slice(&data[pos..])?;
+            let (entry, consumed) = Self::try_from_slice(&data[pos..], encoding)?;
             let has_next = entry.next_refactor_info();
             entries.push(entry);
             pos += consumed;
@@ -180,18 +158,11 @@ impl AdsRefactorInfo {
     }
 }
 
-impl TryFrom<&[u8]> for AdsRefactorInfo {
-    type Error = AdsTypeInfoError;
-
-    fn try_from(value: &[u8]) -> Result<Self, Self::Error> {
-        let (info, _) = Self::try_from_slice(value)?;
-        Ok(info)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const W: AdsStringEncoding = AdsStringEncoding::Windows1252;
 
     fn single_entry_bytes(packed: u32, name: &str) -> Vec<u8> {
         let mut buf = Vec::new();
@@ -206,7 +177,7 @@ mod tests {
     fn parses_single_entry_no_next() {
         // refactor_count = 1 (bit 0 set), next_refactor_info = false
         let bytes = single_entry_bytes(0x00000001, "OldName");
-        let (entry, consumed) = AdsRefactorInfo::try_from_slice(&bytes).unwrap();
+        let (entry, consumed) = AdsRefactorInfo::try_from_slice(&bytes, W).unwrap();
         assert_eq!(consumed, bytes.len());
         assert_eq!(entry.refactor_count(), 0x00000001);
         assert!(!entry.next_refactor_info());
@@ -215,22 +186,21 @@ mod tests {
 
     #[test]
     fn parses_entry_with_next_flag() {
-        // next_refactor_info = true (bit 24 set via 0x01000000)
-        let bytes = single_entry_bytes(0x01000001, "FirstName");
-        let (entry, consumed) = AdsRefactorInfo::try_from_slice(&bytes).unwrap();
+        // next_refactor_info = true (the highest bit)
+        let bytes = single_entry_bytes(0x8000_0001, "FirstName");
+        let (entry, consumed) = AdsRefactorInfo::try_from_slice(&bytes, W).unwrap();
         assert_eq!(consumed, bytes.len());
         assert!(entry.next_refactor_info());
         assert_eq!(entry.name(), Some("FirstName"));
-        // refactor_count includes bit 24 since it overlaps the mask
-        assert_eq!(entry.refactor_count(), 0x01000001 & 0x01111111);
+        assert_eq!(entry.refactor_count(), 1);
     }
 
     #[test]
     fn parse_chain_two_entries() {
-        let mut bytes = single_entry_bytes(0x01000001, "OriginalName"); // next = true
+        let mut bytes = single_entry_bytes(0x8000_0001, "OriginalName"); // next = true
         bytes.extend(single_entry_bytes(0x00000002, "RenamedOnce")); // next = false
 
-        let (entries, consumed) = AdsRefactorInfo::parse_chain(&bytes).unwrap();
+        let (entries, consumed) = AdsRefactorInfo::parse_chain(&bytes, W).unwrap();
         assert_eq!(entries.len(), 2);
         assert_eq!(consumed, bytes.len());
         assert_eq!(entries[0].name(), Some("OriginalName"));
@@ -242,35 +212,13 @@ mod tests {
     #[test]
     fn parse_chain_stops_at_false() {
         // Two entries but extra trailing bytes — chain should stop after second entry
-        let mut bytes = single_entry_bytes(0x01000001, "First"); // next = true
+        let mut bytes = single_entry_bytes(0x8000_0001, "First"); // next = true
         bytes.extend(single_entry_bytes(0x00000001, "Second")); // next = false
         bytes.extend(single_entry_bytes(0x00000001, "ShouldNotBeParsed"));
 
-        let (entries, consumed) = AdsRefactorInfo::parse_chain(&bytes).unwrap();
+        let (entries, consumed) = AdsRefactorInfo::parse_chain(&bytes, W).unwrap();
         assert_eq!(entries.len(), 2);
         assert!(consumed < bytes.len()); // didn't consume the third entry
-    }
-
-    #[test]
-    fn wire_size_matches_serialised_length() {
-        let entry = AdsRefactorInfo {
-            refactor_count: 1,
-            next_refactor_info: false,
-            name: Some("OldName".into()),
-        };
-        let buf = entry.to_vec_with_next(false);
-        assert_eq!(entry.wire_size(), buf.len());
-    }
-
-    #[test]
-    fn wire_size_empty_name_matches_serialised_length() {
-        let entry = AdsRefactorInfo {
-            refactor_count: 0,
-            next_refactor_info: false,
-            name: None,
-        };
-        let buf = entry.to_vec_with_next(false);
-        assert_eq!(entry.wire_size(), buf.len());
     }
 
     #[test]
@@ -280,9 +228,9 @@ mod tests {
             next_refactor_info: false, // stored value doesn't matter
             name: Some("A".to_string()),
         };
-        let buf = entry.to_vec_with_next(true); // override: has_next = true
+        let buf = entry.to_vec_with_next(true, W); // override: has_next = true
         let packed = u32::from_le_bytes(buf[0..4].try_into().unwrap());
-        assert_ne!(packed & 0x01000000, 0);
+        assert_ne!(packed & 0x8000_0000, 0);
     }
 
     #[test]
@@ -292,8 +240,8 @@ mod tests {
             next_refactor_info: false,
             name: Some("OriginalName".to_string()),
         };
-        let buf = entry.to_vec_with_next(false);
-        let (parsed, consumed) = AdsRefactorInfo::try_from_slice(&buf).unwrap();
+        let buf = entry.to_vec_with_next(false, W);
+        let (parsed, consumed) = AdsRefactorInfo::try_from_slice(&buf, W).unwrap();
         assert_eq!(consumed, buf.len());
         assert_eq!(parsed.refactor_count(), entry.refactor_count());
         assert!(!parsed.next_refactor_info());
@@ -307,30 +255,9 @@ mod tests {
             next_refactor_info: false,
             name: None,
         };
-        let buf = entry.to_vec_with_next(false);
-        let (parsed, _) = AdsRefactorInfo::try_from_slice(&buf).unwrap();
+        let buf = entry.to_vec_with_next(false, W);
+        let (parsed, _) = AdsRefactorInfo::try_from_slice(&buf, W).unwrap();
         assert!(parsed.name().is_none());
-    }
-
-    #[test]
-    fn write_chain_prefix_count() {
-        let entries = vec![
-            AdsRefactorInfo {
-                refactor_count: 1,
-                next_refactor_info: false,
-                name: Some("A".to_string()),
-            },
-            AdsRefactorInfo {
-                refactor_count: 2,
-                next_refactor_info: false,
-                name: Some("B".to_string()),
-            },
-        ];
-        let buf = AdsRefactorInfo::entries_to_vec(&entries);
-
-        // First 2 bytes = count = 2
-        let count = u16::from_le_bytes(buf[0..2].try_into().unwrap());
-        assert_eq!(count, 2);
     }
 
     #[test]
@@ -352,16 +279,16 @@ mod tests {
                 name: None,
             },
         ];
-        let buf = AdsRefactorInfo::entries_to_vec(&entries);
+        let buf = AdsRefactorInfo::entries_to_vec(&entries, W);
 
-        let (parsed, _) = AdsRefactorInfo::parse_chain(&buf[2..]).unwrap();
+        let (parsed, _) = AdsRefactorInfo::parse_chain(&buf, W).unwrap();
         assert_eq!(parsed.len(), 3);
 
-        assert_eq!(parsed[0].refactor_count(), 0x01000001);
+        assert_eq!(parsed[0].refactor_count(), 1);
         assert_eq!(parsed[0].name(), Some("OriginalName"));
         assert!(parsed[0].next_refactor_info());
 
-        assert_eq!(parsed[1].refactor_count(), 0x01000011);
+        assert_eq!(parsed[1].refactor_count(), 0x11);
         assert_eq!(parsed[1].name(), Some("RenamedOnce"));
         assert!(parsed[1].next_refactor_info());
 
@@ -373,7 +300,7 @@ mod tests {
     #[test]
     fn too_short_returns_err() {
         assert!(matches!(
-            AdsRefactorInfo::try_from_slice(&[0u8; 4]).unwrap_err(),
+            AdsRefactorInfo::try_from_slice(&[0u8; 4], W).unwrap_err(),
             AdsTypeInfoError::TooShort {
                 expected: 7,
                 got: 4
@@ -388,13 +315,13 @@ mod tests {
         bytes[4] = 100;
         bytes[5] = 0;
         assert!(matches!(
-            AdsRefactorInfo::try_from_slice(&bytes).unwrap_err(),
+            AdsRefactorInfo::try_from_slice(&bytes, W).unwrap_err(),
             AdsTypeInfoError::TooShort { .. }
         ));
     }
 
     #[test]
     fn empty_slice_returns_err() {
-        assert!(AdsRefactorInfo::try_from_slice(&[]).is_err());
+        assert!(AdsRefactorInfo::try_from_slice(&[], W).is_err());
     }
 }

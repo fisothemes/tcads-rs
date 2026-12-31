@@ -123,6 +123,8 @@ pub struct SymbolCache {
     ptr_size: u8,
     /// The encoding of every `STRING` without a mark, which is a setting of the PLC project.
     encoding: AdsStringEncoding,
+    /// The encoding of names, comments and attributes.
+    text_encoding: AdsStringEncoding,
 }
 
 /// TwinCAT ignores case in symbol paths, so every spelling of a path shares one entry.
@@ -140,6 +142,7 @@ impl SymbolCache {
             retired: AtomicBool::new(false),
             ptr_size,
             encoding: AdsStringEncoding::default(),
+            text_encoding: AdsStringEncoding::default(),
         }
     }
 
@@ -151,6 +154,19 @@ impl SymbolCache {
     /// Returns the encoding of the PLC project.
     pub fn encoding(&self) -> AdsStringEncoding {
         self.encoding
+    }
+
+    /// Sets the encoding of names, comments and attributes.
+    pub fn with_text_encoding(self, text_encoding: AdsStringEncoding) -> Self {
+        Self {
+            text_encoding,
+            ..self
+        }
+    }
+
+    /// Returns the encoding of names, comments and attributes.
+    pub fn text_encoding(&self) -> AdsStringEncoding {
+        self.text_encoding
     }
 
     /// Returns the cached entry for a symbol `path`, if present.
@@ -333,12 +349,13 @@ impl SharedSymbolCache {
     ///
     /// A [retired](SymbolCache::retire) one is replaced by a new one first.
     pub fn get(&self) -> crate::Result<Option<Arc<SymbolCache>>> {
-        let (ptr_size, encoding) = match &*self.0.read()? {
+        let (ptr_size, encoding, text_encoding) = match &*self.0.read()? {
             None => return Ok(None),
             Some(cache) if !cache.is_retired() => return Ok(Some(cache.clone())),
-            Some(retired) => (retired.ptr_size, retired.encoding),
+            Some(retired) => (retired.ptr_size, retired.encoding, retired.text_encoding),
         };
-        self.get_or_create(ptr_size, encoding).map(Some)
+        self.get_or_create(ptr_size, encoding, text_encoding)
+            .map(Some)
     }
 
     /// Returns the current cache, and creates one if there is none or it is retired.
@@ -346,12 +363,15 @@ impl SharedSymbolCache {
         &self,
         ptr_size: u8,
         encoding: AdsStringEncoding,
+        text_encoding: AdsStringEncoding,
     ) -> crate::Result<Arc<SymbolCache>> {
         let mut current = self.0.write()?;
         match &*current {
             Some(cache) if !cache.is_retired() => Ok(cache.clone()),
             _ => {
-                let cache = SymbolCache::new(ptr_size).with_encoding(encoding);
+                let cache = SymbolCache::new(ptr_size)
+                    .with_encoding(encoding)
+                    .with_text_encoding(text_encoding);
                 Ok(current.insert(Arc::new(cache)).clone())
             }
         }
@@ -504,7 +524,9 @@ mod tests {
         let shared = SharedSymbolCache::default();
         assert!(shared.get().unwrap().is_none());
 
-        let first = shared.get_or_create(8, AdsStringEncoding::Utf8).unwrap();
+        let first = shared
+            .get_or_create(8, AdsStringEncoding::Utf8, AdsStringEncoding::Utf8)
+            .unwrap();
         first.insert_types([dint()]).unwrap();
         first.store("a", entry(&first)).unwrap();
         let clone = shared.clone();
@@ -517,6 +539,7 @@ mod tests {
         assert!(!second.is_retired());
         assert_eq!(second.types().unwrap().get_platform_ptr_size(), 8);
         assert_eq!(second.encoding(), AdsStringEncoding::Utf8);
+        assert_eq!(second.text_encoding(), AdsStringEncoding::Utf8);
         assert!(second.get("a").unwrap().is_none());
         assert!(Arc::ptr_eq(&second, &shared.get().unwrap().unwrap()));
 

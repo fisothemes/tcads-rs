@@ -254,7 +254,7 @@ impl fmt::Debug for AdsTypeFlags {
 
 #[cfg(test)]
 mod tests {
-    use super::super::AdsTypeInfo;
+    use super::super::{AdsStringEncoding, AdsTypeInfo};
     use super::*;
 
     // Confirmed from real wire captures
@@ -334,9 +334,9 @@ mod tests {
         assert!(variant.is_variant() && !variant.has_deref_infos());
 
         for entry in [entry(deref, &[0, 0]), entry(variant, &[])] {
-            let (info, _) = AdsTypeInfo::try_from_slice(&entry).unwrap();
-            assert_eq!(info.wire_size(), entry.len());
-            assert_eq!(info.to_vec(), entry);
+            let (info, _) =
+                AdsTypeInfo::try_from_slice(&entry, AdsStringEncoding::Windows1252).unwrap();
+            assert_eq!(info.to_vec(AdsStringEncoding::Windows1252), entry);
         }
     }
 }

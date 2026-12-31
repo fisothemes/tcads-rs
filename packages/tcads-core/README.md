@@ -206,11 +206,15 @@ This function prints the fields of a type:
 
 ```rust
 use std::error::Error;
-use tcads_core::AdsTypeInfoIterator;
+use tcads_core::{AdsStringEncoding, AdsTypeInfoIterator};
 
 /// `descriptions` is what the PLC returns for index group `0xF00E`.
-fn print_fields(descriptions: &[u8], type_name: &str) -> Result<(), Box<dyn Error>> {
-    for type_info in AdsTypeInfoIterator::new(descriptions) {
+fn print_fields(
+    descriptions: &[u8],
+    encoding: AdsStringEncoding,
+    type_name: &str,
+) -> Result<(), Box<dyn Error>> {
+    for type_info in AdsTypeInfoIterator::new(descriptions, encoding) {
         let type_info = type_info?;
 
         if type_info.name() == type_name {
@@ -223,6 +227,9 @@ fn print_fields(descriptions: &[u8], type_name: &str) -> Result<(), Box<dyn Erro
     Ok(())
 }
 ```
+
+`encoding` says how the PLC stores names and comments: as UTF-8 from TwinCAT 3.1.4026 onwards, and before as
+Windows-1252. `text_encoding` of the `AdsSymbolUploadInfo` tells you, which you read from index group `0xF00F`.
 
 For `ST_RecipeStep` from the [example project][examples], it prints:
 
