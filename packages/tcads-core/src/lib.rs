@@ -28,24 +28,25 @@ pub mod protocol;
 
 pub use ads::{
     AdsArrayInfo, AdsAttribute, AdsCoeAccess, AdsCoeEntryInfo, AdsCoeObjectInfo, AdsCoeObjectKind,
-    AdsCoeObjectList, AdsCommand, AdsDeviceVersion, AdsEnumInfo, AdsError,
+    AdsCoeObjectList, AdsCommand, AdsDescribeError, AdsDeviceVersion, AdsEnumInfo, AdsError,
     AdsEtherCatFrameCounters, AdsEtherCatIdentity, AdsEtherCatLinkFlags, AdsEtherCatSlaveState,
     AdsEtherCatState, AdsEvent, AdsEventArgument, AdsEventChange, AdsEventChangeKind,
     AdsEventConfirmation, AdsEventSeverity, AdsEventType, AdsFieldInfo, AdsFileAttributes,
     AdsFileEntry, AdsFileFlags, AdsFileHandle, AdsFilePathType, AdsFileSeekOrigin, AdsFileStatus,
     AdsHeader, AdsIoDevice, AdsIpAddressInfo, AdsLicenseCheck, AdsLicenseOnlineInfo,
     AdsLicenseStatus, AdsMethodFlags, AdsMethodInfo, AdsMethodParamFlags, AdsMethodParamInfo,
-    AdsMethodReturnTypeInfo, AdsNetworkAdapter, AdsNotificationAttrib, AdsNotificationHandle,
-    AdsOsType, AdsOsVersion, AdsPlatform, AdsPortFlags, AdsPortInfo, AdsPortType,
-    AdsProductVersion, AdsR0CpuLatency, AdsR0CpuSettings, AdsRefactorInfo, AdsRemoteInfo,
-    AdsReturnCode, AdsRouteFlags, AdsRouteInfo, AdsRouterInfo, AdsState, AdsStringEncoding,
-    AdsSymbol2Flags, AdsSymbolFlags, AdsSymbolInfo, AdsSymbolInfoIterator,
-    AdsSymbolInfoIteratorOwned, AdsSymbolUploadFlags, AdsSymbolUploadInfo, AdsSymbolUploadInfoV1,
-    AdsSymbolUploadInfoV2, AdsSymbolUploadInfoV3, AdsSystemState, AdsSystemStateFlags,
-    AdsTargetType, AdsTaskAccount, AdsTimeZoneChange, AdsTimeZoneInfo, AdsTimeZonePeriod,
-    AdsTransMode, AdsTransportType, AdsTypeCategory, AdsTypeFlags, AdsTypeId, AdsTypeInfo,
-    AdsTypeInfoIterator, AdsTypeInfoIteratorOwned, AmsLoggerMode, DeviceState, Guid, IndexGroup,
-    IndexOffset, InvokeId, LogEntry, LogMessageType, StateFlag, SumAddNotificationIter,
+    AdsMethodReturnTypeInfo, AdsMethods, AdsMethodsFormatter, AdsNetworkAdapter,
+    AdsNotificationAttrib, AdsNotificationHandle, AdsOsType, AdsOsVersion, AdsPlatform,
+    AdsPortFlags, AdsPortInfo, AdsPortType, AdsProductVersion, AdsR0CpuLatency, AdsR0CpuSettings,
+    AdsRefactorInfo, AdsRemoteInfo, AdsReturnCode, AdsRouteFlags, AdsRouteInfo, AdsRouterInfo,
+    AdsState, AdsStringEncoding, AdsSymbol2Flags, AdsSymbolEntry, AdsSymbolFlags, AdsSymbolInfo,
+    AdsSymbolInfoIterator, AdsSymbolInfoIteratorOwned, AdsSymbolSet, AdsSymbolUploadFlags,
+    AdsSymbolUploadInfo, AdsSymbolUploadInfoV1, AdsSymbolUploadInfoV2, AdsSymbolUploadInfoV3,
+    AdsSystemState, AdsSystemStateFlags, AdsTargetType, AdsTaskAccount, AdsTimeZoneChange,
+    AdsTimeZoneInfo, AdsTimeZonePeriod, AdsTransMode, AdsTransportType, AdsType, AdsTypeCategory,
+    AdsTypeFlags, AdsTypeFormatter, AdsTypeId, AdsTypeInfo, AdsTypeInfoIterator,
+    AdsTypeInfoIteratorOwned, AdsTypeSet, AdsTypeTarget, AmsLoggerMode, DeviceState, Guid,
+    IndexGroup, IndexOffset, InvokeId, LogEntry, LogMessageType, StateFlag, SumAddNotificationIter,
     SumAddNotificationRequest, SumAddNotificationResponse, SumDeleteNotificationIter,
     SumDeleteNotificationResponse, SumReadRequest, SumReadResponse, SumReadResponseIter,
     SumReadResponseOwned, SumReadWriteRequest, SumReadWriteRequestOwned, SumReadWriteResponse,
@@ -58,3 +59,10 @@ pub use ams::{
 };
 pub use frame::{AMS_FRAME_MAX_LEN, AmsFrame};
 pub use protocol::{AdsNotificationSampleOwned, ProtocolError};
+
+/// What the derive macro needs. Not part of the API, so it can change at any time.
+#[doc(hidden)]
+pub mod __private {
+    pub use crate::ads::symbol::ads_type::builtin::*;
+    pub use crate::ads::symbol::ads_type::layout::{Layout, StructLayout};
+}

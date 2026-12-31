@@ -36,6 +36,9 @@ impl IndexGroup {
 
     /// Read/write PLC data byte(s). Index offset is a byte offset. (`0x4040`)
     pub const PLC_DATA_BYTES: Self = Self(0x4040);
+    /// Read/write a single PLC data bit, such as a field of the type `BIT`.
+    /// Index offset encodes the bit address: `byte_offset * 8 + bit_number`. (`0x4041`)
+    pub const PLC_DATA_BITS: Self = Self(0x4041);
     /// Read the byte length of the PLC data range. Index offset: `0`. (`0x4045`)
     pub const PLC_DATA_SIZE: Self = Self(0x4045);
 

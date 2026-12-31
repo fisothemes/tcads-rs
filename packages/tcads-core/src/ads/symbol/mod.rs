@@ -1,3 +1,4 @@
+pub mod ads_type;
 pub mod array_info;
 pub mod attributes;
 pub mod enum_info;
@@ -9,14 +10,17 @@ pub mod string_encoding;
 pub mod symbol_flags;
 pub mod symbol_handle;
 pub mod symbol_info;
+pub mod symbol_set;
 pub mod type_category;
 pub mod type_flags;
 pub mod type_id;
 pub mod type_info;
+pub mod type_set;
 pub mod upload_flags;
 pub mod upload_info;
 
 use super::error;
+pub use ads_type::{AdsMethods, AdsMethodsFormatter, AdsType, AdsTypeFormatter, AdsTypeTarget};
 pub use array_info::AdsArrayInfo;
 pub use attributes::AdsAttribute;
 pub use enum_info::AdsEnumInfo;
@@ -30,10 +34,12 @@ pub use string_encoding::AdsStringEncoding;
 pub use symbol_flags::{AdsSymbol2Flags, AdsSymbolFlags};
 pub use symbol_handle::SymbolHandle;
 pub use symbol_info::{AdsSymbolInfo, AdsSymbolInfoIterator, AdsSymbolInfoIteratorOwned};
+pub use symbol_set::{AdsSymbolEntry, AdsSymbolSet};
 pub use type_category::AdsTypeCategory;
 pub use type_flags::AdsTypeFlags;
 pub use type_id::AdsTypeId;
 pub use type_info::{AdsTypeInfo, AdsTypeInfoIterator, AdsTypeInfoIteratorOwned};
+pub use type_set::AdsTypeSet;
 pub use upload_flags::AdsSymbolUploadFlags;
 pub use upload_info::{
     AdsSymbolUploadInfo, AdsSymbolUploadInfoV1, AdsSymbolUploadInfoV2, AdsSymbolUploadInfoV3,

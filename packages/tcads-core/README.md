@@ -234,6 +234,38 @@ tDuration: TIME at byte 16
 
 [`tcads-serde`](https://docs.rs/tcads-serde) uses these descriptions to convert PLC values to Rust types.
 
+### Your own types and variables
+
+You can also create these descriptions, for a test or for a server that looks like a PLC. An `AdsTypeSet`
+collects types, and an `AdsSymbolSet` collects variables:
+
+```rust
+use tcads_core::{AdsDescribeError, AdsSymbolSet, AdsTypeSet, AdsTypeTarget};
+
+fn main() -> Result<(), AdsDescribeError> {
+    let mut types = AdsTypeSet::new(AdsTypeTarget::X64_4026);
+    types.add_with("ST_Motor", |f| {
+        f.structure()
+            .field::<bool>("bRunning")
+            .field::<f64>("fSpeed")
+            .finish()
+    })?;
+
+    let mut symbols = AdsSymbolSet::new();
+    symbols.add_named(&mut types, "MAIN.stMotor", "ST_Motor")?;
+
+    let speed = symbols.find(&types, "MAIN.stMotor.fSpeed");
+    assert!(speed.is_some());
+
+    Ok(())
+}
+```
+
+With [`tcads-derive`](https://docs.rs/tcads-derive), a Rust struct describes its PLC type itself. The guide
+[Creating PLC types and variables][types] shows both.
+
+[types]: https://github.com/fisothemes/tcads-rs/blob/master/docs/creating-types.md
+
 ## Return codes
 
 `AdsReturnCode` has the error codes of the AMS router, ADS and the real-time system, each with a

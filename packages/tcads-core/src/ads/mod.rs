@@ -53,9 +53,9 @@ pub use command::AdsCommand;
 pub use device_state::{AdsState, DeviceState};
 pub use device_version::AdsDeviceVersion;
 pub use error::{
-    AdsCoeError, AdsCommandError, AdsDeviceVersionError, AdsError, AdsEtherCatError, AdsEventError,
-    AdsFileEntryError, AdsFileHandleError, AdsFileStatusError, AdsHeaderError,
-    AdsLicenseCheckError, AdsLicenseOnlineInfoError, AdsNetworkInfoError,
+    AdsCoeError, AdsCommandError, AdsDescribeError, AdsDeviceVersionError, AdsError,
+    AdsEtherCatError, AdsEventError, AdsFileEntryError, AdsFileHandleError, AdsFileStatusError,
+    AdsHeaderError, AdsLicenseCheckError, AdsLicenseOnlineInfoError, AdsNetworkInfoError,
     AdsNotificationAttribError, AdsNotificationHandleError, AdsOsVersionError, AdsPortInfoError,
     AdsProductVersionError, AdsR0CpuLatencyError, AdsR0CpuSettingsError, AdsRemoteInfoError,
     AdsReturnCodeError, AdsRouteInfoError, AdsRouterInfoError, AdsStateError, AdsStringError,
@@ -109,11 +109,13 @@ pub use sum::{
 };
 pub use symbol::{
     AdsArrayInfo, AdsAttribute, AdsEnumInfo, AdsFieldInfo, AdsMethodFlags, AdsMethodInfo,
-    AdsMethodParamFlags, AdsMethodParamInfo, AdsMethodReturnTypeInfo, AdsRefactorInfo,
-    AdsStringEncoding, AdsSymbol2Flags, AdsSymbolFlags, AdsSymbolInfo, AdsSymbolInfoIterator,
-    AdsSymbolInfoIteratorOwned, AdsSymbolUploadFlags, AdsSymbolUploadInfo, AdsSymbolUploadInfoV1,
-    AdsSymbolUploadInfoV2, AdsSymbolUploadInfoV3, AdsTypeCategory, AdsTypeFlags, AdsTypeId,
-    AdsTypeInfo, AdsTypeInfoIterator, AdsTypeInfoIteratorOwned, Guid, SymbolHandle,
+    AdsMethodParamFlags, AdsMethodParamInfo, AdsMethodReturnTypeInfo, AdsMethods,
+    AdsMethodsFormatter, AdsRefactorInfo, AdsStringEncoding, AdsSymbol2Flags, AdsSymbolEntry,
+    AdsSymbolFlags, AdsSymbolInfo, AdsSymbolInfoIterator, AdsSymbolInfoIteratorOwned, AdsSymbolSet,
+    AdsSymbolUploadFlags, AdsSymbolUploadInfo, AdsSymbolUploadInfoV1, AdsSymbolUploadInfoV2,
+    AdsSymbolUploadInfoV3, AdsType, AdsTypeCategory, AdsTypeFlags, AdsTypeFormatter, AdsTypeId,
+    AdsTypeInfo, AdsTypeInfoIterator, AdsTypeInfoIteratorOwned, AdsTypeSet, AdsTypeTarget, Guid,
+    SymbolHandle,
 };
 pub use system_state::{AdsOsType, AdsPlatform, AdsSystemState};
 pub use system_state_flags::AdsSystemStateFlags;

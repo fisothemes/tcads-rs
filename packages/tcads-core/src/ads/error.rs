@@ -441,3 +441,43 @@ pub enum AdsCoeError {
     #[error("Too short: expected at least {expected} bytes, got {got}")]
     TooShort { expected: usize, got: usize },
 }
+
+/// Error returned when a type or variable cannot be described, for example by an
+/// [`AdsTypeSet`](super::AdsTypeSet).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum AdsDescribeError {
+    /// There is no type with this name.
+    #[error("There is no type called '{name}'")]
+    TypeNotFound { name: String },
+    /// There is already a type, variable, field or method with this name.
+    #[error("The name '{name}' is already used")]
+    NameAlreadyUsed { name: String },
+    /// Two different types have the same PLC name.
+    #[error("There are two different types called '{name}'")]
+    DifferentTypes { name: String },
+    /// A type has a field of its own type. Only a pointer or reference to itself is possible.
+    #[error("The type '{name}' contains itself")]
+    ContainsItself { name: String },
+    /// A description ended without saying what the type is.
+    #[error("The description of '{name}' is not finished")]
+    NotFinished { name: String },
+    /// The type cannot exist in a PLC.
+    #[error("The type '{name}' is not possible: {reason}")]
+    InvalidType { name: String, reason: String },
+    /// The variable cannot exist in a PLC.
+    #[error("The variable '{name}' is not possible: {reason}")]
+    InvalidVariable { name: String, reason: String },
+    /// The text has a character that the encoding of the PLC does not have.
+    #[error("The text '{text}' cannot be stored in the encoding of the PLC")]
+    InvalidText { text: String },
+    /// A text or list is longer than its length field can say.
+    #[error("Too long: {got}, but at most {max} are possible")]
+    TooLong { max: usize, got: usize },
+    /// The entry of a type cannot be read.
+    #[error("Invalid type info: {0}")]
+    InvalidTypeInfo(#[from] AdsTypeInfoError),
+    /// The entry of a variable cannot be read.
+    #[error("Invalid symbol info: {0}")]
+    InvalidSymbolInfo(#[from] AdsSymbolInfoError),
+}
