@@ -17,6 +17,8 @@ changes.
 
 - `AdsMethodParamFlags::ATTRIBUTES` is now `0x40`, as in TwinCAT. Before, the attributes of method parameters
   were never read.
+- `AdsTypeFlags::VARIANT` is now `0x40000000`, as in TwinCAT. The old value, `0x10000000`, is now
+  `DEREF_TYPE_ITEM`, with the method `has_deref_infos`.
 
 **`tcads-client`**
 
