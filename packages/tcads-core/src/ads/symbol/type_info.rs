@@ -33,7 +33,7 @@ use super::{
 /// | dyn    | dyn  | `Attributes`      | Prefixed by `u16` count if flag is set                 |
 /// | dyn    | dyn  | `enum_infos`      | `u16` count + [`AdsEnumInfo`] entries if flag is set   |
 /// | dyn    | dyn  | `refactor_infos`  | Chained [`AdsRefactorInfo`] entries if flag is set     |
-/// | dyn    | dyn  | remaining         | Extended flags, variant, extended enum infos etc.      |
+/// | dyn    | dyn  | remaining         | Extended flags, derefs, extended enum infos etc.       |
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct AdsTypeInfo {
     version: u32,
@@ -190,7 +190,7 @@ impl AdsTypeInfo {
             size += 4;
         }
 
-        if self.flags.is_variant() {
+        if self.flags.has_deref_infos() {
             size += 2
         }
 
@@ -285,7 +285,7 @@ impl AdsTypeInfo {
             buf.extend_from_slice(&0u32.to_le_bytes());
         }
 
-        if self.flags.is_variant() {
+        if self.flags.has_deref_infos() {
             buf.extend_from_slice(&0u16.to_le_bytes());
         }
 
@@ -445,8 +445,8 @@ impl AdsTypeInfo {
             pos += 4;
         }
 
-        if flags.is_variant() && pos + 2 <= entry_length {
-            // Skip variant/deref type info for now
+        if flags.has_deref_infos() && pos + 2 <= entry_length {
+            // Skip the deref infos for now
             let deref_count = u16::from_le_bytes([entry[pos], entry[pos + 1]]) as usize;
             pos += 2;
 

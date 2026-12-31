@@ -73,10 +73,12 @@ bitflags! {
         const INCOMPLETE = 0x04000000;
         /// Entry contains or is an online change pointer reference.
         const CONTAINS_ONLINE_CHANGE_PTR_REF = 0x08000000;
-        /// Entry contains or is a variant / deref type. A deref section follows.
-        const VARIANT = 0x10000000;
+        /// A deref section follows in the wire format.
+        const DEREF_TYPE_ITEM = 0x10000000;
         /// Extended enum info section follows in the wire format.
         const EXTENDED_ENUM_INFOS = 0x20000000;
+        /// Entry contains or is a variant.
+        const VARIANT = 0x40000000;
         /// Extended flags `u32` follows in the wire format.
         const EXTENDED_FLAGS = 0x80000000;
     }
@@ -172,6 +174,10 @@ impl AdsTypeFlags {
         self.contains(Self::HIDE_SUB_ITEMS)
     }
     /// Returns `true` if a deref section is present in the wire format.
+    pub const fn has_deref_infos(self) -> bool {
+        self.contains(Self::DEREF_TYPE_ITEM)
+    }
+    /// Returns `true` if the [`VARIANT`](Self::VARIANT) flag is set.
     pub const fn is_variant(self) -> bool {
         self.contains(Self::VARIANT)
     }
@@ -248,6 +254,7 @@ impl fmt::Debug for AdsTypeFlags {
 
 #[cfg(test)]
 mod tests {
+    use super::super::AdsTypeInfo;
     use super::*;
 
     // Confirmed from real wire captures
@@ -306,5 +313,30 @@ mod tests {
         let a = AdsTypeFlags::DATA_TYPE;
         let b = AdsTypeFlags::TYPE_GUID;
         assert_eq!((a | b).as_raw(), DATA_TYPE_WITH_GUID);
+    }
+
+    /// An entry without names, fields or a GUID.
+    fn entry(flags: AdsTypeFlags, section: &[u8]) -> Vec<u8> {
+        let mut entry = vec![0; AdsTypeInfo::MIN_LENGTH + 3];
+        entry[28..32].copy_from_slice(&flags.to_bytes());
+        entry.extend_from_slice(section);
+        let length = entry.len() as u32;
+        entry[..4].copy_from_slice(&length.to_le_bytes());
+        entry
+    }
+
+    #[test]
+    fn only_deref_types_have_a_deref_section() {
+        // `ADSDATATYPEFLAG_DEREFTYPEITEM` and `ADSDATATYPEFLAG_VARIANT` in TwinCAT's `Ads.h`
+        let deref = AdsTypeFlags::new(0x10000000);
+        let variant = AdsTypeFlags::new(0x40000000);
+        assert!(deref.has_deref_infos() && !deref.is_variant());
+        assert!(variant.is_variant() && !variant.has_deref_infos());
+
+        for entry in [entry(deref, &[0, 0]), entry(variant, &[])] {
+            let (info, _) = AdsTypeInfo::try_from_slice(&entry).unwrap();
+            assert_eq!(info.wire_size(), entry.len());
+            assert_eq!(info.to_vec(), entry);
+        }
     }
 }
