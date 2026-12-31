@@ -194,19 +194,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## Features
 
-| Feature    | Default | Adds                                 |
-|------------|---------|--------------------------------------|
-| `blocking` | yes     | Clients and servers that use threads |
-| `tokio`    | no      | Async clients and servers            |
+| Feature    | Default | Adds                                             |
+|------------|---------|--------------------------------------------------|
+| `blocking` | yes     | Clients and servers that use threads             |
+| `tokio`    | no      | Async clients and servers                        |
+| `derive`   | no      | `tcads::derive`, to turn Rust types into PLC types |
 
 ## Further reading
 
 - [More examples][examples], from AMS frames to a web server, with a TwinCAT project to run them
   against
-- Guides: [connect without a local router][routes], and [connect over Unix domain sockets][uds] on
-  Beckhoff RT Linux and TwinCAT/BSD
+- Guides: [connect without a local router][routes], [connect over Unix domain sockets][uds] on
+  Beckhoff RT Linux and TwinCAT/BSD, and [create PLC types and variables][types]
 - The crates that `tcads` consists of: [`tcads-client`][client], [`tcads-server`][server],
-  [`tcads-core`][core], [`tcads-io`][io] and [`tcads-serde`][serde]
+  [`tcads-core`][core], [`tcads-io`][io], [`tcads-serde`][serde] and [`tcads-derive`][derive]
 - Beckhoff's [introduction to ADS][ads]
 
 [examples]: https://github.com/fisothemes/tcads-rs/tree/master/examples
@@ -217,4 +218,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 [core]: https://docs.rs/tcads-core
 [io]: https://docs.rs/tcads-io
 [serde]: https://docs.rs/tcads-serde
+[derive]: https://docs.rs/tcads-derive
+[types]: https://github.com/fisothemes/tcads-rs/blob/master/docs/creating-types.md
 [ads]: https://infosys.beckhoff.com/content/1033/tc3_ads_intro/index.html

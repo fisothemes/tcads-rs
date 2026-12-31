@@ -5,3 +5,10 @@ pub use tcads_core as core;
 pub use tcads_io as io;
 pub use tcads_serde as serde;
 pub use tcads_server as server;
+
+/// Derive macros, with the feature `derive`.
+#[cfg(feature = "derive")]
+pub mod derive {
+    #[doc(inline)]
+    pub use tcads_derive::__TcadsAdsType as AdsType;
+}

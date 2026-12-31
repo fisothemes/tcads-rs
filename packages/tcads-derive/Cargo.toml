@@ -1,0 +1,30 @@
+[package]
+name = "tcads-derive"
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Derive macros for tcads, such as AdsType"
+keywords = ["twincat", "beckhoff", "ads", "derive"]
+categories = ["api-bindings"]
+readme = "README.md"
+version.workspace = true
+
+[lib]
+proc-macro = true
+
+[dependencies]
+proc-macro2 = { workspace = true }
+quote = { workspace = true }
+syn = { workspace = true }
+
+[dev-dependencies]
+serde = { workspace = true, features = ["derive"] }
+tcads-core = { path = "../tcads-core" }
+tcads-serde = { path = "../tcads-serde" }
+
+[package.metadata.docs.rs]
+all-features = true
+
+[lints]
+workspace = true

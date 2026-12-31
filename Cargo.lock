@@ -704,6 +704,7 @@ version = "0.3.0-alpha.1"
 dependencies = [
  "tcads-client",
  "tcads-core",
+ "tcads-derive",
  "tcads-io",
  "tcads-serde",
  "tcads-server",
@@ -736,6 +737,18 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+]
+
+[[package]]
+name = "tcads-derive"
+version = "0.3.0-alpha.1"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "serde",
+ "syn 2.0.119",
+ "tcads-core",
+ "tcads-serde",
 ]
 
 [[package]]

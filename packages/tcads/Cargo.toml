@@ -12,12 +12,14 @@ version.workspace = true
 
 [features]
 default = ["blocking"]
+derive = ["dep:tcads-derive"]
 blocking = ["tcads-io/blocking", "tcads-client/blocking", "tcads-server/blocking"]
 tokio = ["tcads-io/tokio", "tcads-client/tokio", "tcads-server/tokio"]
 
 [dependencies]
 tcads-core = { workspace = true }
 tcads-client = { workspace = true }
+tcads-derive = { workspace = true, optional = true }
 tcads-io = { workspace = true }
 tcads-serde = { workspace = true }
 tcads-server = { workspace = true }

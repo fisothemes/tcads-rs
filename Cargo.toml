@@ -4,6 +4,7 @@ members = [
     "examples",
     "packages/tcads",
     "packages/tcads-core",
+    "packages/tcads-derive",
     "packages/tcads-io",
     "packages/tcads-client",
     "packages/tcads-serde",
@@ -27,11 +28,15 @@ encoding_rs = "0.8"
 futures = "0.3"
 futures-core = "0.3"
 indexmap = { version = "2", features = ["serde"] }
+proc-macro2 = "1"
+quote = "1"
 serde = "1"
 serde_json = "1"
+syn = { version = "2", features = ["full"] }
 tcads = { path = "packages/tcads", version = "0.3.0-alpha.1" }
 tcads-client = { path = "packages/tcads-client", version = "0.3.0-alpha.1" }
 tcads-core = { path = "packages/tcads-core", version = "0.3.0-alpha.1" }
+tcads-derive = { path = "packages/tcads-derive", version = "0.3.0-alpha.1" }
 tcads-io = { path = "packages/tcads-io", version = "0.3.0-alpha.1" }
 tcads-serde = { path = "packages/tcads-serde", version = "0.3.0-alpha.1" }
 tcads-server = { path = "packages/tcads-server", version = "0.3.0-alpha.1" }
