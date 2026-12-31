@@ -249,6 +249,20 @@ pub fn array_of_unmarked_string<'a>(path: &'a str, info: &AdsSymbolInfo) -> Opti
     (array.len() < path.trim_end().len()).then_some(array)
 }
 
+/// Stores a symbol from the list of all symbols, unless it is in the cache already. Its type has to be
+/// there.
+///
+/// References are left out. The list has the type and size of the reference itself, but reads and
+/// writes use the variable it points to. The first access looks that up.
+pub fn store_preloaded(cache: &SymbolCache, info: &AdsSymbolInfo) -> crate::Result<()> {
+    if info.flags().is_reference_to() || cache.get(info.name())?.is_some() {
+        return Ok(());
+    }
+    let entry = cache.resolve_entry(info.type_name(), info.size(), info.string_encoding())?;
+    cache.store(info.name(), entry)?;
+    Ok(())
+}
+
 /// Looks every path back up from the now-fully-populated cache, in original
 /// order, duplicates included: a lookup is idempotent, so repeats are safe
 /// here even though they weren't safe in [`apply_resolved`]'s old
@@ -430,6 +444,7 @@ mod tests {
     use super::super::test_types::{dint, structure, symbol, symbol_bytes};
     use super::*;
     use crate::Error;
+    use tcads_core::AdsSymbolFlags;
 
     fn handle(number: u32) -> SymbolHandle {
         SymbolHandle::new(number)
@@ -528,6 +543,30 @@ mod tests {
         let (infos, handles) = partition_missing(&cache, &paths).unwrap();
         assert_eq!(infos.iter().collect::<Vec<_>>(), [&"new"]);
         assert_eq!(handles.iter().collect::<Vec<_>>(), [&"no_handle", &"new"]);
+    }
+
+    #[test]
+    fn references_are_not_preloaded() {
+        let cache = cache();
+        store_preloaded(&cache, &symbol("a", "DINT", 4)).unwrap();
+        assert!(cache.get("a").unwrap().is_some());
+
+        let mut bytes = symbol_bytes("b", "REFERENCE TO DINT", 8);
+        bytes[20..22].copy_from_slice(&AdsSymbolFlags::REFERENCE_TO.to_bytes());
+        let reference = AdsSymbolInfo::try_from(bytes.as_slice()).unwrap();
+        store_preloaded(&cache, &reference).unwrap();
+        assert!(cache.get("b").unwrap().is_none());
+    }
+
+    #[test]
+    fn preloading_keeps_an_entry_and_its_handle() {
+        let cache = cache();
+        let entry = cache.resolve_entry("DINT", 4, None).unwrap();
+        cache.store("a", entry.with_handle(handle(1))).unwrap();
+        store_preloaded(&cache, &symbol("a", "DINT", 4)).unwrap();
+
+        let entry = cache.get("a").unwrap().unwrap();
+        assert_eq!(entry.read().unwrap().handle(), Some(handle(1)));
     }
 
     #[test]

@@ -33,6 +33,7 @@ changes.
 - `find_files` works on Beckhoff RT Linux and TwinCAT/BSD. On Windows CE, it searches in the right folder.
 - `get_os_version` works on user mode runtimes, Beckhoff RT Linux and TwinCAT/BSD.
 - Reading many variables for the first time at once no longer makes the PLC run out of memory.
+- A `REFERENCE TO` variable can be read and written after `preload`.
 
 ## 0.3.0-alpha.1
 

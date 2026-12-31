@@ -955,15 +955,7 @@ impl AdsRuntime {
         )?;
 
         for info in self.get_all_symbol_infos()? {
-            let info = info?;
-
-            if cache.get(info.name())?.is_some() {
-                continue;
-            }
-
-            let entry =
-                cache.resolve_entry(info.type_name(), info.size(), info.string_encoding())?;
-            cache.store(info.name(), entry)?;
+            multi::store_preloaded(&cache, &info?)?;
         }
         Ok(())
     }
