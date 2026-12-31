@@ -5,7 +5,8 @@ use crate::notification::AdsNotification;
 use crate::notification::channel::tokio::NotificationReceiver;
 use crate::notification::guard::tokio::NotificationGuard;
 use futures_core::Stream;
-use std::collections::VecDeque;
+use indexmap::IndexSet;
+use std::collections::{HashMap, VecDeque};
 use std::marker::PhantomData;
 use std::net::ToSocketAddrs;
 use std::pin::Pin;
@@ -14,9 +15,9 @@ use std::sync::{Arc, RwLock};
 use std::task::{Context, Poll};
 use std::time::Duration;
 use tcads_core::{
-    AdsError, AdsNotificationAttrib, AdsNotificationHandle, AdsReturnCode, AdsSymbolInfo,
-    AdsSymbolInfoIteratorOwned, AdsSymbolUploadInfo, AdsSymbolUploadInfoV3, AdsTransMode,
-    AdsTypeInfo, AdsTypeInfoIteratorOwned, AmsAddr, AmsPort, IndexGroup, IndexOffset,
+    AdsError, AdsNotificationAttrib, AdsNotificationHandle, AdsReturnCode, AdsStringEncoding,
+    AdsSymbolInfo, AdsSymbolInfoIteratorOwned, AdsSymbolUploadInfo, AdsSymbolUploadInfoV3,
+    AdsTransMode, AdsTypeInfo, AdsTypeInfoIteratorOwned, AmsAddr, AmsPort, IndexGroup, IndexOffset,
     SumReadRequest, SumReadWriteRequest, SumWriteRequest, SymbolHandle,
 };
 use tokio::sync::mpsc::error::TryRecvError;
@@ -485,7 +486,7 @@ impl AdsRuntime {
         let path = path.as_ref();
         let (cache, entry) = self.resolve_symbol(path).await?;
 
-        let (handle, size, type_info) = {
+        let (handle, size, type_info, encoding) = {
             let guard = entry.read()?;
             (
                 guard
@@ -493,6 +494,7 @@ impl AdsRuntime {
                     .expect("resolve_symbol always attaches a handle"),
                 guard.size(),
                 guard.type_info().clone(),
+                guard.encoding(),
             )
         };
 
@@ -501,7 +503,8 @@ impl AdsRuntime {
             .await
             .map_err(|err| self.map_stale(err, &cache, path))?;
 
-        tcads_serde::from_bytes(&bytes, &type_info, &*cache.types()?).map_err(Into::into)
+        tcads_serde::from_bytes_with(&bytes, &type_info, &*cache.types()?, encoding)
+            .map_err(Into::into)
     }
 
     /// Reads a batch of symbol values.
@@ -565,7 +568,7 @@ impl AdsRuntime {
         let path = path.as_ref();
         let (cache, entry) = self.resolve_symbol(path).await?;
 
-        let (handle, size, type_info) = {
+        let (handle, size, type_info, encoding) = {
             let guard = entry.read()?;
             (
                 guard
@@ -573,6 +576,7 @@ impl AdsRuntime {
                     .expect("resolve_symbol always attaches a handle"),
                 guard.size(),
                 guard.type_info().clone(),
+                guard.encoding(),
             )
         };
 
@@ -587,7 +591,7 @@ impl AdsRuntime {
             .await?;
 
         let guard = NotificationGuard::new(notif_handle, self.target, self.device.clone());
-        let rx = ValueReceiver::new(rx, guard, cache, Arc::from(path), type_info);
+        let rx = ValueReceiver::new(rx, guard, cache, Arc::from(path), type_info, encoding);
         Ok((rx, notif_handle))
     }
 
@@ -704,7 +708,7 @@ impl AdsRuntime {
         let path = path.as_ref();
         let (cache, entry) = self.resolve_symbol(path).await?;
 
-        let (handle, size, requires_rmw, type_info) = {
+        let (handle, size, requires_rmw, type_info, encoding) = {
             let guard = entry.read()?;
             (
                 guard
@@ -713,6 +717,7 @@ impl AdsRuntime {
                 guard.size(),
                 guard.requires_rmw(),
                 guard.type_info().clone(),
+                guard.encoding(),
             )
         };
 
@@ -724,7 +729,7 @@ impl AdsRuntime {
             vec![0u8; size as usize]
         };
 
-        tcads_serde::to_bytes(value, &mut buf, &type_info, &*cache.types()?)?;
+        tcads_serde::to_bytes_with(value, &mut buf, &type_info, &*cache.types()?, encoding)?;
 
         self.write_bytes_by_handle(handle, buf)
             .await
@@ -899,13 +904,20 @@ impl AdsRuntime {
 
         let (input_bytes, output_size) = {
             let types_guard = cache.types()?;
-            let in_fields = rpc::input_fields(method, &*types_guard)?;
-            let out_fields = rpc::output_fields(method, &*types_guard)?;
+            let in_fields = rpc::input_fields(method, &*types_guard, cache.encoding())?;
+            let out_fields = rpc::output_fields(method, &*types_guard, cache.encoding())?;
 
             let input_bytes: Vec<u8> = if in_fields.len() == 1 {
                 let field = &in_fields[0];
                 let mut buf = vec![0u8; field.size() as usize];
-                tcads_serde::to_bytes(inputs, &mut buf, field.type_info(), &*types_guard)?;
+                let encoding = field.encoding().unwrap_or_default();
+                tcads_serde::to_bytes_with(
+                    inputs,
+                    &mut buf,
+                    field.type_info(),
+                    &*types_guard,
+                    encoding,
+                )?;
                 buf
             } else {
                 let total: u32 = in_fields.iter().map(|f| f.size()).sum();
@@ -947,14 +959,15 @@ impl AdsRuntime {
             .map_err(|err| self.map_stale(err, &cache, fb_path))?;
 
         let types_guard = cache.types()?;
-        let out_fields = rpc::output_fields(method, &*types_guard)?;
+        let out_fields = rpc::output_fields(method, &*types_guard, cache.encoding())?;
 
         if out_fields.len() == 1 {
             let field = &out_fields[0];
-            Ok(tcads_serde::from_bytes(
+            Ok(tcads_serde::from_bytes_with(
                 &response,
                 field.type_info(),
                 &*types_guard,
+                field.encoding().unwrap_or_default(),
             )?)
         } else {
             Ok(tcads_serde::from_rpc_fields(
@@ -1006,7 +1019,8 @@ impl AdsRuntime {
                 continue;
             }
 
-            let entry = cache.resolve_entry(info.type_name(), info.size())?;
+            let entry =
+                cache.resolve_entry(info.type_name(), info.size(), info.string_encoding())?;
             cache.store(info.name(), entry)?;
         }
 
@@ -1213,8 +1227,12 @@ impl AdsRuntime {
             return Ok(cache);
         }
         let info = self.get_upload_info().await?;
+        let encoding = match info.flags() {
+            Some(flags) if flags.is_utf8_encoded() => AdsStringEncoding::Utf8,
+            _ => AdsStringEncoding::Windows1252,
+        };
         self.symbols
-            .get_or_create(info.platform_ptr_size().unwrap_or(8))
+            .get_or_create(info.platform_ptr_size().unwrap_or(8), encoding)
     }
 
     /// Resolves a symbol path to a cached, handle-bearing [`SymbolEntry`],
@@ -1253,7 +1271,10 @@ impl AdsRuntime {
         };
 
         let entry = match info {
-            Ok(info) => self.resolve_types(&cache, &info).await,
+            Ok(info) => match self.find_mark(path, &info).await {
+                Ok(mark) => self.resolve_types(&cache, &info, mark).await,
+                Err(e) => Err(e),
+            },
             Err(e) => Err(e),
         };
         let (entry, handle) = match (entry, handle) {
@@ -1269,18 +1290,31 @@ impl AdsRuntime {
         Ok((cache, entry))
     }
 
+    /// Returns the encoding that a symbol is marked with. An array element has the mark of its array.
+    async fn find_mark(
+        &self,
+        path: &str,
+        info: &AdsSymbolInfo,
+    ) -> crate::Result<Option<AdsStringEncoding>> {
+        match multi::array_of_unmarked_string(path, info) {
+            Some(array) => Ok(self.get_symbol_info(array).await?.string_encoding()),
+            None => Ok(info.string_encoding()),
+        }
+    }
+
     /// Resolves the metadata of a symbol, fetching the missing part of its type closure from the
     /// PLC.
     async fn resolve_types(
         &self,
         cache: &SymbolCache,
         info: &AdsSymbolInfo,
+        mark: Option<AdsStringEncoding>,
     ) -> crate::Result<SymbolEntry> {
         let mut entry = None;
         for _ in 0..=multi::MAX_FETCH_LEVELS {
             let missing = cache.missing_types(info.type_name())?;
             if missing.is_empty() {
-                entry = Some(cache.resolve_entry(info.type_name(), info.size())?);
+                entry = Some(cache.resolve_entry(info.type_name(), info.size(), mark)?);
                 break;
             }
             let fetched: Vec<_> = self
@@ -1330,6 +1364,20 @@ impl AdsRuntime {
             }
         }
 
+        // The PLC does not say for an array element that it is UTF-8, only for the array.
+        let arrays: IndexSet<&str> = missing_info_paths
+            .iter()
+            .zip(&fetched_infos)
+            .filter_map(|(path, info)| multi::array_of_unmarked_string(path, info))
+            .collect();
+        let mut array_marks = HashMap::new();
+        if !arrays.is_empty() {
+            let infos = self.get_multi_symbol_infos(&arrays).await?;
+            for (array, info) in arrays.iter().zip(infos) {
+                array_marks.extend(info?.string_encoding().map(|mark| (*array, mark)));
+            }
+        }
+
         let mut fetched_handles = Vec::new();
         if !missing_handle_paths.is_empty() {
             for handle_res in self
@@ -1345,6 +1393,7 @@ impl AdsRuntime {
             &missing_info_paths,
             &missing_handle_paths,
             fetched_infos,
+            array_marks,
             fetched_handles,
         )?;
 
@@ -1481,6 +1530,7 @@ pub struct ValueReceiver<T> {
     cache: Arc<SymbolCache>,
     path: Arc<str>,
     type_info: Arc<AdsTypeInfo>,
+    encoding: AdsStringEncoding,
     _value: PhantomData<fn() -> T>,
 }
 
@@ -1495,6 +1545,7 @@ where
         cache: Arc<SymbolCache>,
         path: Arc<str>,
         type_info: Arc<AdsTypeInfo>,
+        encoding: AdsStringEncoding,
     ) -> Self {
         Self {
             rx,
@@ -1502,6 +1553,7 @@ where
             cache,
             path,
             type_info,
+            encoding,
             _value: PhantomData,
         }
     }
@@ -1528,8 +1580,13 @@ where
                 self.cache.retire();
                 return Err(crate::Error::HandleInvalidated(self.path.clone()));
             }
-            tcads_serde::from_bytes(&data, &self.type_info, &*self.cache.types()?)
-                .map_err(Into::into)
+            tcads_serde::from_bytes_with(
+                &data,
+                &self.type_info,
+                &*self.cache.types()?,
+                self.encoding,
+            )
+            .map_err(Into::into)
         })
     }
 
@@ -1589,7 +1646,7 @@ where
 #[derive(Clone)]
 pub struct ReadMultiValues {
     cache: Arc<SymbolCache>,
-    entries: VecDeque<(Vec<u8>, Arc<AdsTypeInfo>)>,
+    entries: VecDeque<(Vec<u8>, multi::ValueType)>,
 }
 
 impl ReadMultiValues {
@@ -1619,7 +1676,7 @@ impl ReadMultiValues {
                 .expect("resolve_multi_symbols attaches handles");
 
             handle_requests.push((handle, guard.size() as usize));
-            type_infos.push(guard.type_info().clone());
+            type_infos.push((guard.type_info().clone(), guard.encoding()));
         }
 
         let results = device
@@ -1691,9 +1748,9 @@ impl ReadMultiValues {
     fn decode<T: serde::de::DeserializeOwned>(
         &self,
         bytes: &[u8],
-        type_info: &AdsTypeInfo,
+        (type_info, encoding): &multi::ValueType,
     ) -> crate::Result<T> {
-        multi::decode(&self.cache, bytes, type_info)
+        multi::decode(&self.cache, bytes, type_info, *encoding)
     }
 }
 

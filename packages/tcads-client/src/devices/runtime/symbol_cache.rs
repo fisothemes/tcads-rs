@@ -22,7 +22,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock, RwLockReadGuard};
-use tcads_core::{AdsTypeInfo, SymbolHandle};
+use tcads_core::{AdsStringEncoding, AdsTypeInfo, SymbolHandle};
 use tcads_serde::{AdsTypeCache, TypeProvider, resolvers};
 
 /// A fully resolved symbol: type metadata, an optionally acquired handle, and any RPC method
@@ -32,6 +32,7 @@ pub struct SymbolEntry {
     type_info: Arc<AdsTypeInfo>,
     size: u32,
     requires_rmw: bool,
+    encoding: AdsStringEncoding,
     handle: Option<SymbolHandle>,
     method_handles: HashMap<String, SymbolHandle>,
 }
@@ -43,6 +44,7 @@ impl SymbolEntry {
             type_info,
             size,
             requires_rmw,
+            encoding: AdsStringEncoding::default(),
             handle: None,
             method_handles: HashMap::new(),
         }
@@ -56,6 +58,11 @@ impl SymbolEntry {
             handle: Some(handle),
             ..self
         }
+    }
+
+    /// Sets the encoding of every `STRING` in this symbol that has no mark of its own.
+    pub fn with_encoding(self, encoding: AdsStringEncoding) -> Self {
+        Self { encoding, ..self }
     }
 
     /// Cache a resolved RPC method handle on this instance.
@@ -85,6 +92,11 @@ impl SymbolEntry {
         self.requires_rmw
     }
 
+    /// Returns the encoding of every `STRING` in this symbol that has no mark of its own.
+    pub fn encoding(&self) -> AdsStringEncoding {
+        self.encoding
+    }
+
     /// Returns the acquired symbol handle, if any.
     pub fn handle(&self) -> Option<SymbolHandle> {
         self.handle
@@ -109,6 +121,8 @@ pub struct SymbolCache {
     resolved: RwLock<HashMap<String, ResolvedType>>,
     retired: AtomicBool,
     ptr_size: u8,
+    /// The encoding of every `STRING` without a mark, which is a setting of the PLC project.
+    encoding: AdsStringEncoding,
 }
 
 /// TwinCAT ignores case in symbol paths, so every spelling of a path shares one entry.
@@ -125,7 +139,18 @@ impl SymbolCache {
             resolved: RwLock::new(HashMap::new()),
             retired: AtomicBool::new(false),
             ptr_size,
+            encoding: AdsStringEncoding::default(),
         }
+    }
+
+    /// Sets the encoding of the PLC project.
+    pub fn with_encoding(self, encoding: AdsStringEncoding) -> Self {
+        Self { encoding, ..self }
+    }
+
+    /// Returns the encoding of the PLC project.
+    pub fn encoding(&self) -> AdsStringEncoding {
+        self.encoding
     }
 
     /// Returns the cached entry for a symbol `path`, if present.
@@ -238,14 +263,21 @@ impl SymbolCache {
     /// and whether it
     /// [requires a read-modify-write cycle](resolvers::requires_read_modify_write).
     ///
-    /// Both are worked out once per type. Every entry of the same type shares the result.
+    /// Both are worked out once per type. Every entry of the same type shares the result. `mark` is
+    /// the encoding that the symbol itself is marked with, see
+    /// [`marked_encoding`](resolvers::marked_encoding).
     ///
     /// Returns [`tcads_serde::Error::TypeNotFound`] (wrapped in
     /// [`Error::Serde`](crate::Error::Serde)) if `type_name` or any nested type
     /// is missing; the caller should fetch it from the PLC via
     /// [`missing_types`](Self::missing_types) and [`insert_types`](Self::insert_types),
     /// and call this again.
-    pub fn resolve_entry(&self, type_name: &str, size: u32) -> crate::Result<SymbolEntry> {
+    pub fn resolve_entry(
+        &self,
+        type_name: &str,
+        size: u32,
+        mark: Option<AdsStringEncoding>,
+    ) -> crate::Result<SymbolEntry> {
         let known = self.resolved.read()?.get(type_name).cloned();
         let resolved = match known {
             Some(resolved) => resolved,
@@ -267,7 +299,12 @@ impl SymbolCache {
             }
         };
 
-        Ok(SymbolEntry::new(resolved.info, size, resolved.requires_rmw))
+        let encoding = match mark {
+            Some(_) => resolvers::marked_encoding(mark, &resolved.info, &*self.types()?),
+            None => None,
+        };
+        Ok(SymbolEntry::new(resolved.info, size, resolved.requires_rmw)
+            .with_encoding(encoding.unwrap_or(self.encoding)))
     }
 
     /// Read guard over the shared type table.
@@ -296,20 +333,27 @@ impl SharedSymbolCache {
     ///
     /// A [retired](SymbolCache::retire) one is replaced by a new one first.
     pub fn get(&self) -> crate::Result<Option<Arc<SymbolCache>>> {
-        let ptr_size = match &*self.0.read()? {
+        let (ptr_size, encoding) = match &*self.0.read()? {
             None => return Ok(None),
             Some(cache) if !cache.is_retired() => return Ok(Some(cache.clone())),
-            Some(retired) => retired.ptr_size,
+            Some(retired) => (retired.ptr_size, retired.encoding),
         };
-        self.get_or_create(ptr_size).map(Some)
+        self.get_or_create(ptr_size, encoding).map(Some)
     }
 
     /// Returns the current cache, and creates one if there is none or it is retired.
-    pub fn get_or_create(&self, ptr_size: u8) -> crate::Result<Arc<SymbolCache>> {
+    pub fn get_or_create(
+        &self,
+        ptr_size: u8,
+        encoding: AdsStringEncoding,
+    ) -> crate::Result<Arc<SymbolCache>> {
         let mut current = self.0.write()?;
         match &*current {
             Some(cache) if !cache.is_retired() => Ok(cache.clone()),
-            _ => Ok(current.insert(Arc::new(SymbolCache::new(ptr_size))).clone()),
+            _ => {
+                let cache = SymbolCache::new(ptr_size).with_encoding(encoding);
+                Ok(current.insert(Arc::new(cache)).clone())
+            }
         }
     }
 }
@@ -330,7 +374,7 @@ mod tests {
     }
 
     fn entry(cache: &SymbolCache) -> SymbolEntry {
-        cache.resolve_entry("DINT", 4).unwrap()
+        cache.resolve_entry("DINT", 4, None).unwrap()
     }
 
     fn handle(cache: &SymbolCache, path: &str) -> Option<SymbolHandle> {
@@ -413,7 +457,7 @@ mod tests {
     fn resolving_an_unknown_type_is_an_error() {
         let cache = SymbolCache::new(8);
         assert!(matches!(
-            cache.resolve_entry("DINT", 4),
+            cache.resolve_entry("DINT", 4, None),
             Err(Error::Serde(tcads_serde::Error::TypeNotFound(name))) if name == "DINT"
         ));
     }
@@ -436,9 +480,23 @@ mod tests {
             ("FB_Block", true),
             ("ST_WithBlock", true),
         ] {
-            let entry = cache.resolve_entry(name, 12).unwrap();
+            let entry = cache.resolve_entry(name, 12, None).unwrap();
             assert_eq!(entry.requires_rmw(), expected, "{name}");
         }
+    }
+
+    #[test]
+    fn a_mark_only_counts_for_strings() {
+        let cache = SymbolCache::new(8);
+        cache.insert_types([dint()]).unwrap();
+        let utf8 = Some(AdsStringEncoding::Utf8);
+        let encoding =
+            |cache: &SymbolCache, mark| cache.resolve_entry("DINT", 4, mark).unwrap().encoding();
+        assert_eq!(encoding(&cache, utf8), AdsStringEncoding::Windows1252);
+
+        // Without a mark, the setting of the PLC project counts.
+        let cache = cache.with_encoding(AdsStringEncoding::Utf8);
+        assert_eq!(encoding(&cache, None), AdsStringEncoding::Utf8);
     }
 
     #[test]
@@ -446,7 +504,7 @@ mod tests {
         let shared = SharedSymbolCache::default();
         assert!(shared.get().unwrap().is_none());
 
-        let first = shared.get_or_create(8).unwrap();
+        let first = shared.get_or_create(8, AdsStringEncoding::Utf8).unwrap();
         first.insert_types([dint()]).unwrap();
         first.store("a", entry(&first)).unwrap();
         let clone = shared.clone();
@@ -458,6 +516,7 @@ mod tests {
         assert!(!Arc::ptr_eq(&first, &second));
         assert!(!second.is_retired());
         assert_eq!(second.types().unwrap().get_platform_ptr_size(), 8);
+        assert_eq!(second.encoding(), AdsStringEncoding::Utf8);
         assert!(second.get("a").unwrap().is_none());
         assert!(Arc::ptr_eq(&second, &shared.get().unwrap().unwrap()));
 

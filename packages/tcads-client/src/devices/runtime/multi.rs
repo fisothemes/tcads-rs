@@ -3,8 +3,8 @@ use indexmap::IndexSet;
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 use tcads_core::{
-    AdsError, AdsReturnCode, AdsSymbolInfo, AdsTypeInfo, IndexGroup, IndexOffset,
-    SumReadWriteRequest, SumReadWriteResponseOwned, SymbolHandle,
+    AdsError, AdsReturnCode, AdsStringEncoding, AdsSymbolInfo, AdsTypeId, AdsTypeInfo, IndexGroup,
+    IndexOffset, SumReadWriteRequest, SumReadWriteResponseOwned, SymbolHandle,
 };
 
 /// The maximum number of levels the type-closure batch fetch loop will run
@@ -52,16 +52,26 @@ pub fn is_cut_short(answer: &Result<&[u8], AdsReturnCode>) -> bool {
 ///
 /// It is [`Send`], so that a batch write can run in a spawned task or a web handler.
 pub type SerializerFn<'a> =
-    Box<dyn FnOnce(&AdsTypeInfo, &SymbolCache, &mut [u8]) -> crate::Result<()> + Send + 'a>;
+    Box<dyn FnOnce(&Resolved, &SymbolCache, &mut [u8]) -> crate::Result<()> + Send + 'a>;
 
 /// Captures `value` for later serialization; used by both runtimes'
 /// `WriteMultiValues::push`.
 pub fn make_serializer<'a, T: serde::Serialize + Sync + ?Sized>(value: &'a T) -> SerializerFn<'a> {
-    Box::new(move |type_info, cache, buf| {
-        tcads_serde::to_bytes(value, buf, type_info, &*cache.types()?)?;
+    Box::new(move |symbol, cache, buf| {
+        tcads_serde::to_bytes_with(
+            value,
+            buf,
+            &symbol.type_info,
+            &*cache.types()?,
+            symbol.encoding,
+        )?;
         Ok(())
     })
 }
+
+/// What is needed to decode a value: its type, and the encoding of every `STRING` in it that has no
+/// mark of its own.
+pub type ValueType = (Arc<AdsTypeInfo>, AdsStringEncoding);
 
 /// Per-entry metadata gathered from a [`SymbolEntry`] in a single lock
 /// acquisition.
@@ -70,6 +80,7 @@ pub struct Resolved {
     pub size: usize,
     pub type_info: Arc<AdsTypeInfo>,
     pub requires_rmw: bool,
+    pub encoding: AdsStringEncoding,
 }
 
 /// The two halves of a sum request that fetches a symbol's info and a handle for it. See
@@ -187,6 +198,7 @@ pub fn apply_resolved(
     missing_info_paths: &IndexSet<&str>,
     missing_handle_paths: &IndexSet<&str>,
     fetched_infos: Vec<AdsSymbolInfo>,
+    array_marks: HashMap<&str, AdsStringEncoding>,
     fetched_handles: Vec<SymbolHandle>,
 ) -> crate::Result<()> {
     let mut info_map = HashMap::new();
@@ -202,7 +214,12 @@ pub fn apply_resolved(
     for path in missing_info_paths {
         let info = info_map.remove(path).expect("matched zip above");
         let handle = handle_map.get(path).expect("matched zip above");
-        let entry = cache.resolve_entry(info.type_name(), info.size())?;
+        let mark = info.string_encoding().or_else(|| {
+            array_marks
+                .get(array_of_unmarked_string(path, &info)?)
+                .copied()
+        });
+        let entry = cache.resolve_entry(info.type_name(), info.size(), mark)?;
         cache.store(path, entry.with_handle(*handle))?;
     }
 
@@ -215,6 +232,21 @@ pub fn apply_resolved(
     }
 
     Ok(())
+}
+
+/// Returns the path of the array that `path` is an element of, if the PLC could have left out that
+/// the element is UTF-8.
+///
+/// The PLC gives the mark of `ARRAY OF STRING` only for the array itself, not for its elements.
+pub fn array_of_unmarked_string<'a>(path: &'a str, info: &AdsSymbolInfo) -> Option<&'a str> {
+    if info.data_type_id() != AdsTypeId::String || info.string_encoding().is_some() {
+        return None;
+    }
+    let mut array = path.trim_end();
+    while let Some(index) = array.strip_suffix(']') {
+        array = index.rsplit_once('[')?.0.trim_end();
+    }
+    (array.len() < path.trim_end().len()).then_some(array)
 }
 
 /// Looks every path back up from the now-fully-populated cache, in original
@@ -253,6 +285,7 @@ pub fn gather_resolved(
                 size: guard.size() as usize,
                 type_info: guard.type_info().clone(),
                 requires_rmw: guard.requires_rmw(),
+                encoding: guard.encoding(),
             })),
             Err(_) => resolved.push(None),
         }
@@ -343,7 +376,7 @@ pub fn serialize_all(
             .as_ref()
             .expect("not failed, so resolution succeeded");
         let (offset, size) = slots[i].expect("not marked failed above");
-        if let Err(e) = serializer(&r.type_info, cache, &mut buf[offset..offset + size]) {
+        if let Err(e) = serializer(r, cache, &mut buf[offset..offset + size]) {
             failures[i] = Some(Err(e));
         }
     }
@@ -387,8 +420,9 @@ pub fn decode<T: serde::de::DeserializeOwned>(
     cache: &SymbolCache,
     bytes: &[u8],
     type_info: &AdsTypeInfo,
+    encoding: AdsStringEncoding,
 ) -> crate::Result<T> {
-    tcads_serde::from_bytes(bytes, type_info, &*cache.types()?).map_err(Into::into)
+    tcads_serde::from_bytes_with(bytes, type_info, &*cache.types()?, encoding).map_err(Into::into)
 }
 
 #[cfg(test)]
@@ -484,7 +518,7 @@ mod tests {
     #[test]
     fn only_what_is_missing_is_fetched() {
         let cache = cache();
-        let entry = || cache.resolve_entry("DINT", 4).unwrap();
+        let entry = || cache.resolve_entry("DINT", 4, None).unwrap();
         cache
             .store("complete", entry().with_handle(handle(1)))
             .unwrap();
@@ -494,6 +528,27 @@ mod tests {
         let (infos, handles) = partition_missing(&cache, &paths).unwrap();
         assert_eq!(infos.iter().collect::<Vec<_>>(), [&"new"]);
         assert_eq!(handles.iter().collect::<Vec<_>>(), [&"no_handle", &"new"]);
+    }
+
+    #[test]
+    fn a_string_in_an_array_asks_for_the_mark_of_the_array() {
+        let number = symbol("a", "DINT", 4);
+        assert_eq!(array_of_unmarked_string("MAIN.a[1]", &number), None);
+
+        let mut bytes = symbol_bytes("a", "STRING(20)", 21);
+        bytes[16..20].copy_from_slice(&AdsTypeId::String.to_bytes());
+        let string = AdsSymbolInfo::try_from(bytes.as_slice()).unwrap();
+        for (path, array) in [
+            ("MAIN.a[1]", Some("MAIN.a")),
+            ("MAIN.a[1, 2]", Some("MAIN.a")),
+            ("MAIN.a[1][2]", Some("MAIN.a")),
+            ("MAIN.st[3].a[1]", Some("MAIN.st[3].a")),
+            ("MAIN.st[3].a", None),
+            ("MAIN.a", None),
+            ("]", None),
+        ] {
+            assert_eq!(array_of_unmarked_string(path, &string), array, "{path}");
+        }
     }
 
     #[test]
@@ -512,7 +567,7 @@ mod tests {
     fn repeated_paths_get_their_own_data() {
         let cache = cache();
         cache
-            .store("known", cache.resolve_entry("DINT", 4).unwrap())
+            .store("known", cache.resolve_entry("DINT", 4, None).unwrap())
             .unwrap();
         let paths = ["a", "known", "b", "a"];
         let (infos, handles) = partition_missing(&cache, &paths).unwrap();
@@ -520,7 +575,15 @@ mod tests {
 
         let fetched = vec![symbol("a", "DINT", 4), symbol("b", "ST_Pair", 8)];
         let new_handles = vec![handle(1), handle(2), handle(3)];
-        apply_resolved(&cache, &infos, &handles, fetched, new_handles).unwrap();
+        apply_resolved(
+            &cache,
+            &infos,
+            &handles,
+            fetched,
+            HashMap::new(),
+            new_handles,
+        )
+        .unwrap();
 
         let entries = collect_entries(&cache, &paths).unwrap();
         let found: Vec<_> = entries
@@ -543,7 +606,7 @@ mod tests {
             .iter()
             .zip(1..)
             .map(|((name, size), number)| {
-                let entry = cache.resolve_entry(name, *size).unwrap();
+                let entry = cache.resolve_entry(name, *size, None).unwrap();
                 Arc::new(RwLock::new(entry.with_handle(handle(number))))
             })
             .collect()
@@ -643,11 +706,13 @@ mod tests {
     #[test]
     fn decode_converts_with_the_types_of_the_cache() {
         let cache = cache();
-        let entry = cache.resolve_entry("ST_Pair", 8).unwrap();
+        let entry = cache.resolve_entry("ST_Pair", 8, None).unwrap();
         let bytes = [1, 0, 0, 0, 2, 0, 0, 0];
-        let pair: (i32, i32) = decode(&cache, &bytes, entry.type_info()).unwrap();
+        let pair: (i32, i32) = decode(&cache, &bytes, entry.type_info(), entry.encoding()).unwrap();
         assert_eq!(pair, (1, 2));
-        assert!(decode::<(i32, i32)>(&cache, &bytes[..4], entry.type_info()).is_err());
+        assert!(
+            decode::<(i32, i32)>(&cache, &bytes[..4], entry.type_info(), entry.encoding()).is_err()
+        );
     }
 
     #[test]

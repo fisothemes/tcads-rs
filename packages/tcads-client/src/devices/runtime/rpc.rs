@@ -1,8 +1,8 @@
 use super::symbol_cache::SymbolCache;
 use indexmap::IndexSet;
-use tcads_core::{AdsMethodInfo, AdsTypeCategory, AdsTypeInfo};
+use tcads_core::{AdsMethodInfo, AdsStringEncoding, AdsTypeCategory, AdsTypeInfo};
 use tcads_serde::TypeProvider;
-use tcads_serde::resolvers::ResolvedField;
+use tcads_serde::resolvers::{ResolvedField, marked_encoding};
 
 /// Finds a method by name on an already-resolved type.
 pub fn find_method<'m>(
@@ -119,7 +119,11 @@ pub fn resolve_rpc_parameter_type<'p>(
 pub fn input_fields<'p>(
     method: &'p AdsMethodInfo,
     provider: &'p impl TypeProvider,
+    project: AdsStringEncoding,
 ) -> crate::Result<Vec<ResolvedField<'p>>> {
+    let encoding = |mark, type_info: &AdsTypeInfo| {
+        marked_encoding(mark, type_info, provider).or(Some(project))
+    };
     let mut offset = 0u32;
     method
         .parameters()
@@ -128,7 +132,9 @@ pub fn input_fields<'p>(
         .map(|p| {
             let type_info = resolve_rpc_parameter_type(p.type_name(), provider)?;
             let size = type_info.size();
-            let field = ResolvedField::new(offset, size, type_info).with_name(p.name());
+            let field = ResolvedField::new(offset, size, type_info)
+                .with_name(p.name())
+                .with_encoding(encoding(p.string_encoding(), type_info));
             offset += size;
             Ok(field)
         })
@@ -144,21 +150,33 @@ pub fn input_fields<'p>(
 pub fn output_fields<'p>(
     method: &'p AdsMethodInfo,
     provider: &'p impl TypeProvider,
+    project: AdsStringEncoding,
 ) -> crate::Result<Vec<ResolvedField<'p>>> {
+    let encoding = |mark, type_info: &AdsTypeInfo| {
+        marked_encoding(mark, type_info, provider).or(Some(project))
+    };
     let mut offset = 0u32;
     let mut fields = Vec::new();
 
     if let Some(ret) = method.return_type() {
         let type_info = resolve_rpc_parameter_type(ret.name(), provider)?;
         let size = type_info.size();
-        fields.push(ResolvedField::new(offset, size, type_info).with_name("<return>"));
+        fields.push(
+            ResolvedField::new(offset, size, type_info)
+                .with_name("<return>")
+                .with_encoding(encoding(method.string_encoding(), type_info)),
+        );
         offset += size;
     }
 
     for p in method.parameters().iter().filter(|p| p.flags().is_output()) {
         let type_info = resolve_rpc_parameter_type(p.type_name(), provider)?;
         let size = type_info.size();
-        fields.push(ResolvedField::new(offset, size, type_info).with_name(p.name()));
+        fields.push(
+            ResolvedField::new(offset, size, type_info)
+                .with_name(p.name())
+                .with_encoding(encoding(p.string_encoding(), type_info)),
+        );
         offset += size;
     }
 
@@ -271,7 +289,12 @@ mod tests {
     fn inputs_are_packed_in_order() {
         let (block, cache) = (block(), all_types());
         let types = cache.types().unwrap();
-        let fields = input_fields(find_method(&block, "Run").unwrap(), &*types).unwrap();
+        let fields = input_fields(
+            find_method(&block, "Run").unwrap(),
+            &*types,
+            AdsStringEncoding::default(),
+        )
+        .unwrap();
         assert_eq!(
             layout(&fields),
             [("nIn", 0, 4, "DINT"), ("nBoth", 4, 4, "DINT")]
@@ -282,7 +305,12 @@ mod tests {
     fn outputs_start_with_the_return_value() {
         let (block, cache) = (block(), all_types());
         let types = cache.types().unwrap();
-        let fields = output_fields(find_method(&block, "Run").unwrap(), &*types).unwrap();
+        let fields = output_fields(
+            find_method(&block, "Run").unwrap(),
+            &*types,
+            AdsStringEncoding::default(),
+        )
+        .unwrap();
         assert_eq!(
             layout(&fields),
             [
@@ -298,8 +326,16 @@ mod tests {
         let (block, cache) = (block(), SymbolCache::new(8));
         let types = cache.types().unwrap();
         let reset = find_method(&block, "Reset").unwrap();
-        assert!(input_fields(reset, &*types).unwrap().is_empty());
-        assert!(output_fields(reset, &*types).unwrap().is_empty());
+        assert!(
+            input_fields(reset, &*types, AdsStringEncoding::default())
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            output_fields(reset, &*types, AdsStringEncoding::default())
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
@@ -307,7 +343,7 @@ mod tests {
         let (block, cache) = (block(), SymbolCache::new(8));
         let types = cache.types().unwrap();
         assert!(matches!(
-            input_fields(find_method(&block, "Run").unwrap(), &*types),
+            input_fields(find_method(&block, "Run").unwrap(), &*types, AdsStringEncoding::default()),
             Err(Error::Serde(tcads_serde::Error::TypeNotFound(name))) if name == "DINT"
         ));
     }
