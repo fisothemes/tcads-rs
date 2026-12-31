@@ -18,6 +18,12 @@ changes.
 - `AdsMethodParamFlags::ATTRIBUTES` is now `0x40`, as in TwinCAT. Before, the attributes of method parameters
   were never read.
 
+**`tcads-client`**
+
+- Missing registry keys, registry values and programs have their own errors: `RegistryKeyNotFound`,
+  `RegistryValueNotFound` and `ProgramNotFound`. Before, they were `ErrInternal` or `ErrNoRtime`, with
+  texts such as "No real time".
+
 ### New
 
 - A `STRING` that is marked as UTF-8 in the PLC code, with `{attribute 'TcEncoding' := 'UTF-8'}`, is read and
@@ -26,6 +32,9 @@ changes.
   gives the new `Error::InvalidUtf8`.
 - `tcads-core` has `AdsStringEncoding`, and `string_encoding` for symbols, fields, methods and parameters.
 - `tcads-serde` has `from_bytes_with` and `to_bytes_with`, where you choose the encoding.
+- `rpc` can call methods with pointers. With the attribute `TcRpcLengthIs`, you pass or get a list, such as
+  `(3u32, vec![1, 2, 30])`. Without it, the PLC takes one value. If the PLC wants an address instead of
+  values, you get the new `Error::AddressExpected`, and nothing is sent.
 
 ### Fixes
 
