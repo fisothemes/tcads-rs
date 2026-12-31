@@ -13,6 +13,20 @@ changes.
   the new `Error::MissingField`. Before, the missing fields of a struct were overwritten with zeros without
   an error. A union still needs only one field.
 
+**`tcads-core`**
+
+- `AdsMethodParamFlags::ATTRIBUTES` is now `0x40`, as in TwinCAT. Before, the attributes of method parameters
+  were never read.
+
+### New
+
+- A `STRING` that is marked as UTF-8 in the PLC code, with `{attribute 'TcEncoding' := 'UTF-8'}`, is read and
+  written as UTF-8. Before, characters such as `ü` were wrong, without an error. This also works for struct
+  fields, arrays and methods, and if the whole PLC project is set to UTF-8. Text that is not valid UTF-8
+  gives the new `Error::InvalidUtf8`.
+- `tcads-core` has `AdsStringEncoding`, and `string_encoding` for symbols, fields, methods and parameters.
+- `tcads-serde` has `from_bytes_with` and `to_bytes_with`, where you choose the encoding.
+
 ### Fixes
 
 - `LTIME` can be read and written on 32-bit PLCs.
