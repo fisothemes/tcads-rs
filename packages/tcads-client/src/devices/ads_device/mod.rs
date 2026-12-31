@@ -9,7 +9,7 @@ use tcads_core::{AMS_FRAME_MAX_LEN, AdsHeader};
 const MAX_DATA_LEN: usize = AMS_FRAME_MAX_LEN - AdsHeader::LENGTH - 16;
 
 /// Checks that `len` bytes of data fit in one message.
-fn check_data_len(len: usize) -> crate::Result<()> {
+pub(in crate::devices) fn check_data_len(len: usize) -> crate::Result<()> {
     if len > MAX_DATA_LEN {
         return Err(crate::Error::TooLarge {
             size: len as u64,

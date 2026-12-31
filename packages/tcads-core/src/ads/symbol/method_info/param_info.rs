@@ -103,7 +103,7 @@ impl AdsMethodParamInfo {
     }
     /// If this parameter is a generic pointer (e.g. `PVOID`) or a dynamic array,
     /// this returns the `0`-based index of the *other* parameter in the method signature
-    /// that defines the byte length to be marshalled over ADS.
+    /// that defines how many elements are sent over ADS. For a `PVOID`, an element is one byte.
     ///
     /// Returns `None` if this parameter has a static length.
     pub fn dynamic_length_param_index(&self) -> Option<usize> {

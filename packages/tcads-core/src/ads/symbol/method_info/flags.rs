@@ -131,7 +131,7 @@ bitflags! {
         const IN = 0x00000001;
         const OUT = 0x00000002;
         const BY_REF = 0x00000004;
-        /// The PLC gets a pointer to the output.
+        /// The method sets this pointer, and the caller gets what it points to.
         const RPC_OUT_PTR = 0x00000008;
         /// The number of array dimensions.
         const RPC_ARRAY_DIM_MASK = 0x00000030;

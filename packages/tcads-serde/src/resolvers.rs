@@ -1,6 +1,8 @@
 use crate::TypeProvider;
 use std::collections::HashSet;
-use tcads_core::{AdsFieldInfo, AdsStringEncoding, AdsTypeCategory, AdsTypeId, AdsTypeInfo};
+use tcads_core::{
+    AdsArrayInfo, AdsFieldInfo, AdsStringEncoding, AdsTypeCategory, AdsTypeId, AdsTypeInfo,
+};
 
 // The maximum allowed depth when recursively unwrapping `ALIAS` types.
 /// Prevents cyclic alias declarations in the PLC from causing an infinite loop.
@@ -272,6 +274,7 @@ pub struct ResolvedField<'a> {
     type_info: &'a AdsTypeInfo,
     name: &'a str,
     encoding: Option<AdsStringEncoding>,
+    dimensions: Option<&'a [AdsArrayInfo]>,
 }
 
 impl<'a> ResolvedField<'a> {
@@ -284,6 +287,7 @@ impl<'a> ResolvedField<'a> {
             type_info,
             name: "",
             encoding: None,
+            dimensions: None,
         }
     }
 
@@ -301,6 +305,18 @@ impl<'a> ResolvedField<'a> {
     /// it is the same as for the struct that the field is in.
     pub fn with_encoding(self, encoding: Option<AdsStringEncoding>) -> Self {
         Self { encoding, ..self }
+    }
+
+    /// Turns the field into an array of its type. The size of the field has to be the size of the
+    /// whole array.
+    ///
+    /// This is for method parameters that are pointers. Their number of elements is only known when
+    /// the method is called, so the PLC has no array type for them.
+    pub fn with_dimensions(self, dimensions: &'a [AdsArrayInfo]) -> Self {
+        Self {
+            dimensions: Some(dimensions),
+            ..self
+        }
     }
 
     /// Returns the byte offset of this field within the struct.
@@ -327,6 +343,11 @@ impl<'a> ResolvedField<'a> {
     /// Returns the encoding of the field, see [`with_encoding`](Self::with_encoding).
     pub fn encoding(&self) -> Option<AdsStringEncoding> {
         self.encoding
+    }
+
+    /// Returns the dimensions, see [`with_dimensions`](Self::with_dimensions).
+    pub fn dimensions(&self) -> Option<&'a [AdsArrayInfo]> {
+        self.dimensions
     }
 
     /// Returns the field name.
@@ -391,6 +412,7 @@ pub fn resolve_fields<'a>(
                 type_info,
                 name: field.name(),
                 encoding: marked_encoding(field.string_encoding(), type_info, provider),
+                dimensions: None,
             })
         })
         .collect()
@@ -424,5 +446,6 @@ fn resolve_bit_field<'a>(
         type_info,
         name: field.name(),
         encoding: None,
+        dimensions: None,
     })
 }

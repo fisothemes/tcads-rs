@@ -1,8 +1,12 @@
 use super::symbol_cache::SymbolCache;
+use crate::devices::ads_device::check_data_len;
 use indexmap::IndexSet;
-use tcads_core::{AdsMethodInfo, AdsStringEncoding, AdsTypeCategory, AdsTypeInfo};
+use tcads_core::{
+    AdsArrayInfo, AdsMethodInfo, AdsMethodParamInfo, AdsStringEncoding, AdsTypeCategory,
+    AdsTypeInfo,
+};
 use tcads_serde::TypeProvider;
-use tcads_serde::resolvers::{ResolvedField, marked_encoding};
+use tcads_serde::resolvers::{ResolvedField, marked_encoding, resolve_alias};
 
 /// Finds a method by name on an already-resolved type.
 pub fn find_method<'m>(
@@ -111,34 +115,181 @@ pub fn resolve_rpc_parameter_type<'p>(
     )?)
 }
 
+/// The type a pointer points to. A `PVOID` and a `PCCH` point to bytes.
+fn pointer_target(type_name: &str) -> Option<&str> {
+    match type_name {
+        "PVOID" | "PCCH" => Some("BYTE"),
+        _ => type_name.strip_prefix("POINTER TO "),
+    }
+}
+
+/// The types that pointer parameters point to, if they are not cached yet.
+///
+/// The PLC does not take an address for a pointer parameter, but the values it points to.
+pub fn missing_pointer_targets(
+    cache: &SymbolCache,
+    method: &AdsMethodInfo,
+) -> crate::Result<IndexSet<String>> {
+    let types = cache.types()?;
+    let ptr_size = types.get_platform_ptr_size();
+    let mut missing = IndexSet::new();
+
+    for parameter in method
+        .parameters()
+        .iter()
+        .filter(|p| p.flags().is_reference())
+    {
+        let Some(info) = types.get_type_info(parameter.type_name()) else {
+            continue;
+        };
+        // An alias can stand for a pointer. If a part of the chain is missing, it is fetched first.
+        if let Ok(info) = resolve_alias(info, &*types, ptr_size)
+            && let Some(target) = pointer_target(info.name())
+            && types.get_type_info(target).is_none()
+        {
+            missing.insert(target.to_string());
+        }
+    }
+
+    Ok(missing)
+}
+
+/// Resolves what the PLC takes or returns for a parameter: its type, or for a pointer the type it
+/// points to.
+fn parameter_type<'p>(
+    parameter: &AdsMethodParamInfo,
+    provider: &'p impl TypeProvider,
+) -> crate::Result<&'p AdsTypeInfo> {
+    let info = resolve_rpc_parameter_type(parameter.type_name(), provider)?;
+    match pointer_target(info.name()) {
+        Some(target) if parameter.flags().is_reference() => {
+            resolve_rpc_parameter_type(target, provider)
+        }
+        _ => Ok(info),
+    }
+}
+
+/// How many elements each parameter of a method has, for the ones that are a list. A list is a pointer
+/// with the attribute `TcRpcLengthIs`.
+pub type ListLengths = Vec<Option<[AdsArrayInfo; 1]>>;
+
+/// Finds out how long the lists of a method call are, from the values of their length parameters.
+pub fn list_lengths(
+    method: &AdsMethodInfo,
+    inputs: impl serde::Serialize,
+    provider: &impl TypeProvider,
+) -> crate::Result<ListLengths> {
+    let parameters = method.parameters();
+    let mut lengths = vec![None; parameters.len()];
+
+    // The index of each list, and of the parameter with its length.
+    let lists: Vec<(usize, usize)> = parameters
+        .iter()
+        .enumerate()
+        .filter_map(|(i, parameter)| Some((i, parameter.dynamic_length_param_index()?)))
+        .collect();
+    if lists.is_empty() {
+        return Ok(lengths);
+    }
+
+    let is_input = |index: &usize| parameters.get(*index).is_some_and(|p| p.flags().is_input());
+    if let Some((list, _)) = lists.iter().find(|(_, length)| !is_input(length)) {
+        return Err(tcads_serde::Error::Custom(format!(
+            "the length of '{}' is not an input of the method",
+            parameters[*list].name()
+        ))
+        .into());
+    }
+
+    for &(list, _) in &lists {
+        let parameter = &parameters[list];
+        let info = resolve_rpc_parameter_type(parameter.type_name(), provider)?;
+        if !parameter.flags().is_reference() && pointer_target(info.name()).is_some() {
+            return Err(crate::Error::AddressExpected {
+                parameter: parameter.name().into(),
+                type_name: parameter.type_name().into(),
+            });
+        }
+    }
+
+    // The positions among the inputs only.
+    let indices: Vec<usize> = lists
+        .iter()
+        .map(|&(_, length)| (0..length).filter(is_input).count())
+        .collect();
+    let fields = input_fields(method, provider, AdsStringEncoding::default(), &lengths)?;
+    let numbers = tcads_serde::rpc_numbers(inputs, &fields, &indices, provider)?;
+
+    for ((list, _), count) in lists.into_iter().zip(numbers) {
+        lengths[list] = Some([AdsArrayInfo::new(0, count)]);
+    }
+    Ok(lengths)
+}
+
+/// Puts the fields of a method call one after another.
+struct Layout<'p, P: TypeProvider> {
+    provider: &'p P,
+    /// The encoding of every `STRING` without a mark.
+    project: AdsStringEncoding,
+    size: u32,
+    fields: Vec<ResolvedField<'p>>,
+}
+
+impl<'p, P: TypeProvider> Layout<'p, P> {
+    fn new(provider: &'p P, project: AdsStringEncoding) -> Self {
+        Self {
+            provider,
+            project,
+            size: 0,
+            fields: Vec::new(),
+        }
+    }
+
+    fn push(
+        &mut self,
+        name: &'p str,
+        type_info: &'p AdsTypeInfo,
+        mark: Option<AdsStringEncoding>,
+        length: Option<&'p [AdsArrayInfo; 1]>,
+    ) -> crate::Result<()> {
+        let count = length.map_or(1, |[dimension]| dimension.element_count());
+        let size = u64::from(type_info.size()) * u64::from(count);
+        let end = u64::from(self.size) + size;
+        check_data_len(usize::try_from(end).unwrap_or(usize::MAX))?;
+        let end = end as u32; // Fits, because it is not larger than a message.
+
+        let encoding = marked_encoding(mark, type_info, self.provider).or(Some(self.project));
+        let field = ResolvedField::new(self.size, end - self.size, type_info)
+            .with_name(name)
+            .with_encoding(encoding);
+        self.fields.push(match length {
+            Some(dimensions) => field.with_dimensions(dimensions),
+            None => field,
+        });
+        self.size = end;
+        Ok(())
+    }
+}
+
 /// Resolved input fields: one per `VAR_INPUT` or `VAR_IN_OUT` parameter, in declared
 /// order, tightly packed.
 ///
 /// Every parameter's type must already be resolved in `provider`
-/// (see [`missing_method_types`]/[`missing_nested_types`]).
+/// (see [`missing_method_types`]/[`missing_nested_types`]/[`missing_pointer_targets`]).
 pub fn input_fields<'p>(
     method: &'p AdsMethodInfo,
     provider: &'p impl TypeProvider,
     project: AdsStringEncoding,
+    lengths: &'p ListLengths,
 ) -> crate::Result<Vec<ResolvedField<'p>>> {
-    let encoding = |mark, type_info: &AdsTypeInfo| {
-        marked_encoding(mark, type_info, provider).or(Some(project))
-    };
-    let mut offset = 0u32;
-    method
-        .parameters()
-        .iter()
-        .filter(|p| p.flags().is_input())
-        .map(|p| {
-            let type_info = resolve_rpc_parameter_type(p.type_name(), provider)?;
-            let size = type_info.size();
-            let field = ResolvedField::new(offset, size, type_info)
-                .with_name(p.name())
-                .with_encoding(encoding(p.string_encoding(), type_info));
-            offset += size;
-            Ok(field)
-        })
-        .collect()
+    let mut layout = Layout::new(provider, project);
+    for (p, length) in method.parameters().iter().zip(lengths) {
+        if p.flags().is_input() {
+            let type_info = parameter_type(p, provider)?;
+            layout.push(p.name(), type_info, p.string_encoding(), length.as_ref())?;
+        }
+    }
+    Ok(layout.fields)
 }
 
 /// Resolved output fields: the return value first (if the method has one),
@@ -146,49 +297,33 @@ pub fn input_fields<'p>(
 /// packed.
 ///
 /// Every parameter's type must already be resolved in `provider`
-/// (see [`missing_method_types`]/[`missing_nested_types`]).
+/// (see [`missing_method_types`]/[`missing_nested_types`]/[`missing_pointer_targets`]).
 pub fn output_fields<'p>(
     method: &'p AdsMethodInfo,
     provider: &'p impl TypeProvider,
     project: AdsStringEncoding,
+    lengths: &'p ListLengths,
 ) -> crate::Result<Vec<ResolvedField<'p>>> {
-    let encoding = |mark, type_info: &AdsTypeInfo| {
-        marked_encoding(mark, type_info, provider).or(Some(project))
-    };
-    let mut offset = 0u32;
-    let mut fields = Vec::new();
-
+    let mut layout = Layout::new(provider, project);
     if let Some(ret) = method.return_type() {
         let type_info = resolve_rpc_parameter_type(ret.name(), provider)?;
-        let size = type_info.size();
-        fields.push(
-            ResolvedField::new(offset, size, type_info)
-                .with_name("<return>")
-                .with_encoding(encoding(method.string_encoding(), type_info)),
-        );
-        offset += size;
+        layout.push("<return>", type_info, method.string_encoding(), None)?;
     }
-
-    for p in method.parameters().iter().filter(|p| p.flags().is_output()) {
-        let type_info = resolve_rpc_parameter_type(p.type_name(), provider)?;
-        let size = type_info.size();
-        fields.push(
-            ResolvedField::new(offset, size, type_info)
-                .with_name(p.name())
-                .with_encoding(encoding(p.string_encoding(), type_info)),
-        );
-        offset += size;
+    for (p, length) in method.parameters().iter().zip(lengths) {
+        if p.flags().is_output() {
+            let type_info = parameter_type(p, provider)?;
+            layout.push(p.name(), type_info, p.string_encoding(), length.as_ref())?;
+        }
     }
-
-    Ok(fields)
+    Ok(layout.fields)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_types::{alias, dint, method, structure, with_methods};
+    use super::super::test_types::{alias, dint, method, number, structure, with_methods};
     use super::*;
     use crate::Error;
-    use tcads_core::{AdsMethodFlags, AdsMethodParamFlags};
+    use tcads_core::{AdsMethodFlags, AdsMethodParamFlags, AdsTypeId, Guid};
 
     const NONE: AdsMethodFlags = AdsMethodFlags::empty();
     const IN: AdsMethodParamFlags = AdsMethodParamFlags::IN;
@@ -289,10 +424,12 @@ mod tests {
     fn inputs_are_packed_in_order() {
         let (block, cache) = (block(), all_types());
         let types = cache.types().unwrap();
+        let lengths = vec![None; 3];
         let fields = input_fields(
             find_method(&block, "Run").unwrap(),
             &*types,
             AdsStringEncoding::default(),
+            &lengths,
         )
         .unwrap();
         assert_eq!(
@@ -305,10 +442,12 @@ mod tests {
     fn outputs_start_with_the_return_value() {
         let (block, cache) = (block(), all_types());
         let types = cache.types().unwrap();
+        let lengths = vec![None; 3];
         let fields = output_fields(
             find_method(&block, "Run").unwrap(),
             &*types,
             AdsStringEncoding::default(),
+            &lengths,
         )
         .unwrap();
         assert_eq!(
@@ -327,12 +466,12 @@ mod tests {
         let types = cache.types().unwrap();
         let reset = find_method(&block, "Reset").unwrap();
         assert!(
-            input_fields(reset, &*types, AdsStringEncoding::default())
+            input_fields(reset, &*types, AdsStringEncoding::default(), &vec![])
                 .unwrap()
                 .is_empty()
         );
         assert!(
-            output_fields(reset, &*types, AdsStringEncoding::default())
+            output_fields(reset, &*types, AdsStringEncoding::default(), &vec![])
                 .unwrap()
                 .is_empty()
         );
@@ -343,8 +482,139 @@ mod tests {
         let (block, cache) = (block(), SymbolCache::new(8));
         let types = cache.types().unwrap();
         assert!(matches!(
-            input_fields(find_method(&block, "Run").unwrap(), &*types, AdsStringEncoding::default()),
+            input_fields(find_method(&block, "Run").unwrap(), &*types, AdsStringEncoding::default(), &vec![None; 3]),
             Err(Error::Serde(tcads_serde::Error::TypeNotFound(name))) if name == "DINT"
         ));
+    }
+
+    /// A parameter of type `UDINT`, or a pointer to `DINT` with its length in the parameter before.
+    fn parameter(name: &str, type_name: &str, flags: AdsMethodParamFlags) -> AdsMethodParamInfo {
+        let length = if name == "pList" { 1 } else { 0 };
+        let (id, guid) = (AdsTypeId::UInt32, Guid::default());
+        AdsMethodParamInfo::new(4, 4, id, flags, guid, length, name, type_name)
+    }
+
+    fn list_method(pointer: AdsMethodParamFlags) -> AdsMethodInfo {
+        AdsMethodInfo::new(0, NONE, "List").with_parameters([
+            parameter("nCount", "UDINT", IN),
+            parameter(
+                "pList",
+                "POINTER TO DINT",
+                pointer | AdsMethodParamFlags::BY_REF,
+            ),
+            parameter("nLast", "UDINT", IN),
+        ])
+    }
+
+    fn list_types() -> SymbolCache {
+        let cache = SymbolCache::new(8);
+        let udint = number("UDINT", AdsTypeId::UInt32, 4);
+        let pointer = number("POINTER TO DINT", AdsTypeId::BigType, 8);
+        cache.insert_types([udint, pointer]).unwrap();
+        cache
+    }
+
+    /// The bytes of a call, or the error, as the runtime does it.
+    fn call(method: &AdsMethodInfo, inputs: impl serde::Serialize) -> crate::Result<Vec<u8>> {
+        let cache = list_types();
+        cache.insert_types([dint()]).unwrap();
+        let types = cache.types().unwrap();
+        let lengths = list_lengths(method, &inputs, &*types)?;
+        let fields = input_fields(method, &*types, AdsStringEncoding::default(), &lengths)?;
+        let mut bytes = vec![0; fields.iter().map(|f| f.size() as usize).sum()];
+        tcads_serde::to_rpc_fields(inputs, &mut bytes, fields.into(), &*types)?;
+        Ok(bytes)
+    }
+
+    #[test]
+    fn a_pointer_needs_the_type_it_points_to() {
+        let (cache, method) = (list_types(), list_method(IN));
+        let missing = missing_pointer_targets(&cache, &method).unwrap();
+        assert_eq!(missing.iter().collect::<Vec<_>>(), ["DINT"]);
+
+        cache.insert_types([dint()]).unwrap();
+        assert!(missing_pointer_targets(&cache, &method).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_list_is_sent_after_its_length() {
+        let bytes = call(&list_method(IN), (2u32, vec![5, 7], 9u32)).unwrap();
+        assert_eq!(bytes, [2, 0, 0, 0, 5, 0, 0, 0, 7, 0, 0, 0, 9, 0, 0, 0]);
+
+        let bytes = call(&list_method(IN), (0u8, Vec::<i32>::new(), 9u32)).unwrap();
+        assert_eq!(bytes, [0, 0, 0, 0, 9, 0, 0, 0]);
+    }
+
+    #[test]
+    fn a_list_must_have_the_length_it_says() {
+        use tcads_serde::Error::{LossyConversion, ShapeMismatch};
+        let method = list_method(IN);
+        for list in [vec![], vec![1], vec![1, 2, 3]] {
+            assert!(matches!(
+                call(&method, (2u32, list, 9u32)),
+                Err(Error::Serde(ShapeMismatch { .. }))
+            ));
+        }
+        assert!(matches!(
+            call(&method, (-1, vec![1], 9u32)),
+            Err(Error::Serde(LossyConversion { .. }))
+        ));
+        // Nothing is allocated for it.
+        assert!(matches!(
+            call(&method, (u32::MAX, vec![1], 9u32)),
+            Err(Error::TooLarge { .. })
+        ));
+    }
+
+    #[test]
+    fn a_list_can_be_an_output() {
+        let cache = list_types();
+        cache.insert_types([dint()]).unwrap();
+        let types = cache.types().unwrap();
+        let method = list_method(OUT);
+        let lengths = list_lengths(&method, (3u32, 9u32), &*types).unwrap();
+        let encoding = AdsStringEncoding::default();
+        let inputs = input_fields(&method, &*types, encoding, &lengths).unwrap();
+        assert_eq!(
+            layout(&inputs),
+            [("nCount", 0, 4, "UDINT"), ("nLast", 4, 4, "UDINT")]
+        );
+
+        let outputs = output_fields(&method, &*types, encoding, &lengths).unwrap();
+        assert_eq!(layout(&outputs), [("pList", 0, 12, "DINT")]);
+        let bytes = [1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0];
+        let list: Vec<i32> = tcads_serde::from_rpc_field(&bytes, &outputs[0], &*types).unwrap();
+        assert_eq!(list, [1, 2, 3]);
+    }
+
+    /// The PLC does not set the flag for a pointer to an array, and wants an address.
+    #[test]
+    fn a_list_is_never_sent_as_an_address() {
+        let method = AdsMethodInfo::new(0, NONE, "Rows").with_parameters([
+            parameter("nCount", "UDINT", IN),
+            parameter("pList", "POINTER TO DINT", IN),
+        ]);
+        assert!(matches!(
+            call(&method, (1u32, vec![5])),
+            Err(Error::AddressExpected { parameter, .. }) if &*parameter == "pList"
+        ));
+    }
+
+    /// The PLC then takes one value.
+    #[test]
+    fn a_pointer_without_a_length_is_one_value() {
+        let method = AdsMethodInfo::new(0, NONE, "One").with_parameters([
+            parameter("pOne", "POINTER TO DINT", IN | AdsMethodParamFlags::BY_REF),
+            parameter("nLast", "UDINT", IN),
+        ]);
+        let bytes = call(&method, (5, 9u32)).unwrap();
+        assert_eq!(bytes, [5, 0, 0, 0, 9, 0, 0, 0]);
+    }
+
+    #[test]
+    fn untyped_pointers_point_to_bytes() {
+        assert_eq!(pointer_target("PVOID"), Some("BYTE"));
+        assert_eq!(pointer_target("POINTER TO ST_Pair"), Some("ST_Pair"));
+        assert_eq!(pointer_target("DINT"), None);
     }
 }

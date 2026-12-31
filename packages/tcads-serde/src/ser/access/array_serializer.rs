@@ -42,7 +42,7 @@ impl<'ser, P: TypeProvider> AdsArraySerializer<'ser, P> {
         Self::with_element_type(dims, element_type_info, output, provider, len_hint)
     }
 
-    fn with_element_type(
+    pub(crate) fn with_element_type(
         dims: &'ser [AdsArrayInfo],
         element_type_info: &'ser AdsTypeInfo,
         output: &'ser mut [u8],
@@ -152,7 +152,7 @@ impl<'ser, P: TypeProvider> AdsArraySerializer<'ser, P> {
 
     fn not_a_seq() -> crate::Error {
         crate::Error::TypeMismatch {
-            expected: "sequence (nested array dimension)".into(),
+            expected: "a sequence, for an array".into(),
         }
     }
 }

@@ -557,7 +557,8 @@ impl AdsRuntime {
         )?;
 
         let guard = NotificationGuard::new(notif_handle, self.target, self.device.clone());
-        let rx = ValueReceiver::new(rx, guard, cache, Arc::from(path), type_info, encoding);
+        let rx = ValueReceiver::new(rx, guard, cache, Arc::from(path), type_info)
+            .with_encoding(encoding);
         Ok((rx, notif_handle))
     }
 
@@ -766,6 +767,53 @@ impl AdsRuntime {
     /// > You send their initial value in the `inputs` argument, and receive their updated
     /// > value back in the `O` return type, located at their respective positions.
     ///
+    /// ## Pointers
+    ///
+    /// The PLC does not take an address for a pointer, but the value it points to. With the attribute
+    /// `TcRpcLengthIs`, it takes a list of values, and another parameter has their number. You pass
+    /// both:
+    ///
+    /// ```rust,no_run
+    /// # use tcads_client::devices::blocking::AdsRuntime;
+    /// # use tcads_core::AmsAddr;
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// # let device = AdsRuntime::connect(AmsAddr::from_local(851), None)?;
+    /// // VAR_INPUT
+    /// //     nCount : UDINT;
+    /// //     {attribute 'TcRpcLengthIs' := 'nCount'}
+    /// //     pData : POINTER TO DINT;
+    /// // END_VAR
+    /// let sum: i32 = device.rpc("MAIN.fbMath", "Sum", (3u32, vec![1, 2, 30]))?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// The number counts values, not bytes. Only for a `PVOID`, a value is one byte. If the pointer is
+    /// an output, you get a list back, such as a `Vec<i32>`.
+    ///
+    /// The length has to be a parameter of its own, before the pointer. Other parameters can be in
+    /// between, and several pointers can have the same length. TwinCAT ignores the attribute for a
+    /// member such as `stParam.nLen`, an array element, a parameter after the pointer, or a wrong name.
+    /// It does not warn you, and the method then takes one value.
+    ///
+    /// A pointer in `VAR_OUTPUT` has to be set by the method, for example with `ADR`. Otherwise you get
+    /// whatever is in memory there.
+    ///
+    /// For more than one dimension, the array type needs a name. Then you pass a list of arrays, such as
+    /// `(2u32, [[1, 2, 3], [4, 5, 6]])`:
+    ///
+    /// ```text
+    /// TYPE T_Row : ARRAY[0..2] OF DINT;
+    /// END_TYPE
+    ///
+    /// {attribute 'TcRpcLengthIs' := 'nRows'}
+    /// pRows : POINTER TO T_Row;
+    /// ```
+    ///
+    /// A `POINTER TO ARRAY[0..2] OF DINT` does not work. The PLC wants an address for it, so with a
+    /// length it fails with [`AddressExpected`](crate::Error::AddressExpected). The values of a
+    /// `POINTER TO POINTER` are addresses in the PLC as well.
+    ///
     /// # Type Inference
     ///
     /// The input type is inferred from the value you pass. Only the return type `O` needs
@@ -841,6 +889,7 @@ impl AdsRuntime {
         let method = rpc::find_method(&type_info, method_name)?;
 
         let mut frontier = rpc::missing_method_types(&cache, method)?;
+        frontier.extend(rpc::missing_pointer_targets(&cache, method)?);
         for _ in 0..=multi::MAX_FETCH_LEVELS {
             if frontier.is_empty() {
                 break;
@@ -855,24 +904,18 @@ impl AdsRuntime {
                 &cache,
                 frontier.iter().map(String::as_str),
             )?);
+            next.extend(rpc::missing_pointer_targets(&cache, method)?);
             frontier = next;
         }
 
         let types_guard = cache.types()?;
-        let in_fields = rpc::input_fields(method, &*types_guard, cache.encoding())?;
-        let out_fields = rpc::output_fields(method, &*types_guard, cache.encoding())?;
+        let lengths = rpc::list_lengths(method, &inputs, &*types_guard)?;
+        let in_fields = rpc::input_fields(method, &*types_guard, cache.encoding(), &lengths)?;
+        let out_fields = rpc::output_fields(method, &*types_guard, cache.encoding(), &lengths)?;
 
         let input_bytes: Vec<u8> = if in_fields.len() == 1 {
-            let field = &in_fields[0];
-            let mut buf = vec![0u8; field.size() as usize];
-            let encoding = field.encoding().unwrap_or_default();
-            tcads_serde::to_bytes_with(
-                inputs,
-                &mut buf,
-                field.type_info(),
-                &*types_guard,
-                encoding,
-            )?;
+            let mut buf = vec![0u8; in_fields[0].size() as usize];
+            tcads_serde::to_rpc_field(inputs, &mut buf, &in_fields[0], &*types_guard)?;
             buf
         } else {
             let total: u32 = in_fields.iter().map(|f| f.size()).sum();
@@ -906,12 +949,10 @@ impl AdsRuntime {
             .map_err(|err| self.map_stale(err, &cache, fb_path))?;
 
         if out_fields.len() == 1 {
-            let field = &out_fields[0];
-            Ok(tcads_serde::from_bytes_with(
+            Ok(tcads_serde::from_rpc_field(
                 &response,
-                field.type_info(),
+                &out_fields[0],
                 &*types_guard,
-                field.encoding().unwrap_or_default(),
             )?)
         } else {
             Ok(tcads_serde::from_rpc_fields(
@@ -1452,7 +1493,6 @@ where
         cache: Arc<SymbolCache>,
         path: Arc<str>,
         type_info: Arc<AdsTypeInfo>,
-        encoding: AdsStringEncoding,
     ) -> Self {
         Self {
             rx,
@@ -1460,9 +1500,14 @@ where
             cache,
             path,
             type_info,
-            encoding,
+            encoding: AdsStringEncoding::default(),
             _value: PhantomData,
         }
+    }
+
+    /// Sets the encoding of every `STRING` that has no mark of its own.
+    pub fn with_encoding(self, encoding: AdsStringEncoding) -> Self {
+        Self { encoding, ..self }
     }
 
     /// Returns the notification handle for this subscription.

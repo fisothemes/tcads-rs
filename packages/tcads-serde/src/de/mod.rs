@@ -6,6 +6,7 @@ pub use deserializer::{AdsDeserializer, AdsRpcDeserializer};
 use crate::TypeProvider;
 use crate::resolvers::ResolvedField;
 use serde::de::DeserializeOwned;
+use std::marker::PhantomData;
 use std::rc::Rc;
 use tcads_core::{AdsStringEncoding, AdsTypeInfo};
 
@@ -38,6 +39,22 @@ where
 {
     let deserializer = AdsDeserializer::new(data, type_info, provider).with_encoding(encoding);
     T::deserialize(deserializer)
+}
+
+/// Deserializes the only output of a method. It is not wrapped in a tuple, unlike in
+/// [`from_rpc_fields`].
+pub fn from_rpc_field<'de, T, P>(
+    data: &'de [u8],
+    field: &ResolvedField<'de>,
+    provider: &'de P,
+) -> crate::Result<T>
+where
+    T: DeserializeOwned,
+    P: TypeProvider,
+{
+    let input = access::field_input(field, data)?;
+    let encoding = AdsStringEncoding::default();
+    access::deserialize_field(PhantomData, field, input, provider, encoding)
 }
 
 /// Deserializes a byte buffer into a plain tuple (or `()`), positionally,

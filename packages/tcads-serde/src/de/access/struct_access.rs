@@ -1,5 +1,4 @@
 use crate::TypeProvider;
-use crate::de::AdsDeserializer;
 use crate::resolvers::ResolvedField;
 use serde::de::{DeserializeSeed, SeqAccess};
 use std::rc::Rc;
@@ -16,7 +15,7 @@ use tcads_core::AdsStringEncoding;
 /// Held as `Rc<[ResolvedField]>` rather than a borrowed slice: when reused
 /// across array elements, the fields are owned by [`AdsArrayAccess`](super::array_access::AdsArrayAccess),
 /// which doesn't live as long as the input buffer's own lifetime, an `Rc` clone (a refcount bump)
-/// sidesteps that without needing an extra lifetime parameter threaded through [`AdsDeserializer`].
+/// sidesteps that without needing an extra lifetime parameter threaded through [`AdsDeserializer`](crate::de::AdsDeserializer).
 pub struct AdsStructAccess<'de, P: TypeProvider> {
     fields: Rc<[ResolvedField<'de>]>,
     index: usize,
@@ -57,11 +56,7 @@ impl<'de, P: TypeProvider> SeqAccess<'de> for AdsStructAccess<'de, P> {
 
         let field_bytes = super::field_input(&field, self.input)?;
 
-        seed.deserialize(
-            AdsDeserializer::new(field_bytes, field.type_info(), self.provider)
-                .with_encoding(field.encoding().unwrap_or(self.encoding)),
-        )
-        .map(Some)
+        super::deserialize_field(seed, &field, field_bytes, self.provider, self.encoding).map(Some)
     }
 
     fn size_hint(&self) -> Option<usize> {

@@ -40,7 +40,7 @@ impl<'de, P: TypeProvider> AdsArrayAccess<'de, P> {
         Self::with_element_type(dims, element_type_info, input, provider)
     }
 
-    fn with_element_type(
+    pub(crate) fn with_element_type(
         dims: &'de [AdsArrayInfo],
         element_type_info: &'de AdsTypeInfo,
         input: &'de [u8],

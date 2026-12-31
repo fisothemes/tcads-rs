@@ -24,9 +24,9 @@ pub mod validators;
 /// Dynamic typing and high-precision numeric enums for parsing unknown PLC memory layouts.
 pub mod value;
 
-pub use de::{from_bytes, from_bytes_with, from_rpc_fields};
+pub use de::{from_bytes, from_bytes_with, from_rpc_field, from_rpc_fields};
 pub use error::{Error, Result};
-pub use ser::{to_bytes, to_bytes_with, to_rpc_fields, to_vec};
+pub use ser::{rpc_numbers, to_bytes, to_bytes_with, to_rpc_field, to_rpc_fields, to_vec};
 pub use serde::{Deserialize, Deserializer, Serialize, Serializer, de::DeserializeOwned};
 pub use tcads_core as core;
 pub use type_cache::AdsTypeCache;

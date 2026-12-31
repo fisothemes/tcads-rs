@@ -1,5 +1,4 @@
 use crate::TypeProvider;
-use crate::de::AdsDeserializer;
 use crate::resolvers::ResolvedField;
 use serde::de::value::StrDeserializer;
 use serde::de::{DeserializeSeed, MapAccess};
@@ -61,10 +60,7 @@ impl<'de, P: TypeProvider> MapAccess<'de> for AdsMapAccess<'de, P> {
 
         let field_bytes = super::field_input(&field, self.input)?;
 
-        seed.deserialize(
-            AdsDeserializer::new(field_bytes, field.type_info(), self.provider)
-                .with_encoding(field.encoding().unwrap_or(self.encoding)),
-        )
+        super::deserialize_field(seed, &field, field_bytes, self.provider, self.encoding)
     }
 
     fn size_hint(&self) -> Option<usize> {

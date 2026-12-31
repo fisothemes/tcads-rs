@@ -1,10 +1,12 @@
 pub mod access;
+mod rpc_numbers;
 pub mod serializer;
 
 pub use serializer::{AdsRpcSerializer, AdsSerializer};
 
 use crate::TypeProvider;
 use crate::resolvers::ResolvedField;
+use rpc_numbers::RpcNumbers;
 use serde::Serialize;
 use std::rc::Rc;
 use tcads_core::{AdsStringEncoding, AdsTypeInfo};
@@ -67,6 +69,45 @@ where
     let mut buf = vec![0u8; type_info.size() as usize];
     to_bytes(value, &mut buf, type_info, provider)?;
     Ok(buf)
+}
+
+/// Serializes the only input of a method. It is not wrapped in a tuple, unlike in [`to_rpc_fields`].
+///
+/// # Note
+///
+/// `buf` must be exactly the size of the field.
+pub fn to_rpc_field<P>(
+    value: impl Serialize,
+    buf: &mut [u8],
+    field: &ResolvedField<'_>,
+    provider: &P,
+) -> crate::Result<()>
+where
+    P: TypeProvider,
+{
+    access::serialize_field(&value, field, buf, provider, AdsStringEncoding::default())
+}
+
+/// Reads whole numbers out of the inputs of a method, before all of them are serialized.
+///
+/// A pointer parameter has as many elements as another parameter says, so the size of the inputs is
+/// only known with that number. `value` is what [`to_rpc_fields`] takes, or [`to_rpc_field`] if there is
+/// only one field. The result has the numbers of the fields at `indices`, in their order.
+pub fn rpc_numbers<P>(
+    value: impl Serialize,
+    fields: &[ResolvedField<'_>],
+    indices: &[usize],
+    provider: &P,
+) -> crate::Result<Vec<u32>>
+where
+    P: TypeProvider,
+{
+    let mut numbers = RpcNumbers::new(fields, indices, provider);
+    if fields.len() == 1 {
+        numbers.next(&value)?;
+        return numbers.finish();
+    }
+    value.serialize(numbers)
 }
 
 /// Serializes a plain tuple (or `()`) into a byte buffer, positionally,

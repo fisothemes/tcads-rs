@@ -170,10 +170,21 @@ where
             got: len,
         })?;
 
+    let encoding = field.encoding().unwrap_or(encoding);
+    if let Some(dimensions) = field.dimensions() {
+        let array = AdsArraySerializer::with_element_type(
+            dimensions,
+            field.type_info(),
+            field_output,
+            provider,
+            None,
+        )?;
+        return value.serialize(array.with_encoding(encoding));
+    }
+
     let Some(bit) = field.bit() else {
         return value.serialize(
-            AdsSerializer::new(field_output, field.type_info(), provider)
-                .with_encoding(field.encoding().unwrap_or(encoding)),
+            AdsSerializer::new(field_output, field.type_info(), provider).with_encoding(encoding),
         );
     };
 
