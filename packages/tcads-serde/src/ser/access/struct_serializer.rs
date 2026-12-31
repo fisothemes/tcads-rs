@@ -2,6 +2,7 @@ use crate::TypeProvider;
 use crate::resolvers::ResolvedField;
 use serde::ser::{SerializeSeq, SerializeStruct, SerializeTuple, SerializeTupleStruct};
 use std::rc::Rc;
+use tcads_core::AdsStringEncoding;
 
 /// Writes struct fields in declaration order rather than by name.
 ///
@@ -21,9 +22,15 @@ pub struct AdsStructSerializer<'ser, P: TypeProvider> {
     index: usize,
     output: &'ser mut [u8],
     provider: &'ser P,
+    encoding: AdsStringEncoding,
 }
 
 impl<'ser, P: TypeProvider> AdsStructSerializer<'ser, P> {
+    /// Sets the encoding of every `STRING` that has no mark of its own.
+    pub fn with_encoding(self, encoding: AdsStringEncoding) -> Self {
+        Self { encoding, ..self }
+    }
+
     /// Creates a new instance of the [`AdsStructSerializer`] over already-resolved fields.
     pub fn new(
         fields: Rc<[ResolvedField<'ser>]>,
@@ -35,6 +42,7 @@ impl<'ser, P: TypeProvider> AdsStructSerializer<'ser, P> {
             index: 0,
             output,
             provider,
+            encoding: AdsStringEncoding::default(),
         }
     }
 
@@ -49,7 +57,7 @@ impl<'ser, P: TypeProvider> AdsStructSerializer<'ser, P> {
             .ok_or_else(|| crate::Error::Custom("too many fields for this PLC type".into()))?;
         self.index += 1;
 
-        super::serialize_field(value, &field, self.output, self.provider)
+        super::serialize_field(value, &field, self.output, self.provider, self.encoding)
     }
 }
 

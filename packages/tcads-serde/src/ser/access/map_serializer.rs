@@ -3,6 +3,7 @@ use crate::TypeProvider;
 use crate::resolvers::ResolvedField;
 use serde::ser::{Impossible, SerializeMap};
 use std::rc::Rc;
+use tcads_core::AdsStringEncoding;
 
 /// Writes struct fields by name, for dynamically keyed values (`Value`, `HashMap<String, _>`)
 /// where there's no compile-time field order to fall back on.
@@ -17,9 +18,15 @@ pub struct AdsMapSerializer<'ser, P: TypeProvider> {
     /// Which of `fields` were written.
     written: Vec<bool>,
     is_union: bool,
+    encoding: AdsStringEncoding,
 }
 
 impl<'ser, P: TypeProvider> AdsMapSerializer<'ser, P> {
+    /// Sets the encoding of every `STRING` that has no mark of its own.
+    pub fn with_encoding(self, encoding: AdsStringEncoding) -> Self {
+        Self { encoding, ..self }
+    }
+
     pub(crate) fn new(
         type_name: &'ser str,
         fields: Rc<[ResolvedField<'ser>]>,
@@ -34,6 +41,7 @@ impl<'ser, P: TypeProvider> AdsMapSerializer<'ser, P> {
             fields,
             output,
             provider,
+            encoding: AdsStringEncoding::default(),
             pending_field: None,
         }
     }
@@ -89,7 +97,7 @@ impl<'ser, P: TypeProvider> SerializeMap for AdsMapSerializer<'ser, P> {
             .take()
             .expect("serialize_value called before serialize_key");
 
-        super::serialize_field(value, &field, self.output, self.provider)
+        super::serialize_field(value, &field, self.output, self.provider, self.encoding)
     }
 
     fn end(self) -> Result<Self::Ok, Self::Error> {

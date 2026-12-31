@@ -7,7 +7,7 @@ use crate::{Float, Integer, Number, SignedInteger, TypeProvider, UnsignedInteger
 use serde::de::{Deserializer, Visitor};
 use std::borrow::Cow;
 use std::rc::Rc;
-use tcads_core::{AdsTypeCategory, AdsTypeId, AdsTypeInfo};
+use tcads_core::{AdsStringEncoding, AdsTypeCategory, AdsTypeId, AdsTypeInfo};
 
 /// Deserializes a PLC memory layout into a Rust type using the [`AdsTypeInfo`].
 pub struct AdsDeserializer<'de, P: TypeProvider> {
@@ -15,6 +15,7 @@ pub struct AdsDeserializer<'de, P: TypeProvider> {
     type_info: &'de AdsTypeInfo,
     provider: &'de P,
     resolved_fields: Option<Rc<[ResolvedField<'de>]>>,
+    encoding: AdsStringEncoding,
 }
 
 impl<'de, P: TypeProvider> AdsDeserializer<'de, P> {
@@ -25,6 +26,7 @@ impl<'de, P: TypeProvider> AdsDeserializer<'de, P> {
             type_info,
             provider,
             resolved_fields: None,
+            encoding: AdsStringEncoding::default(),
         }
     }
 
@@ -41,7 +43,13 @@ impl<'de, P: TypeProvider> AdsDeserializer<'de, P> {
             type_info,
             provider,
             resolved_fields: Some(resolved_fields),
+            encoding: AdsStringEncoding::default(),
         }
+    }
+
+    /// Sets the encoding of every `STRING` that has no mark of its own.
+    pub fn with_encoding(self, encoding: AdsStringEncoding) -> Self {
+        Self { encoding, ..self }
     }
 
     /// The buffer that was passed to the deserializer, i.e. the memory layout that was obtained
@@ -75,10 +83,17 @@ impl<'de, P: TypeProvider> AdsDeserializer<'de, P> {
             })
     }
 
-    /// Decodes a `STRING`'s raw bytes (null-terminated Windows-1252) to UTF-8.
-    fn read_string(input: &'de [u8]) -> Cow<'de, str> {
+    /// Decodes a `STRING`'s raw bytes (null-terminated) to UTF-8.
+    fn read_string(
+        input: &'de [u8],
+        encoding: AdsStringEncoding,
+    ) -> Result<Cow<'de, str>, crate::Error> {
         let null_pos = input.iter().position(|&b| b == 0).unwrap_or(input.len());
-        encoding_rs::WINDOWS_1252.decode(&input[..null_pos]).0
+        let text = &input[..null_pos];
+        Ok(match encoding {
+            AdsStringEncoding::Windows1252 => encoding_rs::WINDOWS_1252.decode(text).0,
+            AdsStringEncoding::Utf8 => Cow::Borrowed(std::str::from_utf8(text)?),
+        })
     }
 
     /// Decodes a `WSTRING`'s raw bytes (null-terminated UTF-16LE) to UTF-8.
@@ -191,7 +206,9 @@ impl<'de, P: TypeProvider> Deserializer<'de> for AdsDeserializer<'de, P> {
             }
             AdsTypeCategory::Alias => {
                 let target = resolve_alias(type_info, self.provider, pointer_size)?;
-                Self::new(self.input, target, self.provider).deserialize_any(visitor)
+                Self::new(self.input, target, self.provider)
+                    .with_encoding(self.encoding)
+                    .deserialize_any(visitor)
             }
             AdsTypeCategory::Struct | AdsTypeCategory::FunctionBlock | AdsTypeCategory::Union => {
                 self.deserialize_map(visitor)
@@ -241,7 +258,7 @@ impl<'de, P: TypeProvider> Deserializer<'de> for AdsDeserializer<'de, P> {
         validate_exact_size(self.input, self.type_info.size() as usize)?;
 
         match self.type_info.type_id() {
-            AdsTypeId::String => match Self::read_string(self.input) {
+            AdsTypeId::String => match Self::read_string(self.input, self.encoding)? {
                 Cow::Borrowed(s) => visitor.visit_borrowed_str(s),
                 Cow::Owned(s) => visitor.visit_string(s),
             },
@@ -265,7 +282,7 @@ impl<'de, P: TypeProvider> Deserializer<'de> for AdsDeserializer<'de, P> {
         validate_exact_size(self.input, self.type_info.size() as usize)?;
 
         let decoded_string = match self.type_info.type_id() {
-            AdsTypeId::String => Self::read_string(self.input).into_owned(),
+            AdsTypeId::String => Self::read_string(self.input, self.encoding)?.into_owned(),
             AdsTypeId::WString => Self::read_wstring(self.input).into_owned(),
             other => {
                 return Err(crate::Error::TypeMismatch {
@@ -345,7 +362,8 @@ impl<'de, P: TypeProvider> Deserializer<'de> for AdsDeserializer<'de, P> {
             type_info.type_name(),
             self.input,
             self.provider,
-        )?;
+        )?
+        .with_encoding(self.encoding);
         visitor.visit_seq(array)
     }
 
@@ -383,7 +401,8 @@ impl<'de, P: TypeProvider> Deserializer<'de> for AdsDeserializer<'de, P> {
                     type_info.type_name(),
                     self.input,
                     self.provider,
-                )?;
+                )?
+                .with_encoding(self.encoding);
                 visitor.visit_seq(array)
             }
             AdsTypeCategory::Struct | AdsTypeCategory::FunctionBlock | AdsTypeCategory::Union => {
@@ -394,11 +413,10 @@ impl<'de, P: TypeProvider> Deserializer<'de> for AdsDeserializer<'de, P> {
                             got: resolved.len(),
                         });
                     }
-                    return visitor.visit_seq(AdsStructAccess::new(
-                        resolved.clone(),
-                        self.input,
-                        self.provider,
-                    ));
+                    return visitor.visit_seq(
+                        AdsStructAccess::new(resolved.clone(), self.input, self.provider)
+                            .with_encoding(self.encoding),
+                    );
                 }
                 let resolved = self.provider.get_fields(type_info)?;
                 if resolved.len() != len {
@@ -407,7 +425,10 @@ impl<'de, P: TypeProvider> Deserializer<'de> for AdsDeserializer<'de, P> {
                         got: resolved.len(),
                     });
                 }
-                visitor.visit_seq(AdsStructAccess::new(resolved, self.input, self.provider))
+                visitor.visit_seq(
+                    AdsStructAccess::new(resolved, self.input, self.provider)
+                        .with_encoding(self.encoding),
+                )
             }
             _ => Err(crate::Error::TypeMismatch {
                 expected: "array or struct (for tuple deserialization)".into(),
@@ -446,15 +467,16 @@ impl<'de, P: TypeProvider> Deserializer<'de> for AdsDeserializer<'de, P> {
         validate_exact_size(self.input, type_info.size() as usize)?;
 
         if let Some(resolved) = &self.resolved_fields {
-            return visitor.visit_map(AdsMapAccess::new(
-                resolved.clone(),
-                self.input,
-                self.provider,
-            ));
+            return visitor.visit_map(
+                AdsMapAccess::new(resolved.clone(), self.input, self.provider)
+                    .with_encoding(self.encoding),
+            );
         }
 
         let resolved = self.provider.get_fields(type_info)?;
-        visitor.visit_map(AdsMapAccess::new(resolved, self.input, self.provider))
+        visitor.visit_map(
+            AdsMapAccess::new(resolved, self.input, self.provider).with_encoding(self.encoding),
+        )
     }
 
     fn deserialize_struct<V>(
@@ -487,11 +509,10 @@ impl<'de, P: TypeProvider> Deserializer<'de> for AdsDeserializer<'de, P> {
                     got: resolved.len(),
                 });
             }
-            return visitor.visit_seq(AdsStructAccess::new(
-                resolved.clone(),
-                self.input,
-                self.provider,
-            ));
+            return visitor.visit_seq(
+                AdsStructAccess::new(resolved.clone(), self.input, self.provider)
+                    .with_encoding(self.encoding),
+            );
         }
 
         let resolved = self.provider.get_fields(type_info)?;
@@ -502,7 +523,9 @@ impl<'de, P: TypeProvider> Deserializer<'de> for AdsDeserializer<'de, P> {
             });
         }
 
-        visitor.visit_seq(AdsStructAccess::new(resolved, self.input, self.provider))
+        visitor.visit_seq(
+            AdsStructAccess::new(resolved, self.input, self.provider).with_encoding(self.encoding),
+        )
     }
 
     fn deserialize_enum<V>(

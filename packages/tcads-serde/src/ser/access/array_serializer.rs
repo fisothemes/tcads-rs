@@ -4,7 +4,7 @@ use crate::resolvers::{ResolvedField, resolve_alias};
 use crate::ser::AdsSerializer;
 use serde::ser::{Impossible, SerializeSeq, SerializeTuple, SerializeTupleStruct};
 use std::rc::Rc;
-use tcads_core::{AdsArrayInfo, AdsTypeCategory, AdsTypeInfo};
+use tcads_core::{AdsArrayInfo, AdsStringEncoding, AdsTypeCategory, AdsTypeInfo};
 
 /// Writes elements into a fixed-stride array/tuple slot of the output buffer.
 pub struct AdsArraySerializer<'ser, P: TypeProvider> {
@@ -16,9 +16,15 @@ pub struct AdsArraySerializer<'ser, P: TypeProvider> {
     index: usize,
     count: usize,
     stride: usize,
+    encoding: AdsStringEncoding,
 }
 
 impl<'ser, P: TypeProvider> AdsArraySerializer<'ser, P> {
+    /// Sets the encoding of every `STRING` that has no mark of its own.
+    pub fn with_encoding(self, encoding: AdsStringEncoding) -> Self {
+        Self { encoding, ..self }
+    }
+
     /// Create a new instance of an [`AdsArraySerializer`].
     pub fn new(
         dims: &'ser [AdsArrayInfo],
@@ -88,6 +94,7 @@ impl<'ser, P: TypeProvider> AdsArraySerializer<'ser, P> {
             resolved_fields,
             output,
             provider,
+            encoding: AdsStringEncoding::default(),
             index: 0,
             count,
             stride,
@@ -119,7 +126,7 @@ impl<'ser, P: TypeProvider> AdsArraySerializer<'ser, P> {
                 ),
                 None => AdsSerializer::new(elem_output, self.element_type_info, self.provider),
             };
-            value.serialize(serializer)
+            value.serialize(serializer.with_encoding(self.encoding))
         } else {
             let sub_array = AdsArraySerializer::with_element_type(
                 self.remaining_dims,
@@ -127,7 +134,8 @@ impl<'ser, P: TypeProvider> AdsArraySerializer<'ser, P> {
                 elem_output,
                 self.provider,
                 None,
-            )?;
+            )?
+            .with_encoding(self.encoding);
             value.serialize(sub_array)
         }
     }

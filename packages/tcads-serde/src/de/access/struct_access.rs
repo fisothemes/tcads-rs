@@ -3,6 +3,7 @@ use crate::de::AdsDeserializer;
 use crate::resolvers::ResolvedField;
 use serde::de::{DeserializeSeed, SeqAccess};
 use std::rc::Rc;
+use tcads_core::AdsStringEncoding;
 
 /// Yields struct fields sequentially based on their declaration order in memory.
 ///
@@ -21,9 +22,15 @@ pub struct AdsStructAccess<'de, P: TypeProvider> {
     index: usize,
     input: &'de [u8],
     provider: &'de P,
+    encoding: AdsStringEncoding,
 }
 
 impl<'de, P: TypeProvider> AdsStructAccess<'de, P> {
+    /// Sets the encoding of every `STRING` that has no mark of its own.
+    pub fn with_encoding(self, encoding: AdsStringEncoding) -> Self {
+        Self { encoding, ..self }
+    }
+
     /// Creates a new instance of an [`AdsStructAccess`] over already-resolved fields.
     pub fn new(fields: Rc<[ResolvedField<'de>]>, input: &'de [u8], provider: &'de P) -> Self {
         Self {
@@ -31,6 +38,7 @@ impl<'de, P: TypeProvider> AdsStructAccess<'de, P> {
             index: 0,
             input,
             provider,
+            encoding: AdsStringEncoding::default(),
         }
     }
 }
@@ -49,11 +57,10 @@ impl<'de, P: TypeProvider> SeqAccess<'de> for AdsStructAccess<'de, P> {
 
         let field_bytes = super::field_input(&field, self.input)?;
 
-        seed.deserialize(AdsDeserializer::new(
-            field_bytes,
-            field.type_info(),
-            self.provider,
-        ))
+        seed.deserialize(
+            AdsDeserializer::new(field_bytes, field.type_info(), self.provider)
+                .with_encoding(field.encoding().unwrap_or(self.encoding)),
+        )
         .map(Some)
     }
 

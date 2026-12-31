@@ -360,7 +360,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 - **You can't write `None`**, because the PLC has no empty value.
 - **A `STRING` can only hold Windows-1252 characters**, such as `ä` or `€`. Others, such as `日`, give an
-  error. Use a `WSTRING` for them.
+  error. Use a `WSTRING` for them, or mark the `STRING` as UTF-8 in the PLC code:
+
+  ```text
+  {attribute 'TcEncoding' := 'UTF-8'}
+  sName : STRING(80);
+  ```
+
+  Fields of a struct are then converted correctly. For a single `STRING`, use `from_bytes_with` and
+  `to_bytes_with`, because its type does not say that it is UTF-8. The clients in `tcads-client` do this for
+  you.
 - **The API can change** until version 1.0.
 
 ## Further reading

@@ -39,6 +39,10 @@ pub enum Error {
     /// A `STRING` only has the characters of Windows-1252.
     #[error("A STRING can't hold the character '{0}', use a WSTRING instead")]
     UnsupportedCharacter(char),
+    /// The PLC can cause this by cutting a text in the middle of a character. Read the bytes instead
+    /// if you want to keep the part before it.
+    #[error("A STRING is not valid UTF-8: {0}")]
+    InvalidUtf8(#[from] std::str::Utf8Error),
     #[error("RPC call inputs/outputs must be a plain tuple (or `()` for none), got {got}")]
     InvalidRpcShape { got: String },
     #[error("I/O or encoding error: {0}")]

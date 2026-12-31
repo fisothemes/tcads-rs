@@ -10,7 +10,7 @@ use crate::{Float, Number};
 use serde::Serialize;
 use serde::ser::{Impossible, Serializer};
 use std::rc::Rc;
-use tcads_core::{AdsTypeCategory, AdsTypeId, AdsTypeInfo};
+use tcads_core::{AdsStringEncoding, AdsTypeCategory, AdsTypeId, AdsTypeInfo};
 
 /// Serializes a Rust value into a PLC memory layout, driven by `AdsTypeInfo` metadata.
 ///
@@ -22,6 +22,7 @@ pub struct AdsSerializer<'ser, P: TypeProvider> {
     type_info: &'ser AdsTypeInfo,
     provider: &'ser P,
     resolved_fields: Option<Rc<[ResolvedField<'ser>]>>,
+    encoding: AdsStringEncoding,
 }
 
 impl<'ser, P: TypeProvider> AdsSerializer<'ser, P> {
@@ -32,6 +33,7 @@ impl<'ser, P: TypeProvider> AdsSerializer<'ser, P> {
             type_info,
             provider,
             resolved_fields: None,
+            encoding: AdsStringEncoding::default(),
         }
     }
 
@@ -47,7 +49,13 @@ impl<'ser, P: TypeProvider> AdsSerializer<'ser, P> {
             type_info,
             provider,
             resolved_fields: Some(resolved_fields),
+            encoding: AdsStringEncoding::default(),
         }
+    }
+
+    /// Sets the encoding of every `STRING` that has no mark of its own.
+    pub fn with_encoding(self, encoding: AdsStringEncoding) -> Self {
+        Self { encoding, ..self }
     }
 
     /// The buffer that was passed to the serializer, i.e. the memory layout that will be written to
@@ -100,16 +108,29 @@ impl<'ser, P: TypeProvider> AdsSerializer<'ser, P> {
             let character = value.chars().find(is_unsupported).unwrap_or_default();
             return Err(crate::Error::UnsupportedCharacter(character));
         }
+        Self::write_text(output, &encoded)
+    }
 
-        if encoded.len() + 1 > output.len() {
+    /// Writes a `STRING` that is marked as UTF-8 into a fixed-width, null-terminated buffer.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::SizeMismatch`](crate::Error::SizeMismatch) if the text is too long. Characters other
+    /// than ASCII need more than one byte.
+    pub fn write_utf8_string(output: &mut [u8], value: &str) -> Result<(), crate::Error> {
+        Self::write_text(output, value.as_bytes())
+    }
+
+    fn write_text(output: &mut [u8], text: &[u8]) -> Result<(), crate::Error> {
+        if text.len() + 1 > output.len() {
             return Err(crate::Error::SizeMismatch {
                 expected: output.len(),
-                got: encoded.len() + 1,
+                got: text.len() + 1,
             });
         }
 
-        output[..encoded.len()].copy_from_slice(&encoded);
-        output[encoded.len()..].fill(0);
+        output[..text.len()].copy_from_slice(text);
+        output[text.len()..].fill(0);
         Ok(())
     }
 
@@ -283,7 +304,10 @@ impl<'ser, P: TypeProvider> Serializer for AdsSerializer<'ser, P> {
         }
 
         match type_info.type_id() {
-            AdsTypeId::String => Self::write_string(self.output, v),
+            AdsTypeId::String => match self.encoding {
+                AdsStringEncoding::Windows1252 => Self::write_string(self.output, v),
+                AdsStringEncoding::Utf8 => Self::write_utf8_string(self.output, v),
+            },
             AdsTypeId::WString => Self::write_wstring(self.output, v),
             other => Err(crate::Error::TypeMismatch {
                 expected: format!(
@@ -370,6 +394,7 @@ impl<'ser, P: TypeProvider> Serializer for AdsSerializer<'ser, P> {
             self.provider,
             len,
         )
+        .map(|array| array.with_encoding(self.encoding))
     }
 
     fn serialize_tuple(self, len: usize) -> Result<Self::SerializeTuple, Self::Error> {
@@ -389,13 +414,16 @@ impl<'ser, P: TypeProvider> Serializer for AdsSerializer<'ser, P> {
         validate_exact_size(self.output, type_info.size() as usize)?;
 
         match AdsTypeCategory::determine(type_info, ptr_size) {
-            AdsTypeCategory::Array => Ok(AdsTupleSerializer::Array(AdsArraySerializer::new(
-                type_info.array_infos(),
-                type_info.type_name(),
-                self.output,
-                self.provider,
-                Some(len),
-            )?)),
+            AdsTypeCategory::Array => Ok(AdsTupleSerializer::Array(
+                AdsArraySerializer::new(
+                    type_info.array_infos(),
+                    type_info.type_name(),
+                    self.output,
+                    self.provider,
+                    Some(len),
+                )?
+                .with_encoding(self.encoding),
+            )),
             AdsTypeCategory::Struct | AdsTypeCategory::FunctionBlock | AdsTypeCategory::Union => {
                 if let Some(resolved) = &self.resolved_fields {
                     if resolved.len() != len {
@@ -404,11 +432,10 @@ impl<'ser, P: TypeProvider> Serializer for AdsSerializer<'ser, P> {
                             got: resolved.len(),
                         });
                     }
-                    return Ok(AdsTupleSerializer::Struct(AdsStructSerializer::new(
-                        resolved.clone(),
-                        self.output,
-                        self.provider,
-                    )));
+                    return Ok(AdsTupleSerializer::Struct(
+                        AdsStructSerializer::new(resolved.clone(), self.output, self.provider)
+                            .with_encoding(self.encoding),
+                    ));
                 }
                 let resolved = self.provider.get_fields(type_info)?;
                 if resolved.len() != len {
@@ -417,11 +444,10 @@ impl<'ser, P: TypeProvider> Serializer for AdsSerializer<'ser, P> {
                         got: resolved.len(),
                     });
                 }
-                Ok(AdsTupleSerializer::Struct(AdsStructSerializer::new(
-                    resolved,
-                    self.output,
-                    self.provider,
-                )))
+                Ok(AdsTupleSerializer::Struct(
+                    AdsStructSerializer::new(resolved, self.output, self.provider)
+                        .with_encoding(self.encoding),
+                ))
             }
             _ => Err(crate::Error::TypeMismatch {
                 expected: "array or struct (for tuple serialization)".into(),
@@ -473,17 +499,15 @@ impl<'ser, P: TypeProvider> Serializer for AdsSerializer<'ser, P> {
                 self.output,
                 self.provider,
                 is_union,
-            ));
+            )
+            .with_encoding(self.encoding));
         }
 
         let resolved = self.provider.get_fields(type_info)?;
-        Ok(AdsMapSerializer::new(
-            type_name,
-            resolved,
-            self.output,
-            self.provider,
-            is_union,
-        ))
+        Ok(
+            AdsMapSerializer::new(type_name, resolved, self.output, self.provider, is_union)
+                .with_encoding(self.encoding),
+        )
     }
 
     fn serialize_struct(
@@ -512,11 +536,10 @@ impl<'ser, P: TypeProvider> Serializer for AdsSerializer<'ser, P> {
                     got: resolved.len(),
                 });
             }
-            return Ok(AdsStructSerializer::new(
-                resolved.clone(),
-                self.output,
-                self.provider,
-            ));
+            return Ok(
+                AdsStructSerializer::new(resolved.clone(), self.output, self.provider)
+                    .with_encoding(self.encoding),
+            );
         }
 
         let resolved = self.provider.get_fields(type_info)?;
@@ -527,11 +550,10 @@ impl<'ser, P: TypeProvider> Serializer for AdsSerializer<'ser, P> {
             });
         }
 
-        Ok(AdsStructSerializer::new(
-            resolved,
-            self.output,
-            self.provider,
-        ))
+        Ok(
+            AdsStructSerializer::new(resolved, self.output, self.provider)
+                .with_encoding(self.encoding),
+        )
     }
 
     fn serialize_struct_variant(
@@ -681,10 +703,13 @@ impl<'ser, P: TypeProvider> Serializer for AdsRpcSerializer<'ser, P> {
 #[cfg(test)]
 mod tests {
     use crate::resolvers::ResolvedField;
-    use crate::{AdsTypeCache, Error, Value, from_bytes, from_rpc_fields, to_rpc_fields, to_vec};
+    use crate::{
+        AdsTypeCache, Error, Value, from_bytes, from_bytes_with, from_rpc_fields, to_bytes_with,
+        to_rpc_fields, to_vec,
+    };
     use serde::Serialize;
     use std::rc::Rc;
-    use tcads_core::{AdsTypeId, AdsTypeInfo};
+    use tcads_core::{AdsStringEncoding, AdsTypeId, AdsTypeInfo};
 
     /// Describes a number type, the way the PLC does.
     fn number_type(name: &str, type_id: AdsTypeId, size: u32) -> AdsTypeInfo {
@@ -820,6 +845,29 @@ mod tests {
         assert_eq!(bytes, [0xE5, 0x65, 0x2C, 0x67, 0, 0]);
     }
 
+    #[test]
+    fn utf8_string_holds_every_character() {
+        let string = number_type("STRING(5)", AdsTypeId::String, 6);
+        let types = AdsTypeCache::new(8);
+        let write = |text: &str| {
+            let mut bytes = [0xFF; 6];
+            to_bytes_with(text, &mut bytes, &string, &types, AdsStringEncoding::Utf8)?;
+            Ok::<_, Error>(bytes)
+        };
+        let read = |bytes: &[u8]| {
+            from_bytes_with::<String, _>(bytes, &string, &types, AdsStringEncoding::Utf8)
+        };
+
+        assert_eq!(write("ü漢").unwrap(), [0xC3, 0xBC, 0xE6, 0xBC, 0xA2, 0]);
+        assert_eq!(read(&write("ü漢").unwrap()).unwrap(), "ü漢");
+
+        // Six bytes, but there is only room for five and the end.
+        assert!(matches!(write("üüü"), Err(Error::SizeMismatch { .. })));
+
+        // The PLC cut the last character in half.
+        assert!(matches!(read(b"a\xC3\0\0\0\0"), Err(Error::InvalidUtf8(_))));
+    }
+
     /// The error names the Rust count first, and the PLC count second.
     #[test]
     fn wrong_number_of_rpc_values_is_reported_the_right_way_round() {
@@ -863,6 +911,25 @@ mod tests {
         ] {
             assert_shape(result, rust_count, 2);
         }
+    }
+
+    /// Every field has its own encoding, and the others get the one of the project.
+    #[test]
+    fn fields_keep_their_own_encoding() {
+        let string = number_type("STRING(3)", AdsTypeId::String, 4);
+        let types = AdsTypeCache::new(8);
+        let marked = Some(AdsStringEncoding::Utf8);
+        let fields: Rc<[_]> = [
+            ResolvedField::new(0, 4, &string),
+            ResolvedField::new(4, 4, &string).with_encoding(marked),
+        ]
+        .into();
+
+        let mut bytes = [0; 8];
+        to_rpc_fields(("ü", "ü"), &mut bytes, fields.clone(), &types).unwrap();
+        assert_eq!(bytes, [0xFC, 0, 0, 0, 0xC3, 0xBC, 0, 0]);
+        let read: (String, String) = from_rpc_fields(&bytes, fields, &types).unwrap();
+        assert_eq!(read, ("ü".into(), "ü".into()));
     }
 
     /// Serializes as a list without a known length.

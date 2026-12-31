@@ -7,9 +7,12 @@ use crate::TypeProvider;
 use crate::resolvers::ResolvedField;
 use serde::Serialize;
 use std::rc::Rc;
-use tcads_core::AdsTypeInfo;
+use tcads_core::{AdsStringEncoding, AdsTypeInfo};
 
 /// Serializes a Rust value into a byte buffer, using the given PLC type metadata.
+///
+/// A `STRING` is written as Windows-1252, unless it is a field that the PLC code marks as UTF-8. See
+/// [`to_bytes_with`] for other cases.
 ///
 /// # Note
 ///
@@ -23,7 +26,31 @@ pub fn to_bytes<P>(
 where
     P: TypeProvider,
 {
-    let serializer = AdsSerializer::new(buf, type_info, provider);
+    to_bytes_with(
+        value,
+        buf,
+        type_info,
+        provider,
+        AdsStringEncoding::default(),
+    )
+}
+
+/// Like [`to_bytes`], with the encoding of every `STRING` that has no mark of its own.
+///
+/// Fields of a struct that the PLC code marks as UTF-8 are always UTF-8. For a single `STRING`, or an
+/// array of them, pass the encoding of the variable:
+/// [`AdsSymbolInfo::string_encoding`](tcads_core::AdsSymbolInfo::string_encoding).
+pub fn to_bytes_with<P>(
+    value: impl Serialize,
+    buf: &mut [u8],
+    type_info: &AdsTypeInfo,
+    provider: &P,
+    encoding: AdsStringEncoding,
+) -> crate::Result<()>
+where
+    P: TypeProvider,
+{
+    let serializer = AdsSerializer::new(buf, type_info, provider).with_encoding(encoding);
     value.serialize(serializer)?;
     Ok(())
 }

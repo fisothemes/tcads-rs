@@ -1,6 +1,7 @@
 use crate::TypeProvider;
 use crate::resolvers::ResolvedField;
 use crate::ser::AdsSerializer;
+use tcads_core::AdsStringEncoding;
 
 pub mod array_serializer;
 pub mod map_serializer;
@@ -153,6 +154,7 @@ pub fn serialize_field<T, P>(
     field: &ResolvedField<'_>,
     output: &mut [u8],
     provider: &P,
+    encoding: AdsStringEncoding,
 ) -> Result<(), crate::Error>
 where
     T: ?Sized + serde::Serialize,
@@ -169,11 +171,10 @@ where
         })?;
 
     let Some(bit) = field.bit() else {
-        return value.serialize(AdsSerializer::new(
-            field_output,
-            field.type_info(),
-            provider,
-        ));
+        return value.serialize(
+            AdsSerializer::new(field_output, field.type_info(), provider)
+                .with_encoding(field.encoding().unwrap_or(encoding)),
+        );
     };
 
     let mut scratch = [0u8; 1];

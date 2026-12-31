@@ -4,7 +4,7 @@ use indexmap::IndexMap;
 use std::ops::Index;
 use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
-use tcads_core::AdsTypeInfo;
+use tcads_core::{AdsStringEncoding, AdsTypeInfo};
 
 /// A simple, owned in‑memory cache for ADS type metadata.
 ///
@@ -43,6 +43,7 @@ struct CachedField {
     offset: u32,
     size: u32,
     bit: Option<u8>,
+    encoding: Option<AdsStringEncoding>,
     type_index: usize,
 }
 
@@ -179,6 +180,7 @@ impl AdsTypeCache {
                     offset: field.offset(),
                     size: field.size(),
                     bit: field.bit(),
+                    encoding: field.encoding(),
                     type_index: self
                         .map
                         .get_index_of(type_name)
@@ -224,6 +226,7 @@ impl TypeProvider for AdsTypeCache {
                 ResolvedField::new(field.offset, field.size, &self.map[field.type_index].info)
                     .with_name(&field.name)
                     .with_bit(field.bit)
+                    .with_encoding(field.encoding)
             })
             .collect())
     }

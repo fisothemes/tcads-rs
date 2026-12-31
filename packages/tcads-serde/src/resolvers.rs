@@ -1,6 +1,6 @@
 use crate::TypeProvider;
 use std::collections::HashSet;
-use tcads_core::{AdsFieldInfo, AdsTypeCategory, AdsTypeId, AdsTypeInfo};
+use tcads_core::{AdsFieldInfo, AdsStringEncoding, AdsTypeCategory, AdsTypeId, AdsTypeInfo};
 
 // The maximum allowed depth when recursively unwrapping `ALIAS` types.
 /// Prevents cyclic alias declarations in the PLC from causing an infinite loop.
@@ -271,6 +271,7 @@ pub struct ResolvedField<'a> {
     bit: Option<u8>,
     type_info: &'a AdsTypeInfo,
     name: &'a str,
+    encoding: Option<AdsStringEncoding>,
 }
 
 impl<'a> ResolvedField<'a> {
@@ -282,6 +283,7 @@ impl<'a> ResolvedField<'a> {
             bit: None,
             type_info,
             name: "",
+            encoding: None,
         }
     }
 
@@ -293,6 +295,12 @@ impl<'a> ResolvedField<'a> {
     /// Marks a packed `BIT` member. `bit` is its position in the byte at `offset`.
     pub fn with_bit(self, bit: Option<u8>) -> Self {
         Self { bit, ..self }
+    }
+
+    /// Sets the encoding of every `STRING` in this field that has no mark of its own. With `None`,
+    /// it is the same as for the struct that the field is in.
+    pub fn with_encoding(self, encoding: Option<AdsStringEncoding>) -> Self {
+        Self { encoding, ..self }
     }
 
     /// Returns the byte offset of this field within the struct.
@@ -316,10 +324,40 @@ impl<'a> ResolvedField<'a> {
         self.type_info
     }
 
+    /// Returns the encoding of the field, see [`with_encoding`](Self::with_encoding).
+    pub fn encoding(&self) -> Option<AdsStringEncoding> {
+        self.encoding
+    }
+
     /// Returns the field name.
     pub fn name(&self) -> &'a str {
         self.name
     }
+}
+
+/// Returns the encoding a variable is marked with, if the mark has an effect on its type.
+///
+/// It has one on a `STRING` and on an array of them. The PLC ignores it on a struct, whose fields
+/// have marks of their own.
+pub fn marked_encoding(
+    mark: Option<AdsStringEncoding>,
+    type_info: &AdsTypeInfo,
+    provider: &impl TypeProvider,
+) -> Option<AdsStringEncoding> {
+    mark?;
+    let ptr_size = provider.get_platform_ptr_size();
+    let mut type_info = resolve_alias(type_info, provider, ptr_size).ok()?;
+    for _ in 0..MAX_ALIAS_DEPTH {
+        match AdsTypeCategory::determine(type_info, ptr_size) {
+            AdsTypeCategory::String => return mark,
+            AdsTypeCategory::Array => {
+                let element = provider.get_type_info(type_info.type_name())?;
+                type_info = resolve_alias(element, provider, ptr_size).ok()?;
+            }
+            _ => return None,
+        }
+    }
+    None
 }
 
 /// Resolves every field of a struct/union once, for reuse across repeated
@@ -352,6 +390,7 @@ pub fn resolve_fields<'a>(
                 bit: None,
                 type_info,
                 name: field.name(),
+                encoding: marked_encoding(field.string_encoding(), type_info, provider),
             })
         })
         .collect()
@@ -384,5 +423,6 @@ fn resolve_bit_field<'a>(
         bit: Some((field.offset() % 8) as u8),
         type_info,
         name: field.name(),
+        encoding: None,
     })
 }

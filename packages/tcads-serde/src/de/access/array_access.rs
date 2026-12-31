@@ -3,7 +3,7 @@ use crate::de::AdsDeserializer;
 use crate::resolvers::{ResolvedField, resolve_alias};
 use serde::de::{DeserializeSeed, Deserializer, SeqAccess, Visitor};
 use std::rc::Rc;
-use tcads_core::{AdsArrayInfo, AdsTypeCategory, AdsTypeInfo};
+use tcads_core::{AdsArrayInfo, AdsStringEncoding, AdsTypeCategory, AdsTypeInfo};
 
 /// Yields elements from a fixed-stride array slot of the input buffer.
 pub struct AdsArrayAccess<'de, P: TypeProvider> {
@@ -15,9 +15,15 @@ pub struct AdsArrayAccess<'de, P: TypeProvider> {
     index: usize,
     count: usize,
     stride: usize,
+    encoding: AdsStringEncoding,
 }
 
 impl<'de, P: TypeProvider> AdsArrayAccess<'de, P> {
+    /// Sets the encoding of every `STRING` that has no mark of its own.
+    pub fn with_encoding(self, encoding: AdsStringEncoding) -> Self {
+        Self { encoding, ..self }
+    }
+
     /// Creates a new instance of an [`AdsArrayAccess`].
     pub fn new(
         dims: &'de [AdsArrayInfo],
@@ -75,6 +81,7 @@ impl<'de, P: TypeProvider> AdsArrayAccess<'de, P> {
             resolved_fields,
             input,
             provider,
+            encoding: AdsStringEncoding::default(),
             index: 0,
             count,
             stride,
@@ -107,14 +114,16 @@ impl<'de, P: TypeProvider> SeqAccess<'de> for AdsArrayAccess<'de, P> {
                 ),
                 None => AdsDeserializer::new(elem_bytes, self.element_type_info, self.provider),
             };
-            seed.deserialize(deserializer).map(Some)
+            seed.deserialize(deserializer.with_encoding(self.encoding))
+                .map(Some)
         } else {
             let sub_array = AdsArrayAccess::with_element_type(
                 self.remaining_dims,
                 self.element_type_info,
                 elem_bytes,
                 self.provider,
-            )?;
+            )?
+            .with_encoding(self.encoding);
             seed.deserialize(sub_array).map(Some)
         }
     }
