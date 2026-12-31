@@ -45,6 +45,8 @@ changes.
 - `get_os_version` works on user mode runtimes, Beckhoff RT Linux and TwinCAT/BSD.
 - Reading many variables for the first time at once no longer makes the PLC run out of memory.
 - A `REFERENCE TO` variable can be read and written after `preload`.
+- Types, symbols and methods with an attribute such as `{attribute 'unit' := '°C'}` are read correctly. Before,
+  a character such as `°` gave an error, or the attributes and flags after it were wrong or missing.
 
 ## 0.3.0-alpha.1
 
