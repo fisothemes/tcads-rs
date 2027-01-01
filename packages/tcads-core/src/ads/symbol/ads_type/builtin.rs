@@ -447,3 +447,19 @@ where
 
 /// Compiles only if `R` can hold the values of `P`.
 pub const fn check_holds<P: Holds<R> + ?Sized, R: ?Sized>() {}
+
+/// The Rust types that can hold the length of a list. The macro `ads_methods` checks it for `length_is`.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` cannot be the length of a list",
+    note = "use an integer, such as `u32`"
+)]
+pub trait ListLength {}
+
+macro_rules! list_lengths {
+    ($($type:ty),*) => { $(impl ListLength for $type {})* };
+}
+
+list_lengths!(u8, i8, u16, i16, u32, i32, u64, i64);
+
+/// Compiles only if `T` can be the length of a list.
+pub const fn check_list_length<T: ListLength>() {}

@@ -8,14 +8,15 @@ pub(crate) mod builtin;
 mod formatter;
 pub(crate) mod guid_rules;
 pub(crate) mod layout;
+mod methods;
 pub(crate) mod model;
 mod target;
 
 pub use formatter::{
-    AdsEnumFormatter, AdsFieldOptions, AdsMethodFormatter, AdsMethodsFormatter, AdsStructFormatter,
-    AdsTypeFormatter, AdsValueOptions,
+    AdsEnumFormatter, AdsFieldOptions, AdsStructFormatter, AdsTypeFormatter, AdsValueOptions,
 };
 pub(crate) use formatter::{indirect_field_flags, invalid};
+pub use methods::{AdsMethodFormatter, AdsMethods, AdsMethodsFormatter, AdsParamOptions};
 pub use target::AdsTypeTarget;
 
 use crate::ads::error::AdsDescribeError;
@@ -88,30 +89,4 @@ pub trait AdsType {
 
     /// Says what the type is.
     fn describe(f: &mut AdsTypeFormatter<'_>) -> std::result::Result<(), AdsDescribeError>;
-}
-
-/// The methods of a function block that a client can call (RPC).
-///
-/// A derive macro sees only the fields of a struct, so the methods are written by hand. Add
-/// `#[ads_type(function_block, methods)]` to the struct, or call [`AdsStructFormatter::methods`].
-///
-/// This only describes the methods. A server has to answer the calls itself.
-///
-/// # Example
-///
-/// ```
-/// use tcads_core::{AdsMethods, AdsMethodsFormatter};
-///
-/// struct Calculator;
-///
-/// impl AdsMethods for Calculator {
-///     fn describe_methods(f: &mut AdsMethodsFormatter<'_>) {
-///         f.method("Add").input::<i16>("a").input::<i16>("b").returns::<i32>();
-///         f.method("Reset");
-///     }
-/// }
-/// ```
-pub trait AdsMethods {
-    /// Describes each method.
-    fn describe_methods(f: &mut AdsMethodsFormatter<'_>);
 }

@@ -387,6 +387,9 @@ impl AdsTypeSet {
                     align: model.align,
                     type_id: model.field_type_id,
                     guid: self.guid(name, &mut guids)?,
+                    points_to: self.points_to(model)?,
+                    is_named_array: !model.dimensions.is_empty()
+                        && !model.name.starts_with("ARRAY "),
                 })
             })?;
             if let Some(slot) = self.types.get_mut(&key) {
@@ -395,6 +398,16 @@ impl AdsTypeSet {
         }
         self.new.clear();
         Ok(())
+    }
+
+    fn points_to(&self, model: &TypeModel) -> Result<Option<String>> {
+        let is_array = model.name.starts_with("ARRAY ");
+        let pointer = if is_array {
+            self.model(&model.type_name)?
+        } else {
+            model
+        };
+        Ok(pointer.is_indirect.then(|| pointer.type_name.clone()))
     }
 
     pub(super) fn guid_of(&self, name: &str) -> Result<Guid> {

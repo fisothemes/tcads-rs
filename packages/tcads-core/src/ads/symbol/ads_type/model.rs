@@ -104,6 +104,8 @@ pub(crate) struct ValueModel {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct MethodModel {
     pub name: String,
+    pub comment: String,
+    pub attributes: Vec<Attribute>,
     pub return_type: Option<String>,
     pub params: Vec<ParamModel>,
 }
@@ -112,7 +114,12 @@ pub(crate) struct MethodModel {
 pub(crate) struct ParamModel {
     pub name: String,
     pub type_name: String,
-    pub is_output: bool,
+    pub comment: String,
+    pub attributes: Vec<Attribute>,
+    /// Whether it is an input, an output, or both.
+    pub direction: AdsMethodParamFlags,
+    /// Where the parameter with the length of this list is. The first one is 1, and 0 means none.
+    pub length_is: u16,
 }
 
 /// What the description of a type says about another type.
@@ -121,6 +128,10 @@ pub(crate) struct Part {
     pub align: u32,
     pub type_id: AdsTypeId,
     pub guid: Guid,
+    /// What a pointer or reference points to. An array of pointers has it too.
+    pub points_to: Option<String>,
+    /// An array with a name of its own, such as `T_Row`.
+    pub is_named_array: bool,
 }
 
 /// The first methods of a function block belong to TwinCAT.
@@ -248,25 +259,12 @@ impl MethodModel {
         check_count(self.params.len(), LONG)?;
         let mut params = Vec::new();
         for param in &self.params {
-            let flags = if param.is_output {
-                AdsMethodParamFlags::OUT
-            } else {
-                AdsMethodParamFlags::IN
-            };
-            let of_type = part(&param.type_name)?;
-            params.push(AdsMethodParamInfo::new(
-                of_type.size,
-                of_type.align,
-                of_type.type_id,
-                flags,
-                of_type.guid,
-                0,
-                target.text(&param.name, LONG)?,
-                target.text(&param.type_name, LONG)?,
-            ));
+            params.push(param.info(target, part)?);
         }
         let name = target.text(&self.name, LONG)?;
         let mut method = AdsMethodInfo::new(index, AdsMethodFlags::PLC_CALLING_CONVENTION, name)
+            .with_comment(target.text(&self.comment, LONG)?)
+            .with_attributes(method_attributes(target, &self.attributes)?)
             .with_parameters(params);
         if let Some(name) = &self.return_type {
             let returned = part(name)?;
@@ -280,6 +278,55 @@ impl MethodModel {
         }
         Ok(method)
     }
+}
+
+impl ParamModel {
+    fn info(
+        &self,
+        target: AdsTypeTarget,
+        part: &mut impl FnMut(&str) -> Result<Part>,
+    ) -> Result<AdsMethodParamInfo> {
+        let own = part(&self.type_name)?;
+        let (mut size, mut align, mut type_id) = (own.size, own.align, own.type_id);
+        let mut flags = self.direction;
+
+        // A client does not send an address, but the values behind it. So the description is about them.
+        if let Some(name) = &own.points_to {
+            let values = part(name)?;
+            type_id = if values.is_named_array {
+                AdsTypeId::BigType
+            } else {
+                values.type_id
+            };
+            if name.starts_with("ARRAY ") && self.type_name.starts_with("POINTER TO ") {
+                // The exception: here, TwinCAT wants an address
+                align = values.align;
+            } else {
+                size = values.size;
+                flags |= AdsMethodParamFlags::BY_REF;
+            }
+        } else if self.type_name == "PVOID" {
+            size = 1;
+            flags |= AdsMethodParamFlags::BY_REF;
+        }
+        Ok(AdsMethodParamInfo::new(
+            size,
+            align,
+            type_id,
+            flags,
+            own.guid,
+            self.length_is,
+            target.text(&self.name, LONG)?,
+            target.text(&self.type_name, LONG)?,
+        )
+        .with_comment(target.text(&self.comment, LONG)?)
+        .with_attributes(method_attributes(target, &self.attributes)?))
+    }
+}
+
+/// TwinCAT 3.1.4024 does not send the attributes of methods and their parameters.
+fn method_attributes(target: AdsTypeTarget, list: &[Attribute]) -> Result<Vec<AdsAttribute>> {
+    attributes(target, if target.is_4026() { list } else { &[] })
 }
 
 fn attributes(target: AdsTypeTarget, attributes: &[Attribute]) -> Result<Vec<AdsAttribute>> {

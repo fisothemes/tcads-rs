@@ -1,8 +1,6 @@
 use super::super::{AdsTypeFlags, AdsTypeId, AdsTypeSet, Guid};
-use super::model::{
-    Attribute, FieldModel, GuidSource, MethodModel, ParamModel, TypeModel, ValueModel,
-};
-use super::{AdsMethods, AdsType, AdsTypeTarget, Result, guid_rules};
+use super::model::{Attribute, FieldModel, GuidSource, TypeModel, ValueModel};
+use super::{AdsMethods, AdsMethodsFormatter, AdsType, AdsTypeTarget, Result, guid_rules};
 use crate::ads::error::AdsDescribeError;
 
 /// The flags that a struct takes over from its fields.
@@ -339,12 +337,12 @@ pub(crate) fn invalid(name: &str, reason: &str) -> AdsDescribeError {
     }
 }
 
-fn already_used(name: &str) -> AdsDescribeError {
+pub(crate) fn already_used(name: &str) -> AdsDescribeError {
     AdsDescribeError::NameAlreadyUsed { name: name.into() }
 }
 
 /// The values of an integer type. `None` for any other type.
-fn integer_range(model: &TypeModel) -> Option<std::ops::RangeInclusive<i128>> {
+pub(crate) fn integer_range(model: &TypeModel) -> Option<std::ops::RangeInclusive<i128>> {
     let is_signed = match model.type_id {
         AdsTypeId::Int8 | AdsTypeId::Int16 | AdsTypeId::Int32 | AdsTypeId::Int64 => true,
         AdsTypeId::UInt8 | AdsTypeId::UInt16 | AdsTypeId::UInt32 | AdsTypeId::UInt64 => false,
@@ -581,12 +579,12 @@ impl AdsStructFormatter<'_> {
 
     /// Adds the methods of a function block that a client can call.
     pub fn methods<T: AdsMethods>(mut self) -> Self {
-        let mut formatter = AdsMethodsFormatter {
+        T::describe_methods(&mut AdsMethodsFormatter {
             set: self.set,
+            type_name: &self.model.name,
             methods: &mut self.model.methods,
             error: &mut self.error,
-        };
-        T::describe_methods(&mut formatter);
+        });
         self
     }
 
@@ -741,109 +739,6 @@ impl AdsFieldOptions {
 
     fn flag(mut self, flag: AdsTypeFlags) -> Self {
         self.flags |= flag;
-        self
-    }
-}
-
-/// Describes the methods of a function block. You get one in [`AdsMethods::describe_methods`].
-pub struct AdsMethodsFormatter<'a> {
-    set: &'a mut AdsTypeSet,
-    methods: &'a mut Vec<MethodModel>,
-    error: &'a mut Option<AdsDescribeError>,
-}
-
-impl AdsMethodsFormatter<'_> {
-    /// Adds a method. Describe its parameters in the order of the PLC code.
-    ///
-    /// If something goes wrong, [`AdsStructFormatter::finish`] returns the error.
-    pub fn method(&mut self, name: &str) -> AdsMethodFormatter<'_> {
-        let mut others = self.methods.iter();
-        if others.any(|other| other.name.eq_ignore_ascii_case(name)) {
-            self.error.get_or_insert(already_used(name));
-        }
-        self.methods.push(MethodModel {
-            name: name.into(),
-            return_type: None,
-            params: Vec::new(),
-        });
-        let last = self.methods.len() - 1;
-        AdsMethodFormatter {
-            set: self.set,
-            method: &mut self.methods[last],
-            error: self.error,
-        }
-    }
-}
-
-/// Describes one method.
-pub struct AdsMethodFormatter<'a> {
-    set: &'a mut AdsTypeSet,
-    method: &'a mut MethodModel,
-    error: &'a mut Option<AdsDescribeError>,
-}
-
-impl AdsMethodFormatter<'_> {
-    /// Adds an input.
-    pub fn input<T: AdsType>(self, name: &str) -> Self {
-        let param = self.set.need::<T>();
-        self.param(name, param, false)
-    }
-
-    /// Adds an input whose type you know by its PLC name, such as `WORD`.
-    pub fn input_named(self, name: &str, type_name: &str) -> Self {
-        let param = self.set.named(type_name);
-        self.param(name, param, false)
-    }
-
-    /// Adds an output, like `VAR_OUTPUT`.
-    pub fn output<T: AdsType>(self, name: &str) -> Self {
-        let param = self.set.need::<T>();
-        self.param(name, param, true)
-    }
-
-    /// Adds an output whose type you know by its PLC name.
-    pub fn output_named(self, name: &str, type_name: &str) -> Self {
-        let param = self.set.named(type_name);
-        self.param(name, param, true)
-    }
-
-    /// Sets the type of the return value. Without this, the method returns nothing.
-    pub fn returns<T: AdsType>(self) -> Self {
-        let value = self.set.need::<T>();
-        self.return_type(value)
-    }
-
-    /// Sets the type of the return value by its PLC name, such as `HRESULT`.
-    pub fn returns_named(self, type_name: &str) -> Self {
-        let value = self.set.named(type_name);
-        self.return_type(value)
-    }
-
-    fn return_type(self, value: Result<TypeModel>) -> Self {
-        match value {
-            Ok(value) => self.method.return_type = Some(value.name),
-            Err(error) => {
-                self.error.get_or_insert(error);
-            }
-        }
-        self
-    }
-
-    fn param(self, name: &str, param: Result<TypeModel>, is_output: bool) -> Self {
-        let mut others = self.method.params.iter();
-        if others.any(|other| other.name.eq_ignore_ascii_case(name)) {
-            self.error.get_or_insert(already_used(name));
-        }
-        match param {
-            Ok(param) => self.method.params.push(ParamModel {
-                name: name.into(),
-                type_name: param.name,
-                is_output,
-            }),
-            Err(error) => {
-                self.error.get_or_insert(error);
-            }
-        }
         self
     }
 }

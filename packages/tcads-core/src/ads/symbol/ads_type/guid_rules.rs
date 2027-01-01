@@ -85,12 +85,17 @@ pub(crate) fn from_content(model: &TypeModel, inner: &[Option<Guid>]) -> Guid {
     hash.number(model.methods.len() as i128);
     for method in &model.methods {
         hash.text(&method.name);
+        hash.text(&method.comment);
+        hash.attributes(&method.attributes);
         hash.text(method.return_type.as_deref().unwrap_or_default());
         hash.number(method.params.len() as i128);
         for param in &method.params {
             hash.text(&param.name);
             hash.text(&param.type_name);
-            hash.number(param.is_output.into());
+            hash.text(&param.comment);
+            hash.attributes(&param.attributes);
+            hash.number(param.direction.bits().into());
+            hash.number(param.length_is.into());
         }
     }
     hash.attributes(&model.attributes);
