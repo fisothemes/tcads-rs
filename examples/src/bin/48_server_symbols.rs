@@ -215,11 +215,12 @@ impl Plc {
             .ok_or(AdsReturnCode::AdsErrDeviceInvalidOffset)
     }
 
+    /// An unknown handle gives the same error as on a PLC. It tells the client to ask for a new one.
     fn name_of(&self, handle: IndexOffset) -> Result<String, AdsReturnCode> {
         self.handles
             .get(&handle.as_u32())
             .cloned()
-            .ok_or(AdsReturnCode::AdsErrDeviceSymbolNotFound)
+            .ok_or(AdsReturnCode::AdsErrDeviceSymbolVersionInvalid)
     }
 
     fn read(&mut self, group: IndexGroup, offset: IndexOffset, length: usize) -> Answer {
