@@ -417,14 +417,15 @@ Windows-1252.
 - **Your own types have a different GUID than in TwinCAT.** TwinCAT gives every type a GUID, and how it creates
   them for structs, enums and function blocks isn't documented. Yours only changes when the type changes. To
   use the one from a PLC, set `guid = "..."`. Pointers to pointers have another one too in TwinCAT 3.1.4026.
-- **Some method parameters have a different GUID too:** pointers to pointers, pointers to arrays, and arrays of
-  pointers.
+- **Some fields and method parameters have a different GUID too:** pointers and references to pointers or arrays,
+  and arrays of pointers.
 - **TwinCAT 3.1.4024 doesn't send the attributes of methods and parameters**, so types for it don't have them.
 - **`X64_4024` and `X86_4026` were not compared with a PLC.** `X64_4026` and `X86_4024` were.
 - **Servers were only tested with `AdsRuntime` and Beckhoff's .NET library**, not with a PLC as the client.
 
 ## Further reading
 
+- [GUIDs of PLC types](guid-rules.md), for the rules that TwinCAT follows
 - [`tcads-derive`](https://docs.rs/tcads-derive), for all options of the macros
 - [`tcads-core`](https://docs.rs/tcads-core), to describe types and methods without macros
 - [`tcads-serde`](https://docs.rs/tcads-serde), to convert values
