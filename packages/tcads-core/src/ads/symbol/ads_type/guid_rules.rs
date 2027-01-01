@@ -1,8 +1,10 @@
 //! The GUIDs of types.
 //!
 //! TwinCAT gives built-in types and strings a fixed GUID. The GUID of a pointer or reference follows
-//! from its target. How TwinCAT makes the GUID of any other type is not known, so we make our own from
-//! the content of the type. It stays the same until the type changes.
+//! from its target, except for a pointer to a pointer in TwinCAT 3.1.4026.
+//!
+//! How TwinCAT makes the GUID of any other type is not known, so we make our own from the content of the
+//! type. It stays the same until the type changes.
 
 use super::super::Guid;
 use super::model::{Attribute, TypeModel};
@@ -45,6 +47,16 @@ pub(crate) fn pointer_to(target: &Guid) -> Guid {
 
 pub(crate) fn reference_to(target: &Guid) -> Guid {
     xor(&REFERENCE, target.as_bytes())
+}
+
+/// Changes the GUID of a pointer or reference to a pointer.
+///
+/// With XOR alone, `POINTER TO POINTER TO INT` has the GUID of `INT`. TwinCAT 3.1.4024 does that.
+/// TwinCAT 3.1.4026 makes another GUID, but how is not known, so this is our own.
+pub(crate) fn to_indirect(guid: &Guid) -> Guid {
+    let mut hash = Fnv::new();
+    hash.bytes(guid.as_bytes());
+    hash.into_guid()
 }
 
 fn xor(a: &[u8; 16], b: &[u8; 16]) -> Guid {
@@ -110,8 +122,7 @@ pub(crate) fn from_content(model: &TypeModel, inner: &[Option<Guid>]) -> Guid {
         hash.bytes(guid.as_ref().map_or(&[], |guid| guid.as_bytes()));
         hash.number(guid.is_some().into());
     }
-    // The version belongs to the third field, which is little-endian on the wire
-    Guid::from_random_bytes(hash.0.to_be_bytes()).swap_fields()
+    hash.into_guid()
 }
 
 /// FNV-1a with 128 bits. The hashers of the standard library can change between Rust versions.
@@ -136,6 +147,11 @@ impl Fnv {
     fn text(&mut self, text: &str) {
         self.number(text.len() as i128);
         self.bytes(text.as_bytes());
+    }
+
+    fn into_guid(self) -> Guid {
+        // The version belongs to the third field, which is little-endian on the wire
+        Guid::from_random_bytes(self.0.to_be_bytes()).swap_fields()
     }
 
     fn attributes(&mut self, attributes: &[Attribute]) {

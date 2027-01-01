@@ -426,8 +426,14 @@ impl AdsTypeSet {
         let model = self.model(name)?;
         let guid = match &model.guid {
             GuidSource::Fixed(guid) => guid.clone(),
-            GuidSource::Pointer(target) => guid_rules::pointer_to(&self.guid(target, known)?),
-            GuidSource::Reference(target) => guid_rules::reference_to(&self.guid(target, known)?),
+            GuidSource::Pointer(target) => {
+                let guid = guid_rules::pointer_to(&self.guid(target, known)?);
+                self.for_target(target, guid)?
+            }
+            GuidSource::Reference(target) => {
+                let guid = guid_rules::reference_to(&self.guid(target, known)?);
+                self.for_target(target, guid)?
+            }
             GuidSource::Content => {
                 let mut inner = Vec::new();
                 let fields = model.fields.iter().map(|field| &field.type_name);
@@ -444,6 +450,14 @@ impl AdsTypeSet {
             }
         };
         known.insert(key, guid.clone());
+        Ok(guid)
+    }
+
+    /// TwinCAT 3.1.4026 has another rule if a pointer or reference points to a pointer.
+    fn for_target(&self, points_to: &str, guid: Guid) -> Result<Guid> {
+        if self.target.is_4026() && self.model(points_to)?.is_indirect {
+            return Ok(guid_rules::to_indirect(&guid));
+        }
         Ok(guid)
     }
 }
@@ -661,6 +675,38 @@ mod tests {
             assert_eq!(types.add_named(expected)?.name(), expected);
             assert_eq!(types.len(), count, "{expected} was added twice");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn guids_of_pointers_to_pointers() -> Result {
+        let names = [
+            "INT",
+            "POINTER TO INT",
+            "POINTER TO POINTER TO INT",
+            "POINTER TO POINTER TO POINTER TO INT",
+            "REFERENCE TO POINTER TO INT",
+            "DINT",
+            "POINTER TO POINTER TO DINT",
+        ];
+        let guids = |target| -> Result<Vec<Option<Guid>>> {
+            let mut types = AdsTypeSet::new(target);
+            let guid = |name| Ok(types.add_named(name)?.guid().cloned());
+            names.into_iter().map(guid).collect()
+        };
+        // All are different, as in TwinCAT 3.1.4026
+        let new = guids(AdsTypeTarget::X64_4026)?;
+        for (i, guid) in new.iter().enumerate() {
+            assert!(guid.is_some() && !new[..i].contains(guid), "{}", names[i]);
+        }
+        assert_eq!(new, guids(AdsTypeTarget::X64_4026)?);
+
+        // TwinCAT 3.1.4024 uses XOR for all of them, so two pointers cancel each other out
+        let old = guids(AdsTypeTarget::X86_4024)?;
+        assert_eq!(old[2], old[0]);
+        assert_eq!(old[3], old[1]);
+        assert_eq!(old[6], old[5]);
+        assert_eq!(old[..2], new[..2]);
         Ok(())
     }
 
