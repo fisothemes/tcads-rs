@@ -210,6 +210,9 @@ What you pass depends on the pointer:
 
 - **The length must be a parameter of its own, before the pointer.** For a member such as `stParam.nLen` or a
   wrong name, TwinCAT ignores the attribute without a warning, and the method takes only one value.
+- **An array in `VAR_IN_OUT` needs a type with a name too**, such as `aRow : T_Row`. For an
+  `ARRAY[0..2] OF DINT` there, and for a `REFERENCE TO ARRAY`, the PLC wants an address, and you get
+  `AddressExpected`.
 - **A pointer can also be an output.** You get a list back, such as a `Vec<i32>`. The method must set the
   pointer, for example with `ADR`, otherwise you get whatever is in memory there.
 

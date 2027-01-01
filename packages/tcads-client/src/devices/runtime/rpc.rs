@@ -154,12 +154,41 @@ pub fn missing_pointer_targets(
     Ok(missing)
 }
 
+/// Returns `true` if the PLC wants an address for a reference to an array.
+///
+/// It does this for an array type without a name, also in a `VAR_IN_OUT`, and does not set `BY_REF` then.
+/// The size does not always tell: an `ARRAY[0..3] OF INT` is as large as an address.
+fn is_array_address(
+    parameter: &AdsMethodParamInfo,
+    provider: &impl TypeProvider,
+) -> crate::Result<bool> {
+    if parameter.flags().is_reference() {
+        return Ok(false);
+    }
+    let raw = provider
+        .get_type_info(parameter.type_name())
+        .ok_or_else(|| tcads_serde::Error::TypeNotFound(parameter.type_name().to_string()))?;
+    let ptr_size = provider.get_platform_ptr_size();
+    let info = resolve_alias(raw, provider, ptr_size)?;
+    if AdsTypeCategory::determine(info, ptr_size) != AdsTypeCategory::Reference {
+        return Ok(false);
+    }
+    let target = resolve_rpc_parameter_type(info.name(), provider)?;
+    Ok(!target.array_infos().is_empty())
+}
+
 /// Resolves what the PLC takes or returns for a parameter: its type, or for a pointer the type it
 /// points to.
 fn parameter_type<'p>(
     parameter: &AdsMethodParamInfo,
     provider: &'p impl TypeProvider,
 ) -> crate::Result<&'p AdsTypeInfo> {
+    if is_array_address(parameter, provider)? {
+        return Err(crate::Error::AddressExpected {
+            parameter: parameter.name().into(),
+            type_name: parameter.type_name().into(),
+        });
+    }
     let info = resolve_rpc_parameter_type(parameter.type_name(), provider)?;
     match pointer_target(info.name()) {
         Some(target) if parameter.flags().is_reference() => {
@@ -323,7 +352,9 @@ mod tests {
     use super::super::test_types::{alias, dint, method, number, structure, with_methods};
     use super::*;
     use crate::Error;
-    use tcads_core::{AdsMethodFlags, AdsMethodParamFlags, AdsTypeId, Guid};
+    use tcads_core::{
+        AdsMethodFlags, AdsMethodParamFlags, AdsTypeId, AdsTypeSet, AdsTypeTarget, Guid,
+    };
 
     const NONE: AdsMethodFlags = AdsMethodFlags::empty();
     const IN: AdsMethodParamFlags = AdsMethodParamFlags::IN;
@@ -598,6 +629,40 @@ mod tests {
             call(&method, (1u32, vec![5])),
             Err(Error::AddressExpected { parameter, .. }) if &*parameter == "pList"
         ));
+    }
+
+    /// The PLC does not set the flag for a reference to an array without a name, and wants an address.
+    #[test]
+    fn an_array_is_never_sent_as_an_address() {
+        const REF: AdsMethodParamFlags = AdsMethodParamFlags::BY_REF;
+        let (plain, named) = ("REFERENCE TO ARRAY [0..3] OF INT", "REFERENCE TO T_Row");
+        let mut plc = AdsTypeSet::new(AdsTypeTarget::X64_4026);
+        plc.add_with("T_Row", |f| f.array::<i16>(&[(0, 4)]))
+            .unwrap();
+        plc.add_named(plain).unwrap();
+        plc.add_named(named).unwrap();
+        let cache = SymbolCache::new(8);
+        cache.insert_types(plc).unwrap();
+        let types = cache.types().unwrap();
+        let fields = |type_name: &str, flags| -> crate::Result<(u32, u32)> {
+            let method = AdsMethodInfo::new(0, NONE, "Row")
+                .with_parameters([parameter("aRow", type_name, flags)]);
+            let (encoding, lengths) = (AdsStringEncoding::default(), vec![None]);
+            let inputs = input_fields(&method, &*types, encoding, &lengths)?;
+            let inputs = inputs.iter().map(ResolvedField::size).sum::<u32>();
+            let outputs = output_fields(&method, &*types, encoding, &lengths)?;
+            Ok((inputs, outputs.iter().map(ResolvedField::size).sum::<u32>()))
+        };
+        for flags in [IN, OUT, IN | OUT] {
+            assert!(matches!(
+                fields(plain, flags),
+                Err(Error::AddressExpected { parameter, type_name })
+                    if &*parameter == "aRow" && &*type_name == plain
+            ));
+        }
+        // These are values
+        assert_eq!(fields(named, IN | OUT | REF).unwrap(), (8, 8));
+        assert_eq!(fields("ARRAY [0..3] OF INT", IN).unwrap(), (8, 0));
     }
 
     /// The PLC then takes one value.

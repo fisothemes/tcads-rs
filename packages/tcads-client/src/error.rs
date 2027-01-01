@@ -57,8 +57,9 @@ pub enum Error {
     MethodNotCallable { method_name: Arc<str> },
     /// Nothing was sent. The PLC would use the values as an address, which can crash its program.
     ///
-    /// TwinCAT does this for a `POINTER TO ARRAY`. Give the array type a name in the PLC code, such as
-    /// `TYPE T_Row : ARRAY[0..2] OF DINT; END_TYPE`, and use a `POINTER TO T_Row`.
+    /// TwinCAT does this for a `POINTER TO ARRAY`, a `REFERENCE TO ARRAY` and an array in `VAR_IN_OUT`. Give
+    /// the array type a name in the PLC code, such as `TYPE T_Row : ARRAY[0..2] OF DINT; END_TYPE`, and use
+    /// `T_Row` instead, for example `POINTER TO T_Row`.
     #[error("the PLC wants an address for '{parameter}' ({type_name}), not a list of values")]
     AddressExpected {
         parameter: Arc<str>,

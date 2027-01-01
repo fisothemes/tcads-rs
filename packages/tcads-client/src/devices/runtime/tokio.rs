@@ -861,6 +861,12 @@ impl AdsRuntime {
     /// length it fails with [`AddressExpected`](crate::Error::AddressExpected). The values of a
     /// `POINTER TO POINTER` are addresses in the PLC as well.
     ///
+    /// # Arrays
+    ///
+    /// An array in `VAR_IN_OUT` and a `REFERENCE TO ARRAY` fail with
+    /// [`AddressExpected`](crate::Error::AddressExpected) too, and nothing is sent. Give the array type a name,
+    /// as above, and the PLC takes the values: `aRow : T_Row`. A normal input or output needs no name.
+    ///
     /// # Type Inference
     ///
     /// The input type is inferred from the value you pass. Only the return type `O` needs
