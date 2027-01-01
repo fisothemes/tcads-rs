@@ -120,21 +120,7 @@ impl FieldOptions {
         let mut common = Common::default();
         read(attributes, &mut common, |word, meta| {
             match word {
-                "as" => options.plc_type = Some(meta.value()?.parse()?),
-                "string" => options.string = Some(meta.value()?.parse()?),
-                "wstring" => options.wstring = Some(meta.value()?.parse()?),
-                "bounds" if meta.input.peek(Token![=]) => {
-                    options.bounds.push(range(meta.value()?.parse()?)?);
-                }
-                "bounds" => {
-                    let content;
-                    parenthesized!(content in meta.input);
-                    for bounds in Punctuated::<Expr, Token![,]>::parse_terminated(&content)? {
-                        options.bounds.push(range(bounds)?);
-                    }
-                }
-                "range" => options.range = Some(range(meta.value()?.parse()?)?),
-                "unchecked" => options.unchecked = true,
+                _ if options.plc_type_option(word, meta)? => {}
                 "extends" => options.extends = true,
                 "skip" => options.skip = true,
                 "hidden" => options.hidden = true,
@@ -147,6 +133,29 @@ impl FieldOptions {
         })?;
         options.common = common;
         Ok(options)
+    }
+
+    /// Reads an option that says what the PLC type is. `false` if it is another option.
+    pub fn plc_type_option(&mut self, word: &str, meta: &ParseNestedMeta) -> Result<bool> {
+        match word {
+            "as" => self.plc_type = Some(meta.value()?.parse()?),
+            "string" => self.string = Some(meta.value()?.parse()?),
+            "wstring" => self.wstring = Some(meta.value()?.parse()?),
+            "bounds" if meta.input.peek(Token![=]) => {
+                self.bounds.push(range(meta.value()?.parse()?)?);
+            }
+            "bounds" => {
+                let content;
+                parenthesized!(content in meta.input);
+                for bounds in Punctuated::<Expr, Token![,]>::parse_terminated(&content)? {
+                    self.bounds.push(range(bounds)?);
+                }
+            }
+            "range" => self.range = Some(range(meta.value()?.parse()?)?),
+            "unchecked" => self.unchecked = true,
+            _ => return Ok(false),
+        }
+        Ok(true)
     }
 }
 
@@ -197,7 +206,7 @@ impl Names {
 }
 
 /// Reads the options that everything has, and passes any other option on.
-fn read(
+pub fn read(
     attributes: &[Attribute],
     common: &mut Common,
     mut other: impl FnMut(&str, &ParseNestedMeta) -> Result<()>,
@@ -227,7 +236,7 @@ fn read(
     Ok(())
 }
 
-fn word(path: &Path) -> String {
+pub fn word(path: &Path) -> String {
     let ident = path.get_ident();
     ident.map_or(String::new(), |ident| ident.unraw().to_string())
 }

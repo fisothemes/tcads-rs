@@ -63,6 +63,65 @@ see.
 The [documentation of the macro][derive] lists all options, also for enums, unions, function blocks,
 interfaces and pointers.
 
+### Describe methods
+
+A function block can have methods that a client calls (RPC). Put `#[ads_methods]` on the `impl` block that has
+them, and add `methods` to the struct:
+
+```rust
+use tcads::derive::{AdsType, ads_methods};
+
+#[derive(AdsType)]
+#[ads_type(name = "FB_Calc", function_block, methods)]
+struct Calculator {
+    calls: u32,
+}
+
+#[ads_methods]
+impl Calculator {
+    /// Adds the numbers of a list
+    #[ads_type(name = "SumDints")]
+    fn sum(
+        &mut self,
+        #[ads_type(name = "nCount")] count: u32,
+        #[ads_type(name = "pData", length_is = count)] data: &[i32],
+        #[ads_type(name = "nLargest", out)] largest: &mut i32,
+    ) -> i32 {
+        self.calls += 1;
+        let data = &data[..count as usize];
+        *largest = data.iter().copied().max().unwrap_or_default();
+        data.iter().sum()
+    }
+}
+```
+
+This is the same as this PLC code:
+
+```text
+// Adds the numbers of a list
+{attribute 'TcRpcEnable'}
+METHOD SumDints : DINT
+VAR_INPUT
+    nCount : UDINT;
+    {attribute 'TcRpcLengthIs' := 'nCount'}
+    pData : POINTER TO DINT;
+END_VAR
+VAR_OUTPUT
+    nLargest : DINT;
+END_VAR
+```
+
+- A plain parameter is a `VAR_INPUT`. `&mut` makes it a `VAR_IN_OUT`, and `&mut` with `out` a `VAR_OUTPUT`.
+- **`length_is = count`:** a list can have any length, so the PLC needs another parameter with the number of
+  values. It has to come before the list. TwinCAT ignores a mistake here, and the method then takes only one
+  value. With the macro, your program does not compile.
+- Every function in the block becomes a method. Use `#[ads_type(skip)]` for one that should not, or put it in
+  another `impl` block.
+
+The functions stay as they are, so you can still call them from Rust. The [documentation of
+`ads_methods`][ads_methods] lists all options. For methods that you do not have as Rust functions, implement
+`AdsMethods` by hand.
+
 ### Serde has its own names
 
 `#[serde(rename = "...")]` does not change the PLC name, because serde names are often for another format, such
@@ -191,10 +250,13 @@ versions as Windows-1252. The upload info tells the client which one it is.
   types, nobody knows how TwinCAT makes them, so they get a GUID of their own. It stays the same until the type
   changes. If you need the one of a real PLC, set it with `guid = "..."`.
 - The methods of a function block are only described. Your server has to answer the calls.
+- For a method parameter that is a pointer to a pointer, a pointer to an array or an array of pointers, a PLC
+  sends a GUID that none of its types has. Ours has the GUID of its type.
 - A server is not a PLC. We tested it with ADS clients, but not with a PLC that reads from it.
 - We compared the types with those of TwinCAT 3.1.4026 on 64-bit Windows and 3.1.4024 on Windows CE.
   `AdsTypeTarget::X64_4024` and `AdsTypeTarget::X86_4026` follow the same rules, but we had no such PLC.
 
 [derive]: https://docs.rs/tcads-derive/latest/tcads_derive/derive.AdsType.html
+[ads_methods]: https://docs.rs/tcads-derive/latest/tcads_derive/attr.ads_methods.html
 [47]: https://github.com/fisothemes/tcads-rs/blob/master/examples/src/bin/47_derive_types.rs
 [48]: https://github.com/fisothemes/tcads-rs/blob/master/examples/src/bin/48_server_symbols.rs

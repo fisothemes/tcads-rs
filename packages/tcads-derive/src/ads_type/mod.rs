@@ -1,7 +1,7 @@
 //! The derive macro for `AdsType`.
 
-mod field_type;
-mod options;
+pub mod field_type;
+pub mod options;
 #[cfg(test)]
 mod tests;
 
@@ -294,14 +294,14 @@ impl Context<'_> {
 }
 
 /// Calls for the comment and the attributes of a field or value.
-fn extras(common: &Common) -> TokenStream {
+pub fn extras(common: &Common) -> TokenStream {
     let comment = &common.comment;
     let comment = (!comment.is_empty()).then(|| quote!(.comment(#comment)));
     let attributes = attributes(&common.attributes);
     quote!(#comment #attributes)
 }
 
-fn attributes(attributes: &[PlcAttribute]) -> TokenStream {
+pub fn attributes(attributes: &[PlcAttribute]) -> TokenStream {
     let calls = attributes
         .iter()
         .map(|(name, value)| quote!(.attribute(#name, #value)));

@@ -1,10 +1,11 @@
 #![doc = include_str!("../README.md")]
 
+mod ads_methods;
 mod ads_type;
 
 use proc_macro::TokenStream;
 use quote::quote;
-use syn::{DeriveInput, parse_macro_input};
+use syn::{DeriveInput, ItemImpl, parse_macro_input};
 
 /// Says which PLC type a Rust type is, by implementing `AdsType` from
 /// [`tcads-core`](https://docs.rs/tcads-core).
@@ -57,7 +58,7 @@ use syn::{DeriveInput, parse_macro_input};
 /// | `union` | A `UNION`: all fields start at the same place |
 /// | `function_block` | A `FUNCTION_BLOCK` |
 /// | `implements(IDrive)` | An interface of the function block |
-/// | `methods` | The function block has the methods that you describe with `AdsMethods` |
+/// | `methods` | The function block has methods. Describe them with [`macro@ads_methods`] |
 /// | `interface` | An `INTERFACE`, for a struct without fields |
 /// | `tcom_interface` | A TcCOM interface, which needs its `guid` |
 ///
@@ -121,6 +122,107 @@ pub fn derive_tcads_ads_type(input: TokenStream) -> TokenStream {
     ads_type::expand(&input, &quote!(::tcads::core)).into()
 }
 
+/// Describes the methods of a function block, by implementing `AdsMethods` from
+/// [`tcads-core`](https://docs.rs/tcads-core).
+///
+/// Put it on an `impl` block with the methods that a client can call (RPC). The function block needs
+/// `#[ads_type(function_block, methods)]`. Comments with `///` become comments of the PLC.
+///
+/// The functions themselves do not change. This only describes them, so your server still has to answer the
+/// calls.
+///
+/// # Example
+///
+/// ```
+/// use tcads_core::{AdsDescribeError, AdsTypeSet, AdsTypeTarget};
+/// use tcads_derive::{AdsType, ads_methods};
+///
+/// #[derive(AdsType)]
+/// #[ads_type(name = "FB_Calc", function_block, methods)]
+/// struct Calculator {
+///     calls: u32,
+/// }
+///
+/// #[ads_methods]
+/// impl Calculator {
+///     /// Adds the numbers of a list
+///     #[ads_type(name = "SumDints")]
+///     fn sum(
+///         &mut self,
+///         #[ads_type(name = "nCount")] count: u32,
+///         #[ads_type(name = "pData", length_is = count)] data: &[i32],
+///         #[ads_type(name = "nLargest", out)] largest: &mut i32,
+///     ) -> i32 {
+///         self.calls += 1;
+///         let data = &data[..count as usize];
+///         *largest = data.iter().copied().max().unwrap_or_default();
+///         data.iter().sum()
+///     }
+/// }
+///
+/// fn main() -> Result<(), AdsDescribeError> {
+///     let mut types = AdsTypeSet::new(AdsTypeTarget::X64_4026);
+///     let sum = &types.add::<Calculator>()?.method_infos()[0];
+///     assert_eq!(sum.name(), "SumDints");
+///
+///     let params: Vec<_> = sum.parameters().iter().map(|param| param.type_name()).collect();
+///     assert_eq!(params, ["UDINT", "POINTER TO DINT", "DINT"]);
+///
+///     // It is still a normal function
+///     let (mut calculator, mut largest) = (Calculator { calls: 0 }, 0);
+///     assert_eq!(calculator.sum(3, &[1, 5, 2], &mut largest), 8);
+///     assert_eq!(largest, 5);
+///     Ok(())
+/// }
+/// ```
+///
+/// # Parameters
+///
+/// | Rust | PLC |
+/// |---|---|
+/// | `a: i16`, `a: &Motor` | `VAR_INPUT` |
+/// | `a: &mut i16` | `VAR_IN_OUT` |
+/// | `a: &mut i16` with `out` | `VAR_OUTPUT` |
+/// | `a: &[i32]` with `length_is = count` | A `POINTER TO DINT` with `TcRpcLengthIs`: a list of any length |
+/// | `a: &mut [i32]` with `length_is = count` | The same, and the client gets the changed list back |
+/// | `a: &mut [i32]` with `length_is = count, out` | A list that only the client gets |
+///
+/// `self` is not a parameter for a PLC, and it can be left out.
+///
+/// The length of a list is another parameter. TwinCAT needs it, and it has to come before the list. A list
+/// cannot have arrays as its elements. Give the array a type of its own, such as `struct Row([i32; 3])`.
+///
+/// # Options for a method
+///
+/// | `#[ads_type(...)]` | Meaning |
+/// |---|---|
+/// | `name = "SumDints"` | The name in the PLC. Without it, the name of the Rust function |
+/// | `returns(string = 80)` | The PLC type of the return value, if it is not the usual one for the Rust type |
+/// | `attribute("name", "value")` | An attribute of the PLC code. TwinCAT 3.1.4024 does not send it |
+/// | `skip` | The function is not a method in the PLC |
+///
+/// # Options for a parameter
+///
+/// | `#[ads_type(...)]` | Meaning |
+/// |---|---|
+/// | `name = "nCount"` | The name in the PLC. Without it, the name of the Rust parameter |
+/// | `length_is = count` | The Rust name of the parameter with the length of the list |
+/// | `out` | The method only returns the value, for a `&mut` |
+/// | `as`, `string`, `wstring`, `bounds`, `range`, `unchecked`, `attribute` | The same as for a field of [`macro@AdsType`]. For a list, they are about one element |
+#[proc_macro_attribute]
+pub fn ads_methods(options: TokenStream, input: TokenStream) -> TokenStream {
+    let input = parse_macro_input!(input as ItemImpl);
+    ads_methods::expand(&options.into(), input, &quote!(::tcads_core)).into()
+}
+
+/// The same macro for `tcads::derive`.
+#[doc(hidden)]
+#[proc_macro_attribute]
+pub fn __tcads_ads_methods(options: TokenStream, input: TokenStream) -> TokenStream {
+    let input = parse_macro_input!(input as ItemImpl);
+    ads_methods::expand(&options.into(), input, &quote!(::tcads::core)).into()
+}
+
 /// Types that must not compile. Each example compiles without the mistake that its first line names.
 ///
 /// The size:
@@ -155,6 +257,18 @@ pub fn derive_tcads_ads_type(input: TokenStream) -> TokenStream {
 /// #[derive(tcads_derive::AdsType)]
 /// struct A { a: String }
 /// ```
+/// The length of a list:
+/// ```compile_fail,E0277
+/// struct A;
+/// #[tcads_derive::ads_methods]
+/// impl A { fn sum(count: f32, #[ads_type(length_is = count)] data: &[i32]) {} }
+/// ```
+/// A text as a parameter without a length:
+/// ```compile_fail,E0277
+/// struct A;
+/// #[tcads_derive::ads_methods]
+/// impl A { fn greet(name: &str) {} }
+/// ```
 /// The same without mistakes:
 /// ```
 /// #[derive(tcads_derive::AdsType)]
@@ -165,6 +279,11 @@ pub fn derive_tcads_ads_type(input: TokenStream) -> TokenStream {
 ///     #[ads_type(bounds = 1..=4)] c: [i16; 4],
 ///     #[ads_type(range = 0..=100)] d: u8,
 ///     #[ads_type(string = 10)] e: String,
+/// }
+/// #[tcads_derive::ads_methods]
+/// impl A {
+///     fn sum(count: u32, #[ads_type(length_is = count)] data: &[i32]) {}
+///     fn greet(#[ads_type(string = 10)] name: &str) {}
 /// }
 /// ```
 #[cfg(doctest)]

@@ -4,15 +4,17 @@
 
 # TwinCAT ADS Derive Macros
 
-This crate has the derive macros for [`tcads`](https://docs.rs/tcads). Currently, there is one:
+This crate has the macros for [`tcads`](https://docs.rs/tcads) that describe PLC types, for a test or for your
+own server:
 
-| Macro     | What it does                                                                    |
-|-----------|---------------------------------------------------------------------------------|
-| `AdsType` | Turns a Rust struct or enum into a PLC type, for a test or for your own server  |
+| Macro         | What it does                                                            |
+|---------------|-------------------------------------------------------------------------|
+| `AdsType`     | Turns a Rust struct or enum into a PLC type                             |
+| `ads_methods` | Describes the functions of an `impl` block as PLC methods               |
 
 ## Installation
 
-If you use `tcads`, turn on its feature `derive`. The macro is then `tcads::derive::AdsType`:
+If you use `tcads`, turn on its feature `derive`. The macros are then in `tcads::derive`:
 
 ```toml
 [dependencies]
@@ -54,7 +56,8 @@ fn main() -> Result<(), AdsDescribeError> {
 
 `motor` is an `AdsTypeInfo`, as you would get it from a PLC. A `u16` is a `UINT`, unless you name another
 type with `as`. The [documentation of the macro](https://docs.rs/tcads-derive/latest/tcads_derive/derive.AdsType.html)
-lists all options.
+lists all options. [`ads_methods`](https://docs.rs/tcads-derive/latest/tcads_derive/attr.ads_methods.html) has an
+example with a method.
 
 ## License
 
