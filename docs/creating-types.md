@@ -415,6 +415,63 @@ Windows-1252.
 
 [Example 48][48] is a complete server that also reads and writes the values.
 
+## Loading a PLC project
+
+TwinCAT writes a `.tmc` file into the folder of a PLC project each time you build it. It has the types and variables
+of the program. Load it to write a server that stands in for the PLC. This needs the feature `tmc`:
+
+```toml
+[dependencies]
+tcads = { version = "0.3.0-alpha.1", features = ["tmc"] }
+```
+
+```rust
+use tcads::core::{AdsSymbolSet, AdsTmcFile, AdsTypeSet, AdsTypeTarget};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let text = std::fs::read_to_string("TestPlc.tmc")?;
+    let file = AdsTmcFile::parse(&text)?;
+
+    let mut types = AdsTypeSet::new(AdsTypeTarget::X64_4026);
+    let mut symbols = AdsSymbolSet::new();
+    file.add_symbols(&mut types, &mut symbols)?;
+
+    for symbol in symbols.iter() {
+        println!("{}: {}", symbol.name(), symbol.type_name());
+    }
+    Ok(())
+}
+```
+
+The file doesn't say which version of TwinCAT it is for, so you choose it. If the PLC has another pointer size than
+the file, you get an error.
+
+The variables keep the addresses of the PLC, which has several memory areas. Your server needs a buffer for each:
+
+| Variables  | Index group                         |
+|------------|-------------------------------------|
+| `AT %I`    | `IndexGroup::IO_IMAGE_INPUT_BYTES`  |
+| `AT %Q`    | `IndexGroup::IO_IMAGE_OUTPUT_BYTES` |
+| `AT %M`    | `IndexGroup::PLC_MEMORY_BYTES`      |
+| `RETAIN`   | `IndexGroup::PLC_RETAIN_BYTES`      |
+| All others | `IndexGroup::PLC_DATA_BYTES`        |
+
+A `BIT` has the next higher index group, such as `IndexGroup::PLC_MEMORY_BITS`, and its index offset is in bits.
+`symbols.memory_size_of(area)` returns the size of a buffer. [Example 49][49] is a complete server.
+
+> [!WARNING]
+> The addresses are those of the last build. If you changed the program since, or the PLC runs an older one, its
+> variables are in other places. A client should always ask the PLC.
+
+Some types of TwinCAT itself, such as `OTCID`, aren't in the file. Clients then get their bytes, such as a `DWORD`.
+To add their descriptions, load `TcBaseTypes.tmc` from your TwinCAT installation too:
+
+```rust
+let file = AdsTmcFile::parse(&project)?.with_shared_types(AdsTmcFile::parse(&base)?);
+```
+
+Start values are not loaded.
+
 ## Important notes
 
 - **Your own types have a different GUID than in TwinCAT.** TwinCAT gives every type a GUID, and how it creates
@@ -438,3 +495,4 @@ Windows-1252.
 [ads_methods]: https://docs.rs/tcads-derive/latest/tcads_derive/attr.ads_methods.html
 [47]: https://github.com/fisothemes/tcads-rs/blob/master/examples/src/bin/47_derive_types.rs
 [48]: https://github.com/fisothemes/tcads-rs/blob/master/examples/src/bin/48_server_symbols.rs
+[49]: https://github.com/fisothemes/tcads-rs/blob/master/examples/src/bin/49_server_tmc.rs
