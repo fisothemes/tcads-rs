@@ -66,6 +66,8 @@ changes.
   with `TcRpcLengthIs`.
 - `tcads-core` has `AdsType`, `AdsMethods`, `AdsTypeSet` and `AdsSymbolSet` for this, and
   `IndexGroup::PLC_DATA_BITS`.
+- `AdsTmcFile` loads the types and variables of a PLC project from its `.tmc` file, for example to write a server
+  that stands in for the PLC. Turn on the feature `tmc` of `tcads` or `tcads-core`.
 
 ### Fixes
 
