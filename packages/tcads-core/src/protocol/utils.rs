@@ -38,7 +38,7 @@ pub fn parse_ads_frame(
 /// Parses an AMS frame with an ADS response, and returns an error if its header has one.
 ///
 /// What follows the header is not a normal response then. If the router can't deliver a request, it
-/// sends the data of the request back. `tcads-server` sends no data with an error.
+/// sends the data of the request back.
 pub(crate) fn parse_ads_response(
     frame: &AmsFrame,
     expected_ads_cmd: AdsCommand,

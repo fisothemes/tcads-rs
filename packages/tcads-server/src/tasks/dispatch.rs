@@ -235,7 +235,7 @@ fn reject(request: &AdsHeader, code: AdsReturnCode, registry: &Registry) {
 #[cfg(all(test, feature = "blocking"))]
 mod tests {
     use super::*;
-    use crate::tasks::test_util::{Connection, add_notification, client, header, read, server};
+    use crate::tasks::test_util::{Connection, add_notification, client, read, result, server};
     use tcads_core::protocol::RouterState;
     use tcads_core::{AmsAddr, StateFlag};
 
@@ -365,7 +365,7 @@ mod tests {
             connection.request(&delete(client(1), handle)),
             AdsRequest::NotificationClosed { handle, .. } if handle == notifier.handle()
         ));
-        assert_eq!(header(&connection.answer()).error_code(), AdsReturnCode::Ok);
+        assert_eq!(result(&connection.answer()), AdsReturnCode::Ok);
         assert!(!notifier.is_open());
     }
 

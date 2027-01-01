@@ -6,6 +6,11 @@
 
 use super::registry::{PendingRequest, Registry, RequestId};
 use std::marker::PhantomData;
+use tcads_core::protocol::{
+    AdsAddDeviceNotificationResponse, AdsDeleteDeviceNotificationResponse,
+    AdsReadDeviceInfoResponse, AdsReadResponse, AdsReadStateResponse, AdsReadWriteResponse,
+    AdsWriteControlResponse, AdsWriteResponse,
+};
 use tcads_core::{
     AdsCommand, AdsHeader, AdsReturnCode, AmsAddr, AmsCommand, AmsFrame, InvokeId, StateFlag,
 };
@@ -161,7 +166,8 @@ pub trait FromRequest<R>: Sized {
     fn from_request(req: &R, registry: Registry) -> Self;
 }
 
-/// Builds a response that carries `code` in its header and no payload.
+/// Builds a response with an error. As in TwinCAT, `code` is the result in the data, and the rest of
+/// the data is zero. For a command without a known response, `code` is in the header instead.
 ///
 /// Every error the server sends is built here: by [`Responder::err`], by the [`Registry`] when it
 /// aborts a request, and by the reader when it rejects a request itself.
@@ -172,28 +178,50 @@ pub fn error_resp_frame(
     invoke_id: InvokeId,
     code: AdsReturnCode,
 ) -> AmsFrame {
+    let length = match command {
+        AdsCommand::AdsReadDeviceInfo => AdsReadDeviceInfoResponse::PAYLOAD_SIZE,
+        AdsCommand::AdsRead => AdsReadResponse::MIN_PAYLOAD_SIZE,
+        AdsCommand::AdsWrite => AdsWriteResponse::PAYLOAD_SIZE,
+        AdsCommand::AdsReadState => AdsReadStateResponse::PAYLOAD_SIZE,
+        AdsCommand::AdsWriteControl => AdsWriteControlResponse::PAYLOAD_SIZE,
+        AdsCommand::AdsAddDeviceNotification => AdsAddDeviceNotificationResponse::PAYLOAD_SIZE,
+        AdsCommand::AdsDeleteDeviceNotification => {
+            AdsDeleteDeviceNotificationResponse::PAYLOAD_SIZE
+        }
+        AdsCommand::AdsReadWrite => AdsReadWriteResponse::MIN_PAYLOAD_SIZE,
+        _ => 0,
+    };
+    let (header_code, mut data) = match length {
+        0 => (code, Vec::new()),
+        _ => (AdsReturnCode::Ok, code.to_bytes().to_vec()),
+    };
+    data.resize(length, 0);
+
     let header = AdsHeader::new(
         target,
         source,
         command,
         StateFlag::tcp_ads_response(),
-        0,
-        code,
+        length as u32,
+        header_code,
         invoke_id,
     );
-    AmsFrame::new(AmsCommand::AdsCommand, header.to_bytes())
+    AmsFrame::new(
+        AmsCommand::AdsCommand,
+        [&header.to_bytes()[..], &data].concat(),
+    )
 }
 
 #[cfg(all(test, feature = "blocking"))]
 mod tests {
+    use super::*;
     use crate::Error;
     use crate::tasks::AdsRequest;
     use crate::tasks::test_util::{Connection, client, header, read, server};
     use tcads_core::protocol::{
-        AdsReadDeviceInfoRequest, AdsReadDeviceInfoResponse, AdsReadResponse, AdsReadStateRequest,
-        AdsReadStateResponse, AdsWriteRequestOwned, AdsWriteResponse,
+        AdsReadDeviceInfoRequest, AdsReadStateRequest, AdsWriteRequestOwned,
     };
-    use tcads_core::{AdsDeviceVersion, AdsReturnCode, AdsState};
+    use tcads_core::{AdsDeviceVersion, AdsState};
 
     #[test]
     fn an_answer_goes_back_to_the_client() {
@@ -233,6 +261,40 @@ mod tests {
             }
             connection.assert_refused(client(1), 2, sent);
         }
+    }
+
+    /// Every response type has to be able to read its error.
+    #[test]
+    fn an_error_is_the_result_of_the_response() {
+        let code = AdsReturnCode::AdsErrDeviceInvalidOffset;
+        let refused = |command| error_resp_frame(client(1), server(), command, 7, code);
+        macro_rules! check {
+            ($($command:ident: $response:ident),* $(,)?) => {$(
+                let frame = refused(AdsCommand::$command);
+                let response = $response::try_from(&frame).unwrap();
+                assert_eq!(response.result(), code);
+                assert_eq!(response.header().error_code(), AdsReturnCode::Ok);
+            )*};
+        }
+        check! {
+            AdsReadDeviceInfo: AdsReadDeviceInfoResponse,
+            AdsRead: AdsReadResponse,
+            AdsWrite: AdsWriteResponse,
+            AdsReadState: AdsReadStateResponse,
+            AdsWriteControl: AdsWriteControlResponse,
+            AdsAddDeviceNotification: AdsAddDeviceNotificationResponse,
+            AdsDeleteDeviceNotification: AdsDeleteDeviceNotificationResponse,
+            AdsReadWrite: AdsReadWriteResponse,
+        }
+
+        // The bytes that a TwinCAT 3 PLC sends for a read.
+        let frame = refused(AdsCommand::AdsRead);
+        assert_eq!(frame.payload()[32..], [0x03, 0x07, 0, 0, 0, 0, 0, 0]);
+
+        // The data of an unknown command is unknown too.
+        let unknown = refused(AdsCommand::from(99));
+        assert_eq!(header(&unknown).error_code(), code);
+        assert_eq!(header(&unknown).length(), 0);
     }
 
     #[test]
@@ -303,7 +365,6 @@ mod tests {
         assert_eq!(response.device_name().to_string(), "Rust Server");
 
         assert!(answer("A name with more than 15 characters").is_err());
-        let code = header(&connection.answer()).error_code();
-        assert_eq!(code, AdsReturnCode::AdsErrDeviceAborted);
+        connection.assert_refused(client(1), 1, AdsReturnCode::AdsErrDeviceAborted);
     }
 }

@@ -83,9 +83,10 @@ impl Connection {
 
     /// Checks that the server only sent this error, to `client` and with this invoke ID.
     pub fn assert_refused(&self, client: AmsAddr, invoke_id: InvokeId, code: AdsReturnCode) {
-        let header = header(&self.answer());
+        let frame = self.answer();
+        let header = header(&frame);
         assert_eq!((*header.target(), *header.source()), (client, server()));
-        assert_eq!((header.invoke_id(), header.error_code()), (invoke_id, code));
+        assert_eq!((header.invoke_id(), result(&frame)), (invoke_id, code));
         assert!(header.state_flags().is_response());
     }
 }
@@ -99,6 +100,18 @@ pub fn frames(ready: &[Ready]) -> Vec<AmsFrame> {
 
 pub fn header(frame: &AmsFrame) -> AdsHeader {
     AdsHeader::parse_prefix(frame.payload()).unwrap().0
+}
+
+/// The result of a response. It is in the data, or in the header if there is no data.
+pub fn result(frame: &AmsFrame) -> AdsReturnCode {
+    let (header, data) = AdsHeader::parse_prefix(frame.payload()).unwrap();
+    match data.first_chunk::<4>() {
+        Some(code) => {
+            assert_eq!(header.error_code(), AdsReturnCode::Ok);
+            AdsReturnCode::from(u32::from_le_bytes(*code))
+        }
+        None => header.error_code(),
+    }
 }
 
 /// The client, and the handle and data of each sample in a notification frame.

@@ -37,6 +37,9 @@ changes.
 - A request that your code doesn't answer gets the error `AdsErrDeviceSrvNotSupp`, as with Beckhoff's .NET
   library. Before, it was `AdsErrDeviceAborted`, which now means that the server shut down or that `ok` returned
   an error.
+- Errors are now in the data of the response, as TwinCAT sends them. Before, they were in the ADS header. This
+  only matters to programs that read the frames themselves. With `tcads-core`, `result` returns the error, no
+  longer `ProtocolError::HeaderError`.
 
 **`tcads-client`**
 

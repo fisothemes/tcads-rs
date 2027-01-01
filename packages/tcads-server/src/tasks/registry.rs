@@ -452,7 +452,7 @@ impl Drop for CloseOnDrop {
 #[cfg(all(test, feature = "blocking"))]
 mod tests {
     use super::*;
-    use crate::tasks::test_util::{Connection, client, header, samples, server};
+    use crate::tasks::test_util::{Connection, client, header, result, samples, server};
     use std::sync::mpsc::channel;
     use tcads_core::AmsCommand;
 
@@ -536,12 +536,10 @@ mod tests {
         assert!(notifier.is_open());
 
         assert!(registry.unsubscribe_client(handle, client(1), 5));
-        let answer = header(&connection.answer());
+        let frame = connection.answer();
+        let answer = header(&frame);
         assert_eq!(answer.command_id(), AdsCommand::AdsDeleteDeviceNotification);
-        assert_eq!(
-            (answer.invoke_id(), answer.error_code()),
-            (5, AdsReturnCode::Ok)
-        );
+        assert_eq!((answer.invoke_id(), result(&frame)), (5, AdsReturnCode::Ok));
         assert!(!notifier.is_open());
     }
 
@@ -579,9 +577,8 @@ mod tests {
         let handle = notifier.handle().as_u32();
         let last = vec![(handle, vec![1]), (handle, vec![])];
         assert_eq!(samples(&sent[1]), (client(3), last));
-        let aborted = header(&sent[2]);
-        assert_eq!(aborted.error_code(), AdsReturnCode::AdsErrDeviceAborted);
-        assert_eq!(aborted.invoke_id(), 2);
+        assert_eq!(result(&sent[2]), AdsReturnCode::AdsErrDeviceAborted);
+        assert_eq!(header(&sent[2]).invoke_id(), 2);
         assert_eq!(sent[3], PortCloseRequest::new(26777).into_frame());
     }
 
