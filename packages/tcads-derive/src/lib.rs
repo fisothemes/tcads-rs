@@ -74,7 +74,7 @@ use syn::{DeriveInput, ItemImpl, parse_macro_input};
 /// | `range = 0..=100` | An integer that has only these values, like `INT (0..100)` |
 /// | `unchecked` | Turns off the check whether the Rust type can hold the PLC type |
 /// | `attribute("name", "value")` | An attribute of the PLC code |
-/// | `extends` | The first field is what the type `EXTENDS`. Its fields become fields of this type |
+/// | `extends` | The first field is what the type `EXTENDS`. Its fields and methods become those of this type |
 /// | `hidden` | The field needs space, but a client does not see it |
 /// | `skip` | The field does not exist in the PLC |
 /// | `persistent`, `ignore_persistent`, `init_on_reset` | What the PLC does with the value when it restarts |

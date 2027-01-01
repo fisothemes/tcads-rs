@@ -54,6 +54,8 @@ pub use ads::{
     SumWriteRequestOwned, SumWriteResponse, SymbolHandle, WinRegistryHive, WinRegistryValue,
     WinRegistryValueType, WindowsFileTime,
 };
+#[cfg(feature = "tmc")]
+pub use ads::{AdsTmcError, AdsTmcFile};
 pub use ams::{
     AmsAddr, AmsCommand, AmsError, AmsNetId, AmsPort, AmsTcpHeader, RouterState, RuntimeType,
 };

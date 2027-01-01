@@ -19,6 +19,8 @@ pub(crate) use formatter::{
     EXTENDS, IMPLEMENTS, array_field_flags, indirect_field_flags, interface_field_flags, invalid,
     is_indirect_name,
 };
+#[cfg(feature = "tmc")]
+pub(crate) use formatter::{PASSED_ON, integer_range};
 pub use methods::{AdsMethodFormatter, AdsMethods, AdsMethodsFormatter, AdsParamOptions};
 pub use target::AdsTypeTarget;
 

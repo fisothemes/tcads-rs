@@ -52,6 +52,8 @@ pub use coe::{
 pub use command::AdsCommand;
 pub use device_state::{AdsState, DeviceState};
 pub use device_version::AdsDeviceVersion;
+#[cfg(feature = "tmc")]
+pub use error::AdsTmcError;
 pub use error::{
     AdsCoeError, AdsCommandError, AdsDescribeError, AdsDeviceVersionError, AdsError,
     AdsEtherCatError, AdsEventError, AdsFileEntryError, AdsFileHandleError, AdsFileStatusError,
@@ -107,6 +109,8 @@ pub use sum::{
     SumReadWriteResponse, SumReadWriteResponseIter, SumReadWriteResponseOwned, SumWriteIter,
     SumWriteRequest, SumWriteRequestOwned, SumWriteResponse,
 };
+#[cfg(feature = "tmc")]
+pub use symbol::AdsTmcFile;
 pub use symbol::{
     AdsArrayInfo, AdsAttribute, AdsEnumInfo, AdsFieldInfo, AdsMethodFlags, AdsMethodInfo,
     AdsMethodParamFlags, AdsMethodParamInfo, AdsMethodReturnTypeInfo, AdsMethods,

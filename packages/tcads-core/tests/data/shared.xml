@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Written by hand for the tests, in the format of TwinCAT's `TcBaseTypes.tmc` -->
+<TcModuleClass>
+	<DataTypes>
+		<DataType>
+			<Name GUID="{18071995-0000-0000-0000-000000000008}" IecBaseType="true">UDINT</Name>
+			<BitSize>32</BitSize>
+			<BaseType GUID="{FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF}"/>
+		</DataType>
+		<DataType>
+			<Name GUID="{18071995-0000-0000-0000-00000000000F}" Namespace="Shared">OTCID</Name>
+			<BitSize>32</BitSize>
+			<BaseType GUID="{18071995-0000-0000-0000-000000000008}">UDINT</BaseType>
+		</DataType>
+		<DataType>
+			<Name>ST_NotUsed</Name>
+			<BitSize>8</BitSize>
+			<SubItem>
+				<Name>n</Name>
+				<Type>BYTE</Type>
+			</SubItem>
+		</DataType>
+	</DataTypes>
+</TcModuleClass>

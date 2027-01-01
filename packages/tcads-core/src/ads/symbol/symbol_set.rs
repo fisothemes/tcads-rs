@@ -110,7 +110,8 @@ impl AdsSymbolSet {
     /// Finds a variable or a part of one, such as `MAIN.arMotors[2].fSpeed`.
     ///
     /// A `BIT` has the index group [`IndexGroup::PLC_DATA_BITS`], and its index offset is in bits. All
-    /// other variables are in [`IndexGroup::PLC_DATA_BYTES`].
+    /// other variables are in [`IndexGroup::PLC_DATA_BYTES`]. Only variables from a `.tmc` file can have other
+    /// index groups, see [`memory_size_of`](Self::memory_size_of).
     ///
     /// Returns `None` for something behind a pointer or reference, and for a field that is not stored.
     pub fn find(&self, types: &AdsTypeSet, path: &str) -> Option<AdsSymbolInfo> {
@@ -118,16 +119,58 @@ impl AdsSymbolSet {
             return Some(symbol.clone());
         }
         let place = self.locate(types, path)?;
-        let mut info = describe(types, path, place.model, place.offset, place.bit).ok()?;
+        let mut info = describe(
+            types,
+            path,
+            place.model,
+            place.group,
+            place.offset,
+            place.bit,
+        )
+        .ok()?;
         if place.is_field {
             info.data_type_id = place.model.field_type_id;
         }
         Some(info)
     }
 
-    /// The number of bytes that the variables need.
+    /// The number of bytes that the variables in [`IndexGroup::PLC_DATA_BYTES`] need. These are all variables
+    /// that you add yourself.
     pub fn memory_size(&self) -> usize {
         self.end as usize
+    }
+
+    /// The number of bytes that the variables in one memory area need. Variables from a `.tmc` file can be in
+    /// several:
+    ///
+    /// | Area                                     | Variables                         |
+    /// |------------------------------------------|-----------------------------------|
+    /// | [`IndexGroup::PLC_DATA_BYTES`]           | All that are not in another area  |
+    /// | [`IndexGroup::PLC_MEMORY_BYTES`]         | `AT %M`                           |
+    /// | [`IndexGroup::PLC_RETAIN_BYTES`]         | `RETAIN`                          |
+    /// | [`IndexGroup::IO_IMAGE_INPUT_BYTES`]     | `AT %I`                           |
+    /// | [`IndexGroup::IO_IMAGE_OUTPUT_BYTES`]    | `AT %Q`                           |
+    ///
+    /// A server needs a buffer for each area. The index group of a `BIT` is one higher, but it is in the same
+    /// buffer.
+    ///
+    /// The size includes the space before the first variable. TwinCAT starts inputs at 128000 and outputs at
+    /// 256000.
+    pub fn memory_size_of(&self, area: IndexGroup) -> usize {
+        if area == IndexGroup::PLC_DATA_BYTES {
+            return self.memory_size();
+        }
+        let ends = self.iter().filter_map(|info| {
+            let offset = info.index_offset().as_u32() as usize;
+            if info.index_group() == area {
+                Some(offset + info.size() as usize)
+            } else if info.index_group() == bit_group(area) {
+                Some(offset / 8 + 1)
+            } else {
+                None
+            }
+        });
+        ends.max().unwrap_or(0)
     }
 
     /// The bytes of all variables, sorted by name. This is the answer to `IndexGroup::SYMBOL_UPLOAD`.
@@ -175,6 +218,30 @@ impl AdsSymbolSet {
         )
     }
 
+    /// Takes variables that already have an address.
+    #[cfg(feature = "tmc")]
+    pub(super) fn fill(&mut self, infos: Vec<AdsSymbolInfo>) -> Result {
+        for info in infos {
+            let key = key(info.name());
+            if self.symbols.contains_key(&key) {
+                let name = info.name().into();
+                return Err(AdsDescribeError::NameAlreadyUsed { name });
+            }
+            let offset = info.index_offset().as_u32();
+            let end = if info.index_group() == IndexGroup::PLC_DATA_BYTES {
+                let end = offset.checked_add(info.size());
+                end.ok_or_else(|| too_large(info.name()))?
+            } else if info.index_group() == IndexGroup::PLC_DATA_BITS {
+                offset / 8 + 1
+            } else {
+                0
+            };
+            self.end = self.end.max(end);
+            self.symbols.insert(key, info);
+        }
+        Ok(())
+    }
+
     fn add_one(&mut self, types: &AdsTypeSet, name: &str, type_name: &str) -> Result {
         let model = types.model(type_name)?;
         let start = self.next_start(name, model.align)?;
@@ -212,7 +279,7 @@ impl AdsSymbolSet {
         if model.size == 0 {
             return Ok(None);
         }
-        let entry = describe(types, name, model, offset, None)?;
+        let entry = describe(types, name, model, IndexGroup::PLC_DATA_BYTES, offset, None)?;
         Ok(Some((key(name), entry)))
     }
 
@@ -225,6 +292,7 @@ impl AdsSymbolSet {
 
         let mut place = Place {
             model: types.model(symbol.type_name()).ok()?,
+            group: symbol.index_group(),
             offset: symbol.index_offset().as_u32(),
             bit: None,
             is_field: false,
@@ -251,6 +319,8 @@ const NOT_STORED: AdsTypeFlags = AdsTypeFlags::STATIC.union(AdsTypeFlags::PROP_I
 /// A part of a variable.
 struct Place<'t> {
     model: &'t TypeModel,
+    /// The index group of the memory area, for everything but a `BIT`.
+    group: IndexGroup,
     offset: u32,
     /// The bit inside the byte at `offset`.
     bit: Option<u32>,
@@ -313,10 +383,17 @@ fn without_alias<'t>(types: &'t AdsTypeSet, mut model: &'t TypeModel) -> Option<
     Some(model)
 }
 
-fn describe(
+/// The index group for a `BIT` in the same memory area.
+fn bit_group(area: IndexGroup) -> IndexGroup {
+    area.as_u32().wrapping_add(1).into()
+}
+
+/// Describes a variable, or a part of one, in the memory area `area`.
+pub(super) fn describe(
     types: &AdsTypeSet,
     name: &str,
     model: &TypeModel,
+    area: IndexGroup,
     offset: u32,
     bit: Option<u32>,
 ) -> Result<AdsSymbolInfo> {
@@ -351,17 +428,17 @@ fn describe(
     let (index_group, index_offset) = match bit {
         Some(bit) => {
             let offset = offset.checked_mul(8).ok_or_else(|| too_large(name))?;
-            (IndexGroup::PLC_DATA_BITS, offset + bit)
+            (bit_group(area), offset + bit)
         }
-        None => (IndexGroup::PLC_DATA_BYTES, offset),
+        None => (area, offset),
     };
 
     let mut info = AdsSymbolInfo {
         index_group,
         index_offset: index_offset.into(),
         size: model.size,
-        // A pointer has the ID of its target only as a field
-        data_type_id: if model.is_indirect {
+        // A pointer has the ID of its target only as a field, or if the target is an array without a name
+        data_type_id: if model.is_indirect && !model.type_name.starts_with("ARRAY ") {
             AdsTypeId::BigType
         } else {
             model.field_type_id
@@ -376,10 +453,15 @@ fn describe(
         refactor_infos: Vec::new(),
         rest: Vec::new(),
     };
-    // The length of an entry is a multiple of 8
-    let length = info.to_vec(target.encoding()).len();
-    info.rest = vec![0; length.next_multiple_of(8) - length];
+    fill_up(&mut info, target.encoding());
     Ok(info)
+}
+
+/// The length of an entry is a multiple of 8.
+pub(super) fn fill_up(info: &mut AdsSymbolInfo, encoding: AdsStringEncoding) {
+    info.rest.clear();
+    let length = info.to_vec(encoding).len();
+    info.rest = vec![0; length.next_multiple_of(8) - length];
 }
 
 fn invalid(name: &str, reason: &str) -> AdsDescribeError {
@@ -444,6 +526,8 @@ mod tests {
             ("e", "POINTER TO ITcUnknown", 0x8088, 1, BigType),
             ("f", "REFERENCE TO ITcUnknown", 0x808c, 1, BigType),
             ("g", "POINTER TO I_Thing", 0x8088, 1, BigType),
+            ("i", "POINTER TO ARRAY [0..3] OF INT", 0x8008, 9, Int16),
+            ("j", "REFERENCE TO ARRAY [-5..-3] OF INT", 0x800c, 9, Int16),
         ] {
             symbols.add_named(&mut types, name, type_name)?;
             let info = symbols.get(name).unwrap();

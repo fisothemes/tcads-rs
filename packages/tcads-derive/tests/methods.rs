@@ -484,3 +484,49 @@ fn generic_types() -> Result {
     );
     Ok(())
 }
+
+#[derive(AdsType)]
+#[ads_type(name = "FB_Base", function_block, methods)]
+struct BaseBlock;
+
+#[ads_methods]
+impl BaseBlock {
+    #[ads_type(name = "Reset")]
+    fn reset(&self) {}
+    #[ads_type(name = "Stop")]
+    fn stop(&self) {}
+}
+
+#[derive(AdsType)]
+#[ads_type(name = "FB_Kid", function_block, methods)]
+struct KidBlock {
+    #[ads_type(extends)]
+    base: BaseBlock,
+}
+
+#[ads_methods]
+impl KidBlock {
+    #[ads_type(name = "Start")]
+    fn start(&self) {}
+    #[ads_type(name = "Stop")]
+    fn stop(&self) -> bool {
+        true
+    }
+}
+
+/// As for `FB_TcMessage` of Beckhoff, which extends `FB_TcEventBase`.
+#[test]
+fn the_methods_of_the_base_come_first() -> Result {
+    let mut types = AdsTypeSet::new(AdsTypeTarget::X64_4026);
+    let kid = types.add::<KidBlock>()?;
+    let methods: Vec<_> = kid
+        .method_infos()
+        .iter()
+        .map(|method| (method.name(), method.return_type().is_some()))
+        .collect();
+    assert_eq!(
+        methods,
+        [("Reset", false), ("Start", false), ("Stop", true)]
+    );
+    Ok(())
+}

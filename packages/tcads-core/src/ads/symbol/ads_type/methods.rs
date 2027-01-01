@@ -52,6 +52,8 @@ pub struct AdsMethodsFormatter<'a> {
     /// The function block, for error messages.
     pub(super) type_name: &'a str,
     pub(super) methods: &'a mut Vec<MethodModel>,
+    /// How many of the methods are from the base.
+    pub(super) inherited: &'a mut usize,
     pub(super) error: &'a mut Option<AdsDescribeError>,
 }
 
@@ -62,11 +64,18 @@ impl AdsMethodsFormatter<'_> {
     /// the error.
     pub fn method(&mut self, name: &str) -> AdsMethodFormatter<'_> {
         let mut others = self.methods.iter();
-        if others.any(|other| other.name.eq_ignore_ascii_case(name)) {
-            self.error.get_or_insert(already_used(name));
+        if let Some(at) = others.position(|other| other.name.eq_ignore_ascii_case(name)) {
+            // A method replaces the one of the base
+            if at < *self.inherited {
+                self.methods.remove(at);
+                *self.inherited -= 1;
+            } else {
+                self.error.get_or_insert(already_used(name));
+            }
         }
         self.methods.push(MethodModel {
             name: name.into(),
+            number: None,
             comment: String::new(),
             attributes: Vec::new(),
             return_type: None,
@@ -97,6 +106,13 @@ impl AdsMethodFormatter<'_> {
     /// Sets the comment of the method.
     pub fn comment(self, comment: &str) -> Self {
         self.method.comment = comment.into();
+        self
+    }
+
+    /// Sets the place in the table of methods, which TwinCAT decides.
+    #[cfg(feature = "tmc")]
+    pub(crate) fn number(self, number: Option<u32>) -> Self {
+        self.method.number = number;
         self
     }
 
@@ -273,10 +289,13 @@ impl AdsMethodFormatter<'_> {
             }
             None => 0,
         };
-        if direction == IN_OUT && options.rpc_direction.is_none() {
+        if direction == IN_OUT && options.rpc_direction.is_none() && !options.is_reference {
             param = self.set.named(&format!("REFERENCE TO {}", param.name))?;
         }
 
+        if options.has_no_direction {
+            direction = AdsMethodParamFlags::empty();
+        }
         self.method.params.push(ParamModel {
             name: name.into(),
             type_name: param.name,
@@ -327,9 +346,25 @@ pub struct AdsParamOptions {
     attributes: Vec<Attribute>,
     length: Option<String>,
     rpc_direction: Option<AdsMethodParamFlags>,
+    /// The type of a `VAR_IN_OUT` is already given as `REFERENCE TO T`.
+    is_reference: bool,
+    /// TwinCAT does not say whether it is an input.
+    has_no_direction: bool,
 }
 
 impl AdsParamOptions {
+    #[cfg(feature = "tmc")]
+    pub(crate) fn has_no_direction(mut self) -> Self {
+        self.has_no_direction = true;
+        self
+    }
+
+    #[cfg(feature = "tmc")]
+    pub(crate) fn already_reference(mut self) -> Self {
+        self.is_reference = true;
+        self
+    }
+
     /// Sets the comment.
     pub fn comment(mut self, comment: &str) -> Self {
         self.comment = comment.into();

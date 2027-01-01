@@ -107,6 +107,8 @@ pub(crate) struct ValueModel {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct MethodModel {
     pub name: String,
+    /// The place in the table of methods, if it is known.
+    pub number: Option<u32>,
     pub comment: String,
     pub attributes: Vec<Attribute>,
     pub return_type: Option<String>,
@@ -205,6 +207,7 @@ impl TypeModel {
             info.field_infos.push(field.info(target, index, guid)?);
         }
         for (index, method) in (FIRST_METHOD..).zip(&self.methods) {
+            let index = method.number.unwrap_or(index);
             info.method_infos
                 .push(method.info(target, index, &mut part)?);
         }

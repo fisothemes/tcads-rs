@@ -11,6 +11,8 @@ pub mod symbol_flags;
 pub mod symbol_handle;
 pub mod symbol_info;
 pub mod symbol_set;
+#[cfg(feature = "tmc")]
+pub mod tmc;
 pub mod type_category;
 pub mod type_flags;
 pub mod type_id;
@@ -36,6 +38,8 @@ pub use symbol_flags::{AdsSymbol2Flags, AdsSymbolFlags};
 pub use symbol_handle::SymbolHandle;
 pub use symbol_info::{AdsSymbolInfo, AdsSymbolInfoIterator, AdsSymbolInfoIteratorOwned};
 pub use symbol_set::AdsSymbolSet;
+#[cfg(feature = "tmc")]
+pub use tmc::AdsTmcFile;
 pub use type_category::AdsTypeCategory;
 pub use type_flags::AdsTypeFlags;
 pub use type_id::AdsTypeId;

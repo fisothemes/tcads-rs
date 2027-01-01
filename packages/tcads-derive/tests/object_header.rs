@@ -61,7 +61,7 @@ function_block!(Grandchild: Nothing, "FB_Grandchild", [A], 24, 48);
 function_block!(KidOfA: One, "FB_KidOfA", [Kid], 20, 40);
 function_block!(AOfKid: OnlyKid, "FB_AOfKid", [A], 20, 40);
 
-/// The size, where the last field starts, and the interfaces as the PLC sends them.
+/// The size, where the last field starts, and the interfaces. A PLC sends those of the base first.
 fn header<T: AdsType>(types: &mut AdsTypeSet) -> Result<(u32, u32, Vec<String>)> {
     let info = types.add::<T>()?;
     let last = info.field_infos().last().map_or(0, |field| field.offset());
@@ -95,14 +95,14 @@ fn an_interface_of_the_base_needs_no_second_pointer() -> Result {
     let types = &mut types;
     let one = |names: &str| vec![names.to_string()];
 
-    assert_eq!(header::<Other>(types)?, (40, 32, one("I_B")));
+    assert_eq!(header::<Other>(types)?, (40, 32, one("I_A;I_B")));
     assert_eq!(header::<Same>(types)?, (32, 24, one("I_A")));
-    assert_eq!(header::<Both>(types)?, (40, 32, one("I_B;I_A")));
-    assert_eq!(header::<Nothing>(types)?, (40, 32, vec![]));
-    assert_eq!(header::<Grandchild>(types)?, (48, 40, one("I_A")));
+    assert_eq!(header::<Both>(types)?, (40, 32, one("I_A;I_B")));
+    assert_eq!(header::<Nothing>(types)?, (40, 32, one("I_A;I_B")));
+    assert_eq!(header::<Grandchild>(types)?, (48, 40, one("I_A;I_B")));
     // An interface that extends another one is not the same
-    assert_eq!(header::<KidOfA>(types)?, (40, 32, one("I_Kid")));
-    assert_eq!(header::<AOfKid>(types)?, (40, 32, one("I_A")));
+    assert_eq!(header::<KidOfA>(types)?, (40, 32, one("I_A;I_Kid")));
+    assert_eq!(header::<AOfKid>(types)?, (40, 32, one("I_Kid;I_A")));
     Ok(())
 }
 

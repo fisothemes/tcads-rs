@@ -271,6 +271,8 @@ fn main() -> Result<(), AdsDescribeError> {
 [`tcads-derive`](https://docs.rs/tcads-derive) creates them from Rust structs and enums. See the guide
 [Creating PLC types and variables][types].
 
+With the feature `tmc`, `AdsTmcFile` loads them from the `.tmc` file of a PLC project.
+
 ## Return codes
 
 `AdsReturnCode` has the error codes of the AMS router, ADS and the real-time system, each with a

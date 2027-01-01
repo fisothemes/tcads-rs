@@ -4,7 +4,7 @@ use super::{AdsMethods, AdsMethodsFormatter, AdsType, AdsTypeTarget, Result, gui
 use crate::ads::error::AdsDescribeError;
 
 /// The flags that a struct takes over from its fields.
-const PASSED_ON: AdsTypeFlags = AdsTypeFlags::TCOM_INTERFACE_PTR
+pub(crate) const PASSED_ON: AdsTypeFlags = AdsTypeFlags::TCOM_INTERFACE_PTR
     .union(AdsTypeFlags::PLC_POINTER_TYPE)
     .union(AdsTypeFlags::CONTAINS_ONLINE_CHANGE_PTR_REF);
 
@@ -34,7 +34,7 @@ const PASSED_ON: AdsTypeFlags = AdsTypeFlags::TCOM_INTERFACE_PTR
 /// }
 /// ```
 pub struct AdsTypeFormatter<'a> {
-    set: &'a mut AdsTypeSet,
+    pub(crate) set: &'a mut AdsTypeSet,
     name: String,
     comment: String,
     guid: Option<Guid>,
@@ -213,6 +213,10 @@ impl<'a> AdsTypeFormatter<'a> {
     /// Another name for `T`.
     pub fn alias<T: AdsType>(&mut self) -> Result {
         let base = self.set.need::<T>()?;
+        self.alias_of(base)
+    }
+
+    pub(crate) fn alias_of(&mut self, base: TypeModel) -> Result {
         let mut model = self.model(base.size, base.align, base.type_id);
         model.flags = base.flags;
         if base.is_indirect {
@@ -233,16 +237,26 @@ impl<'a> AdsTypeFormatter<'a> {
     /// A type that has only some of the values of the integer type `T`, such as `INT (0..100)`.
     pub fn sub_range<T: AdsType>(&mut self, low: i128, high: i128) -> Result {
         let base = self.set.need::<T>()?;
+        self.sub_range_of(base, low, high)
+    }
+
+    pub(crate) fn sub_range_of(&mut self, base: TypeModel, low: i128, high: i128) -> Result {
         let range = integer_range(&base)
             .ok_or_else(|| invalid(&self.name, "only an integer type can have a range"))?;
         if low > high || !range.contains(&low) || !range.contains(&high) {
             return Err(invalid(&self.name, "the range does not fit in the type"));
         }
+        // TwinCAT sends large limits of unsigned types as negative numbers
+        let limit = |limit: i128| match base.size {
+            4 => (limit as i32).to_string(),
+            8 => (limit as i64).to_string(),
+            _ => limit.to_string(),
+        };
         let mut model = self.model(base.size, base.align, base.type_id);
         model.type_name = base.name;
         model.attributes = vec![
-            ("LowerBorder".into(), low.to_string()),
-            ("UpperBorder".into(), high.to_string()),
+            ("LowerBorder".into(), limit(low)),
+            ("UpperBorder".into(), limit(high)),
         ];
         self.set.put(model)
     }
@@ -279,6 +293,10 @@ impl<'a> AdsTypeFormatter<'a> {
     /// An enum that is stored as the integer type `T`.
     pub fn enumeration<T: AdsType>(&mut self) -> AdsEnumFormatter<'_> {
         let base = self.set.need::<T>();
+        self.enumeration_of(base)
+    }
+
+    pub(crate) fn enumeration_of(&mut self, base: Result<TypeModel>) -> AdsEnumFormatter<'_> {
         AdsEnumFormatter {
             model: self.model(0, 1, AdsTypeId::BigType),
             set: self.set,
@@ -316,6 +334,7 @@ impl<'a> AdsTypeFormatter<'a> {
             is_union,
             pack: 8,
             bits: 0,
+            inherited_methods: 0,
             has_content: false,
             size: None,
             error: None,
@@ -492,12 +511,14 @@ pub(crate) const EXTENDS: &str = "TcExtends";
 /// one `?`.
 #[must_use = "call `finish` at the end"]
 pub struct AdsStructFormatter<'a> {
-    set: &'a mut AdsTypeSet,
+    pub(crate) set: &'a mut AdsTypeSet,
     model: TypeModel,
     is_union: bool,
     pack: u32,
     /// Where the next field can start.
     bits: u64,
+    /// How many of the methods are from the base. They come first.
+    inherited_methods: usize,
     /// There is already something that `pack` or `extends` would move.
     has_content: bool,
     size: Option<u32>,
@@ -522,6 +543,15 @@ impl AdsStructFormatter<'_> {
         }
         self.pack = bytes.max(1);
         self.attribute("pack_mode", &bytes.to_string())
+    }
+
+    /// Like [`pack`](Self::pack), for a type that already has the attribute. Other numbers count as 8.
+    #[cfg(feature = "tmc")]
+    pub(crate) fn packed(mut self, bytes: u32) -> Self {
+        if [0, 1, 2, 4].contains(&bytes) {
+            self.pack = bytes.max(1);
+        }
+        self
     }
 
     /// Sets the size in bytes, if the type has free space at its end that does not follow from its
@@ -586,9 +616,14 @@ impl AdsStructFormatter<'_> {
         self
     }
 
-    /// Starts with the fields of `T`, like `EXTENDS`. Call this before you add fields.
-    pub fn extends<T: AdsType>(mut self) -> Self {
-        let base = match self.set.need::<T>() {
+    /// Starts with the fields and methods of `T`, like `EXTENDS`. Call this before you add any.
+    pub fn extends<T: AdsType>(self) -> Self {
+        let base = self.set.need::<T>();
+        self.extends_of(base)
+    }
+
+    pub(crate) fn extends_of(mut self, base: Result<TypeModel>) -> Self {
+        let base = match base {
             Ok(base) => base,
             Err(error) => {
                 self.fail(error);
@@ -606,17 +641,27 @@ impl AdsStructFormatter<'_> {
         self.model.align = self.model.align.max(base.align);
         self.model.contains |= base.contains;
         self.model.fields = base.fields;
+        self.model.methods = base.methods;
+        self.inherited_methods = self.model.methods.len();
         self.model.interfaces = base.interfaces;
         if self.set.target().is_4026() {
             self = self.attribute(EXTENDS, &base.name);
         }
+        let mut attributes = base.attributes.into_iter();
+        let implements = attributes.find(|(name, _)| name == IMPLEMENTS);
+        self.model.attributes.extend(implements);
         self
     }
 
     /// Adds the interface `T` to a function block, like `IMPLEMENTS`. It needs the space of one
     /// pointer, unless the base of the function block already has it. Call this before you add fields.
-    pub fn implements<T: AdsType>(mut self) -> Self {
-        let interface = match self.set.need::<T>() {
+    pub fn implements<T: AdsType>(self) -> Self {
+        let interface = self.set.need::<T>();
+        self.implements_of(interface)
+    }
+
+    pub(crate) fn implements_of(mut self, interface: Result<TypeModel>) -> Self {
+        let interface = match interface {
             Ok(interface) => interface,
             Err(error) => {
                 self.fail(error);
@@ -636,8 +681,13 @@ impl AdsStructFormatter<'_> {
         let mut attributes = self.model.attributes.iter_mut();
         match attributes.find(|(attribute, _)| attribute == IMPLEMENTS) {
             Some((_, names)) => {
-                names.push(';');
-                names.push_str(name);
+                if !names
+                    .split(';')
+                    .any(|known| known.eq_ignore_ascii_case(name))
+                {
+                    names.push(';');
+                    names.push_str(name);
+                }
                 self
             }
             None => self.attribute(IMPLEMENTS, name),
@@ -645,11 +695,19 @@ impl AdsStructFormatter<'_> {
     }
 
     /// Adds the methods of a function block that a client can call.
-    pub fn methods<T: AdsMethods>(mut self) -> Self {
-        T::describe_methods(&mut AdsMethodsFormatter {
+    pub fn methods<T: AdsMethods>(self) -> Self {
+        self.methods_with(T::describe_methods)
+    }
+
+    pub(crate) fn methods_with(
+        mut self,
+        describe: impl FnOnce(&mut AdsMethodsFormatter<'_>),
+    ) -> Self {
+        describe(&mut AdsMethodsFormatter {
             set: self.set,
             type_name: &self.model.name,
             methods: &mut self.model.methods,
+            inherited: &mut self.inherited_methods,
             error: &mut self.error,
         });
         self
@@ -661,6 +719,14 @@ impl AdsStructFormatter<'_> {
             return Err(error);
         }
         let mut model = self.model;
+        // TwinCAT has these two after all others
+        model
+            .attributes
+            .sort_by_key(|(name, _)| match name.as_str() {
+                EXTENDS => 1,
+                IMPLEMENTS => 2,
+                _ => 0,
+            });
         let size = self
             .bits
             .div_ceil(8)
@@ -736,6 +802,11 @@ impl AdsStructFormatter<'_> {
             self.model.contains |= field.contains | field.field_flags & PASSED_ON;
         }
         self.model.contains |= options.flags & AdsTypeFlags::PERSISTENT;
+        let mut flags = field.field_flags;
+        if options.flags.is_prop_item() && flags.contains(AdsTypeFlags::METHOD_DEREF) {
+            // A property that is an interface does not say so
+            flags.remove(AdsTypeFlags::METHOD_DEREF | AdsTypeFlags::IGNORE_PERSIST);
+        }
         self.model.fields.push(FieldModel {
             name: name.into(),
             type_name: field.name,
@@ -743,7 +814,7 @@ impl AdsStructFormatter<'_> {
             offset,
             size: field.size,
             type_id: field.field_type_id,
-            flags: field.field_flags | options.flags,
+            flags: flags | options.flags,
             attributes: options.attributes,
         });
         Ok(())

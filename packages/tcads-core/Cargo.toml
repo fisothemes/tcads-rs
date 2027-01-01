@@ -10,15 +10,23 @@ categories.workspace = true
 readme = "README.md"
 version.workspace = true
 
+[features]
+tmc = ["dep:roxmltree"]
+
 [dependencies]
 thiserror = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 encoding_rs = { workspace = true }
 chrono = { workspace = true , features = ["default", "serde"]}
 bitflags = { workspace = true, features = ["serde"] }
+roxmltree = { workspace = true, optional = true }
 
 [dev-dependencies]
 serde_json = { workspace = true }
+
+[[test]]
+name = "tmc"
+required-features = ["tmc"]
 
 [package.metadata.docs.rs]
 all-features = true

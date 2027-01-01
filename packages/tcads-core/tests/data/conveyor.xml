@@ -1,0 +1,315 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Written by hand for the tests, in the format of TwinCAT 3.1.4026 -->
+<TcModuleClass>
+	<DataTypes>
+		<DataType>
+			<Name>ST_Motor</Name>
+			<Comment><![CDATA[ A motor of the <conveyor> ]]></Comment>
+			<BitSize X64="320">192</BitSize>
+			<SubItem>
+				<Name>bRunning</Name>
+				<Type>BOOL</Type>
+				<BitSize>8</BitSize>
+				<BitOffs>0</BitOffs>
+			</SubItem>
+			<SubItem>
+				<Name>fSpeed</Name>
+				<Type>LREAL</Type>
+				<Comment>In mm/s</Comment>
+				<BitSize>64</BitSize>
+				<BitOffs>64</BitOffs>
+				<Properties>
+					<Property>
+						<Name>unit</Name>
+						<Value>mm/s</Value>
+					</Property>
+					<Property>
+						<Name>TcPersistent</Name>
+					</Property>
+				</Properties>
+			</SubItem>
+			<SubItem>
+				<Name>pNext</Name>
+				<Type PointerTo="1">ST_Motor</Type>
+				<BitSize X64="64">32</BitSize>
+				<BitOffs>128</BitOffs>
+			</SubItem>
+			<SubItem>
+				<Name>pAll</Name>
+				<Type>ST_Motor</Type>
+				<ArrayInfo PointerTo="1">
+					<LBound>1</LBound>
+					<Elements>4</Elements>
+				</ArrayInfo>
+				<BitSize X64="64">32</BitSize>
+				<BitOffs X64="192">160</BitOffs>
+			</SubItem>
+			<SubItem>
+				<Name>eState</Name>
+				<Type Namespace="Conveyor">E_State</Type>
+				<BitSize>16</BitSize>
+				<BitOffs X64="256">176</BitOffs>
+			</SubItem>
+		</DataType>
+		<DataType>
+			<Name Namespace="Conveyor">E_State</Name>
+			<BitSize>16</BitSize>
+			<BaseType>INT</BaseType>
+			<EnumInfo>
+				<Text>Stopped</Text>
+				<Enum>0</Enum>
+			</EnumInfo>
+			<EnumInfo>
+				<Text>Running</Text>
+				<Enum>#x10</Enum>
+				<Comment>At full speed</Comment>
+			</EnumInfo>
+			<Properties>
+				<Property>
+					<Name>qualified_only</Name>
+				</Property>
+			</Properties>
+		</DataType>
+		<DataType>
+			<Name>UDINT (0..4000000000)</Name>
+			<BitSize>32</BitSize>
+			<BaseType>UDINT</BaseType>
+			<Properties>
+				<Property>
+					<Name>LowerBorder</Name>
+					<Value>0</Value>
+				</Property>
+				<Property>
+					<Name>UpperBorder</Name>
+					<Value>-294967296</Value>
+				</Property>
+			</Properties>
+		</DataType>
+		<DataType>
+			<Name>T_Row</Name>
+			<BitSize>48</BitSize>
+			<BaseType>INT</BaseType>
+			<ArrayInfo>
+				<LBound>-1</LBound>
+				<Elements>3</Elements>
+			</ArrayInfo>
+		</DataType>
+		<DataType>
+			<Name>I_Drive</Name>
+			<BitSize X64="64">32</BitSize>
+			<ExtendsType GUID="{18071995-0000-0000-0000-000000000018}">PVOID</ExtendsType>
+			<Method>
+				<Name RpcEnable="plc" VTableIndex="3">Leader</Name>
+				<ReturnType RpcDirection="out">I_Drive</ReturnType>
+			</Method>
+			<Properties>
+				<Property>
+					<Name>TcPlcInterfaceType</Name>
+				</Property>
+			</Properties>
+		</DataType>
+		<DataType>
+			<Name>FB_Base</Name>
+			<BitSize X64="192">96</BitSize>
+			<Implements>I_Drive</Implements>
+			<SubItem>
+				<Name>nTotal</Name>
+				<Type>DINT</Type>
+				<BitSize>32</BitSize>
+				<BitOffs X64="128">64</BitOffs>
+			</SubItem>
+			<Method>
+				<Name RpcEnable="plc" VTableIndex="9">Reset</Name>
+			</Method>
+			<Method>
+				<Name RpcEnable="plc" VTableIndex="8">Stop</Name>
+			</Method>
+			<Method>
+				<Name>Hidden</Name>
+			</Method>
+			<Properties>
+				<Property>
+					<Name>PouType</Name>
+					<Value>FunctionBlock</Value>
+				</Property>
+			</Properties>
+		</DataType>
+		<DataType>
+			<Name>FB_Drive</Name>
+			<BitSize X64="256">128</BitSize>
+			<ExtendsType>FB_Base</ExtendsType>
+			<SubItem>
+				<Name Static="true">nInstances</Name>
+				<Type>UINT</Type>
+				<BitSize>16</BitSize>
+			</SubItem>
+			<SubItem>
+				<Name>nOwn</Name>
+				<Type>INT</Type>
+				<BitSize>16</BitSize>
+				<BitOffs X64="192">96</BitOffs>
+			</SubItem>
+			<PropertyItem>
+				<Name NoSetter="true">Speed</Name>
+				<Type>LREAL</Type>
+				<BitSize>64</BitSize>
+			</PropertyItem>
+			<Method>
+				<Name RpcEnable="plc" VTableIndex="12">Sum</Name>
+				<Comment>Adds the numbers of a list</Comment>
+				<ReturnType RpcDirection="out">DINT</ReturnType>
+				<ReturnBitSize>32</ReturnBitSize>
+				<Parameter>
+					<Name>nCount</Name>
+					<Type RpcDirection="in">UDINT</Type>
+					<BitSize>32</BitSize>
+				</Parameter>
+				<Parameter>
+					<Name>pList</Name>
+					<Type PointerTo="1" RpcDirection="in" RpcLengthIs="nCount">DINT</Type>
+					<BitSize X64="64">32</BitSize>
+				</Parameter>
+				<Parameter>
+					<Name>pOther</Name>
+					<Type PointerTo="1" RpcDirection="out" RpcLengthIs="nWrong">INT</Type>
+					<BitSize X64="64">32</BitSize>
+				</Parameter>
+				<Parameter>
+					<Name>stMotor</Name>
+					<Type ReferenceTo="true" RpcDirection="inout">ST_Motor</Type>
+					<BitSize X64="64">32</BitSize>
+					<Properties>
+						<Property>
+							<Name>ItemType</Name>
+							<Value>InOut</Value>
+						</Property>
+					</Properties>
+				</Parameter>
+				<Parameter>
+					<Name>bOk</Name>
+					<Type RpcDirection="out">BOOL</Type>
+					<BitSize>8</BitSize>
+					<Properties>
+						<Property>
+							<Name>ItemType</Name>
+							<Value>Output</Value>
+						</Property>
+					</Properties>
+				</Parameter>
+			</Method>
+			<Method>
+				<Name RpcEnable="plc" VTableIndex="8">Stop</Name>
+				<ReturnType RpcDirection="out">BOOL</ReturnType>
+			</Method>
+			<Properties>
+				<Property>
+					<Name>PouType</Name>
+					<Value>FunctionBlock</Value>
+				</Property>
+				<Property>
+					<Name>area</Name>
+					<Value>north</Value>
+				</Property>
+			</Properties>
+		</DataType>
+	</DataTypes>
+	<Modules>
+		<Module TcSmClass="TComPlcObjDef" TargetPlatform="TwinCAT RT (x64)">
+			<DataAreas>
+				<DataArea>
+					<AreaNo AreaType="InputDst" CreateSymbols="true">0</AreaNo>
+					<Symbol>
+						<Name>GVL.nSensor</Name>
+						<BitSize>16</BitSize>
+						<BaseType>WORD</BaseType>
+						<BitOffs>1024016</BitOffs>
+					</Symbol>
+				</DataArea>
+				<DataArea>
+					<AreaNo AreaType="OutputSrc" CreateSymbols="true">1</AreaNo>
+					<Symbol>
+						<Name>GVL.stOut</Name>
+						<BitSize>320</BitSize>
+						<BaseType>ST_Motor</BaseType>
+						<BitOffs>2048000</BitOffs>
+					</Symbol>
+				</DataArea>
+				<DataArea>
+					<AreaNo AreaType="MArea" CreateSymbols="true">2</AreaNo>
+					<Symbol>
+						<Name>GVL.bMarker</Name>
+						<BitSize>1</BitSize>
+						<BaseType>BIT</BaseType>
+						<BitOffs>811</BitOffs>
+					</Symbol>
+				</DataArea>
+				<DataArea>
+					<AreaNo AreaType="RetainSrc" CreateSymbols="true">4</AreaNo>
+					<Symbol>
+						<Name>MAIN.nHours</Name>
+						<BitSize>32</BitSize>
+						<BaseType>UDINT</BaseType>
+						<BitOffs>320</BitOffs>
+					</Symbol>
+				</DataArea>
+				<DataArea>
+					<AreaNo AreaType="Hidden" CreateSymbols="false">5</AreaNo>
+				</DataArea>
+				<DataArea>
+					<AreaNo AreaType="Internal" CreateSymbols="true">3</AreaNo>
+					<Symbol>
+						<Name>MAIN.fbDrive</Name>
+						<Comment>The first
+drive</Comment>
+						<BitSize>256</BitSize>
+						<BaseType>FB_Drive</BaseType>
+						<Properties>
+							<Property>
+								<Name>unit</Name>
+								<Value>none</Value>
+							</Property>
+							<Property>
+								<Name>TcVarGlobal</Name>
+							</Property>
+						</Properties>
+						<BitOffs>3072000</BitOffs>
+					</Symbol>
+					<Symbol>
+						<Name>MAIN.arTasks</Name>
+						<BitSize>96</BitSize>
+						<BaseType GUID="{18071995-0000-0000-0000-00000000000F}">OTCID</BaseType>
+						<ArrayInfo>
+							<LBound>1</LBound>
+							<Elements>3</Elements>
+						</ArrayInfo>
+						<BitOffs>3072256</BitOffs>
+					</Symbol>
+					<Symbol>
+						<Name>MAIN.arNested</Name>
+						<BitSize>512</BitSize>
+						<BaseType PointerTo="1">INT</BaseType>
+						<ArrayInfo Level="0">
+							<LBound>0</LBound>
+							<Elements>2</Elements>
+						</ArrayInfo>
+						<ArrayInfo Level="1">
+							<LBound>0</LBound>
+							<Elements>2</Elements>
+						</ArrayInfo>
+						<ArrayInfo Level="1">
+							<LBound>1</LBound>
+							<Elements>2</Elements>
+						</ArrayInfo>
+						<BitOffs>3072384</BitOffs>
+					</Symbol>
+					<Symbol>
+						<Name>MAIN.stEmpty</Name>
+						<BitSize>0</BitSize>
+						<BaseType>ST_Empty</BaseType>
+						<BitOffs>3072896</BitOffs>
+					</Symbol>
+				</DataArea>
+			</DataAreas>
+		</Module>
+	</Modules>
+</TcModuleClass>

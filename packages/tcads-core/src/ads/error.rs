@@ -478,3 +478,28 @@ pub enum AdsDescribeError {
     #[error("Invalid type info: {0}")]
     InvalidTypeInfo(#[from] AdsTypeInfoError),
 }
+
+/// Error returned when a `.tmc` file cannot be loaded by an [`AdsTmcFile`](super::AdsTmcFile).
+#[cfg(feature = "tmc")]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum AdsTmcError {
+    /// The text is not XML.
+    #[error("Invalid XML: {reason}")]
+    InvalidXml { reason: String },
+    /// Something is missing or has an unexpected value.
+    #[error("Invalid entry in line {line}: {reason}")]
+    InvalidEntry { line: u32, reason: String },
+    /// The file is for a PLC with another pointer size than the types.
+    #[error("The file is for '{platform}', but the types are for pointers of {pointer_size} bytes")]
+    WrongPlatform { platform: String, pointer_size: u8 },
+    /// The variables cannot be loaded, because the file is not from one PLC project.
+    #[error("The file is not from one PLC project: {reason}")]
+    NotOnePlc { reason: String },
+    /// The variables have fixed addresses, so they can only go into an empty set.
+    #[error("There are already variables in the set")]
+    NotEmpty,
+    /// A type or variable cannot be described.
+    #[error(transparent)]
+    Describe(#[from] AdsDescribeError),
+}

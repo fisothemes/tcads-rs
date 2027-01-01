@@ -206,6 +206,18 @@ impl AdsTypeSet {
         }
     }
 
+    /// Changes a type that is not written yet.
+    #[cfg(feature = "tmc")]
+    pub(super) fn model_mut(&mut self, name: &str) -> Option<&mut TypeModel> {
+        self.types.get_mut(&key(name))?.model.as_mut()
+    }
+
+    /// Whether the type is there or being described.
+    #[cfg(feature = "tmc")]
+    pub(super) fn contains(&self, name: &str) -> bool {
+        self.types.contains_key(&key(name))
+    }
+
     pub(super) fn remove(&mut self, name: &str) {
         self.types.remove(&key(name));
     }
@@ -218,7 +230,7 @@ impl AdsTypeSet {
 
     // Describing
 
-    fn run(
+    pub(super) fn run(
         &mut self,
         name: &str,
         rust: &'static str,
@@ -351,7 +363,7 @@ impl AdsTypeSet {
     }
 
     /// Creates a type, unless it is already there under its usual name.
-    fn create(
+    pub(super) fn create(
         &mut self,
         name: &str,
         describe: impl FnOnce(&mut AdsTypeFormatter<'_>) -> Result,
@@ -378,7 +390,7 @@ impl AdsTypeSet {
 
     /// Writes the new types. This comes last, because a GUID can depend on a type that was not finished
     /// before.
-    fn write_new(&mut self) -> Result {
+    pub(super) fn write_new(&mut self) -> Result {
         let mut guids = HashMap::new();
         for key in self.new.clone() {
             let Some(model) = self.types.get(&key).and_then(|slot| slot.model.as_ref()) else {
