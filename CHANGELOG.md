@@ -83,6 +83,10 @@ changes.
 - `to_vec` of an `AdsTypeInfo` returns the bytes that the PLC sent. Before, enums with comments, methods with a
   character such as `ä`, and some rare parts came out wrong.
 - `AdsRefactorInfo` reads the number of renames and the names after the first one correctly.
+- `rpc` no longer sends the values of an array where the PLC wants an address: a `REFERENCE TO ARRAY`, or an
+  array in `VAR_IN_OUT`. You get `Error::AddressExpected` and nothing is sent. Before, the PLC refused most of
+  these calls, but used the values as an address if they had the same size. An array type with a name of its
+  own works.
 - Programs with Beckhoff's .NET client can subscribe to variables of a `tcads-server`. Before, they got
   `AdsErrDeviceInvalidParm`.
 
