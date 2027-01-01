@@ -15,7 +15,7 @@ use tcads_core::{
 /// end of a subscription.
 ///
 /// Every ADS request carries a [`Responder`] that answers it. Answer with `ok` or `err`. A
-/// responder that is dropped without an answer replies `AdsErrDeviceAborted`, so a request
+/// responder that is dropped without an answer replies `AdsErrDeviceSrvNotSupp`, so a request
 /// that falls into a `_ => {}` arm still gets an answer.
 ///
 /// Requests with a body have named fields, the same names as the accessors on the matching
@@ -66,8 +66,8 @@ use tcads_core::{
 ///
 /// A sum command packs many reads, writes or subscriptions into one request. It arrives as one
 /// variant with a list of items, and `ok` takes one result per item, so a single item can fail
-/// while the others succeed. Supporting them is optional: a server that does not can answer with
-/// `err(AdsErrDeviceSrvNotSupp)`.
+/// while the others succeed. Supporting them is optional: a server that does not can drop the
+/// responder.
 ///
 /// ```no_run
 /// use tcads_core::{AdsReturnCode, IndexGroup, IndexOffset};

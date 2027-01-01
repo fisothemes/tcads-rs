@@ -124,7 +124,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 responder.ok(answers.collect::<Vec<_>>())?
             }
 
-            // Requests without an answer get the error `AdsErrDeviceAborted`.
+            // Requests without an answer get the error `AdsErrDeviceSrvNotSupp`.
             _ => {}
         }
     }

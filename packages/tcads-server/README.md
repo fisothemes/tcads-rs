@@ -67,7 +67,7 @@ The index group and index offset say which data the client wants. You choose the
 server.
 
 Each request has a `responder`. Call `ok` to answer it or `err` to refuse it. If you drop the responder,
-the client gets the error `AdsErrDeviceAborted`.
+the client gets the error `AdsErrDeviceSrvNotSupp`.
 
 ### Connecting
 

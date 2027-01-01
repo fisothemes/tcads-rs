@@ -47,7 +47,7 @@ pub(crate) use sum::SumLayout;
 ///
 /// # Dropping
 ///
-/// A responder that is dropped without an answer replies `AdsErrDeviceAborted`, so the client
+/// A responder that is dropped without an answer replies `AdsErrDeviceSrvNotSupp`, so the client
 /// is never left waiting for its timeout.
 ///
 /// # Answering Later
@@ -130,6 +130,13 @@ impl<T> Responder<T> {
         }
     }
 
+    /// Answers with `AdsErrDeviceAborted`, for an `ok` that cannot build its answer.
+    fn abort(&mut self) {
+        self.answered = true;
+        self.registry
+            .refuse(self.id, AdsReturnCode::AdsErrDeviceAborted);
+    }
+
     /// Sends the answer and marks the responder as answered. Every `ok` and `err` goes
     /// through here, so none of them can forget to set `answered`.
     fn send(&mut self, frame: AmsFrame) -> crate::Result<()> {
@@ -141,7 +148,8 @@ impl<T> Responder<T> {
 impl<T> Drop for Responder<T> {
     fn drop(&mut self) {
         if !self.answered {
-            self.registry.abort(self.id);
+            self.registry
+                .refuse(self.id, AdsReturnCode::AdsErrDeviceSrvNotSupp);
         }
     }
 }
@@ -231,7 +239,7 @@ mod tests {
     fn a_dropped_responder_refuses_the_request() {
         let connection = Connection::new();
         drop(connection.request(&read(client(1), 2, 4)));
-        connection.assert_refused(client(1), 2, AdsReturnCode::AdsErrDeviceAborted);
+        connection.assert_refused(client(1), 2, AdsReturnCode::AdsErrDeviceSrvNotSupp);
     }
 
     #[test]

@@ -32,6 +32,12 @@ changes.
 
   `to_vec` needs it too. `wire_size` and the conversions with `try_from` are gone for these types.
 
+**`tcads-server`**
+
+- A request that your code doesn't answer gets the error `AdsErrDeviceSrvNotSupp`, as with Beckhoff's .NET
+  library. Before, it was `AdsErrDeviceAborted`, which now means that the server shut down or that `ok` returned
+  an error.
+
 **`tcads-client`**
 
 - Missing registry keys, registry values and programs have their own errors: `RegistryKeyNotFound`,

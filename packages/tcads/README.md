@@ -140,7 +140,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 This server counts how often it is read. A PLC can read it with `ADSREAD` on port `26777`, and a Rust
 program with `AdsDevice::read`. Requests without an answer, here all others, get the error
-`AdsErrDeviceAborted`.
+`AdsErrDeviceSrvNotSupp`.
 
 ### Create ADS requests
 

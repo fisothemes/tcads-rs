@@ -85,7 +85,7 @@ fn main() -> Result<()> {
                 }
             }
 
-            // Requests without an answer get the error `AdsErrDeviceAborted`.
+            // Requests without an answer get the error `AdsErrDeviceSrvNotSupp`.
             _ => {}
         }
     }

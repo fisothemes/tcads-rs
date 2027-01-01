@@ -69,14 +69,12 @@ pub(crate) struct PendingRequest {
 }
 
 impl PendingRequest {
+    fn refused(&self, code: AdsReturnCode) -> AmsFrame {
+        error_resp_frame(self.target, self.source, self.command, self.invoke_id, code)
+    }
+
     fn aborted(&self) -> AmsFrame {
-        error_resp_frame(
-            self.target,
-            self.source,
-            self.command,
-            self.invoke_id,
-            AdsReturnCode::AdsErrDeviceAborted,
-        )
+        self.refused(AdsReturnCode::AdsErrDeviceAborted)
     }
 }
 
@@ -167,11 +165,11 @@ impl Registry {
         inner.send_answer(frame, slot)
     }
 
-    /// Answers a request with `AdsErrDeviceAborted`, unless it was already answered.
-    pub(crate) fn abort(&self, id: RequestId) {
+    /// Answers a request with an error code, unless it was already answered.
+    pub(crate) fn refuse(&self, id: RequestId, code: AdsReturnCode) {
         let mut inner = self.lock();
         if let Some((request, slot)) = inner.pending.remove(&id) {
-            let _ = inner.send_answer(request.aborted(), slot);
+            let _ = inner.send_answer(request.refused(code), slot);
         }
     }
 
@@ -483,7 +481,7 @@ mod tests {
         assert_eq!(connection.sent(), [frame()]);
 
         assert!(registry.answer(id, frame()).is_err());
-        registry.abort(id);
+        registry.refuse(id, AdsReturnCode::AdsErrDeviceBusy);
         assert!(connection.sent().is_empty());
     }
 
@@ -501,11 +499,12 @@ mod tests {
     }
 
     #[test]
-    fn an_aborted_request_is_refused() {
+    fn a_request_can_be_refused_without_its_responder() {
         let connection = Connection::new();
         let id = connection.registry.register(pending(3, 9));
-        connection.registry.abort(id);
-        connection.assert_refused(client(3), 9, AdsReturnCode::AdsErrDeviceAborted);
+        let busy = AdsReturnCode::AdsErrDeviceBusy;
+        connection.registry.refuse(id, busy);
+        connection.assert_refused(client(3), 9, busy);
     }
 
     #[test]

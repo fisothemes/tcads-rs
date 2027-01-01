@@ -83,9 +83,10 @@ impl<T> Responder<T> {
     }
 
     /// Collects one result per item. `Err(Ok)` is not an error, so it becomes
-    /// `AdsErrDeviceError`, as in [`err`](Self::err).
+    /// `AdsErrDeviceError`, as in [`err`](Self::err). Aborts the request if there are more or fewer
+    /// results than items.
     pub(super) fn sum_results<R>(
-        &self,
+        &mut self,
         results: impl IntoIterator<Item = Result<R, AdsReturnCode>>,
     ) -> crate::Result<Vec<Result<R, AdsReturnCode>>> {
         let results: Vec<_> = results
@@ -100,6 +101,7 @@ impl<T> Responder<T> {
 
         let expected = self.sum.lengths().len();
         if results.len() != expected {
+            self.abort();
             return Err(crate::Error::SumResultCount {
                 expected,
                 got: results.len(),

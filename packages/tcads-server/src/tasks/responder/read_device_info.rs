@@ -8,8 +8,8 @@ impl Responder<AdsReadDeviceInfoResponse> {
     ///
     /// # Errors
     ///
-    /// - An error if `name` does not fit the ADS device name field. Nothing is sent, and the
-    ///   dropped responder replies `AdsErrDeviceAborted`.
+    /// - An error if `name` does not fit the ADS device name field. The client gets
+    ///   `AdsErrDeviceAborted`.
     /// - [`Error::Disconnected`](crate::Error::Disconnected) if the connection has ended.
     pub fn ok(
         mut self,
@@ -23,7 +23,8 @@ impl Responder<AdsReadDeviceInfoResponse> {
             AdsReturnCode::Ok,
             version.into(),
             name,
-        )?
+        )
+        .inspect_err(|_| self.abort())?
         .into_frame();
         self.send(frame)
     }

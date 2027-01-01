@@ -63,7 +63,7 @@ use tokio::task::{JoinError, JoinHandle};
 /// # Handling Requests
 ///
 /// Call [`recv`](Self::recv) in a loop, and answer each request through its responder. A responder
-/// that is dropped without an answer replies `AdsErrDeviceAborted`, so the client is never left
+/// that is dropped without an answer replies `AdsErrDeviceSrvNotSupp`, so the client is never left
 /// waiting for its timeout.
 ///
 /// ```no_run

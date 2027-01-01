@@ -68,7 +68,7 @@ use tcads_io::blocking::{AmsReader, AmsWriter, TcpAmsStream};
 /// Loop over [`incoming`](Self::incoming), or call [`recv`](Self::recv),
 /// [`recv_timeout`](Self::recv_timeout) or [`try_recv`](Self::try_recv). Answer each request
 /// through its responder. A responder that is dropped without an answer replies
-/// `AdsErrDeviceAborted`, so the client is never left waiting for its timeout.
+/// `AdsErrDeviceSrvNotSupp`, so the client is never left waiting for its timeout.
 ///
 /// ```no_run
 /// use tcads_core::{AdsReturnCode, AdsState};
