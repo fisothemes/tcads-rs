@@ -1,20 +1,22 @@
 # Creating PLC types and variables
 
-A PLC tells its clients which types and variables it has. With `AdsType`, your program can do the same. You
-describe a type once, as a Rust struct, and use it for two things:
+ADS clients find out about types and variables from the descriptions that a PLC sends. You can create the same
+descriptions from Rust types, for example to test without a PLC or to write a server with its own variables.
 
-- **Tests:** turn Rust values into the bytes that a PLC has in its memory, without a PLC.
-- **Servers:** write a server that looks like a PLC, so that any ADS client can list its variables and read
-  them by name.
-
-You need the feature `derive`:
+The macros need the feature `derive`:
 
 ```toml
 [dependencies]
 tcads = { version = "0.3.0-alpha.1", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
 ```
 
-## Describe a type
+[`serde`](https://docs.rs/serde) is only needed if your program turns its own structs or enums into PLC bytes, see
+[Turning values into bytes](#turning-values-into-bytes).
+
+## Describing a type
+
+Derive `AdsType` for a struct:
 
 ```rust
 use tcads::derive::AdsType;
@@ -23,129 +25,224 @@ use tcads::derive::AdsType;
 #[derive(AdsType)]
 #[ads_type(name = "ST_Motor")]
 struct Motor {
+    #[ads_type(name = "bRunning")]
     running: bool,
     /// In mm/s
+    #[ads_type(name = "fSpeed")]
     speed: f64,
-    #[ads_type(as = WORD)]
+    #[ads_type(name = "nStatus", as = WORD)]
     status: u16,
-    #[ads_type(string = 20)]
+    #[ads_type(name = "sName", string = 20)]
     name: String,
-    #[ads_type(bounds = 1..=3)]
+    #[ads_type(name = "arLimits", bounds = 1..=3)]
     limits: [i32; 3],
 }
 ```
 
-This is the same as this PLC code:
+It describes this PLC type:
 
-```text
+```iecst
 // A motor of the conveyor
 TYPE ST_Motor :
 STRUCT
-    running : BOOL;
-    speed : LREAL; // In mm/s
-    status : WORD;
-    name : STRING(20);
-    limits : ARRAY [1..3] OF DINT;
+    bRunning : BOOL;
+    fSpeed   : LREAL; // In mm/s
+    nStatus  : WORD;
+    sName    : STRING(20);
+    arLimits : ARRAY[1..3] OF DINT;
 END_STRUCT
 END_TYPE
 ```
 
-Numbers have a PLC type by themselves, such as `LREAL` for `f64`. For anything else, say what you mean:
+Numbers and `bool` have a default PLC type, such as `LREAL` for `f64`. The options set what Rust can't express:
 
-- **`as = WORD`:** Rust has only `u16`, but a PLC has `UINT` and `WORD`. Without `as`, it is a `UINT`. You do
-  not have to import `WORD`.
-- **`string = 20`:** a PLC reserves space for a text, so it needs a length.
-- **`bounds = 1..=3`:** an array of Rust starts at 0. Without `bounds`, so does the one of the PLC.
+| Option           | Meaning                                                                   |
+|------------------|---------------------------------------------------------------------------|
+| `name = "..."`   | The name in the PLC. Without it, the Rust name is used                    |
+| `as = WORD`      | The PLC type, if it isn't the default. You don't have to import `WORD`    |
+| `string = 20`    | The length of a `STRING`. A `String` always needs it                      |
+| `bounds = 1..=3` | The first and last index of an array. Without it, the array starts at `0` |
 
-A comment with `///` becomes a comment of the PLC type. Use `//` for a note that only Rust programmers should
-see.
+Comments with `///` become comments of the PLC type. Comments with `//` don't.
 
-The [documentation of the macro][derive] lists all options, also for enums, unions, function blocks,
-interfaces and pointers.
+The [documentation of `AdsType`][derive] lists all options.
 
-### Describe methods
+### Packing
 
-A function block can have methods that a client calls (RPC). Put `#[ads_methods]` on the `impl` block that has
-them, and add `methods` to the struct:
+TwinCAT leaves gaps between fields so that each one starts at a multiple of its size, up to 8 bytes. The pragma
+`pack_mode` changes this limit, and `pack` is the option for it. With `1`, there are no gaps:
+
+```rust
+use tcads::derive::AdsType;
+
+#[derive(AdsType)]
+#[ads_type(name = "ST_Telegram", pack = 1, size = 11)]
+struct Telegram {
+    #[ads_type(name = "nId", as = BYTE)]
+    id: u8,
+    #[ads_type(name = "fValue")]
+    value: f64,
+    #[ads_type(name = "nChecksum", as = WORD)]
+    checksum: u16,
+}
+```
+
+```iecst
+{attribute 'pack_mode' := '1'}
+TYPE ST_Telegram :
+STRUCT
+    nId       : BYTE;
+    fValue    : LREAL;
+    nChecksum : WORD;
+END_STRUCT
+END_TYPE
+```
+
+| Field       | Byte with `pack = 1` | Byte without `pack` |
+|-------------|----------------------|---------------------|
+| `nId`       | 0                    | 0                   |
+| `fValue`    | 1                    | 8                   |
+| `nChecksum` | 9                    | 16                  |
+| Total size  | 11                   | 24                  |
+
+`size` is optional. It checks the size while compiling, so a mistake in the layout is an error.
+
+### Enums
+
+An enum needs a `repr`, which decides the PLC type of its values:
+
+```rust
+use tcads::derive::AdsType;
+
+#[derive(AdsType)]
+#[ads_type(name = "E_MotorState", attribute("qualified_only"))]
+#[repr(i16)]
+enum MotorState {
+    Stopped = 0,
+    Running = 1,
+    /// Needs a reset
+    Error = 100,
+}
+```
+
+```iecst
+{attribute 'qualified_only'}
+TYPE E_MotorState :
+(
+    Stopped := 0,
+    Running := 1,
+    Error   := 100 // Needs a reset
+) INT;
+END_TYPE
+```
+
+### Function blocks and interfaces
+
+An interface is a struct without fields. A function block names the interfaces that it implements:
+
+```rust
+use tcads::derive::AdsType;
+
+#[derive(AdsType)]
+#[ads_type(name = "I_Drive", interface)]
+struct Drive;
+
+#[derive(AdsType)]
+#[ads_type(name = "FB_Drive", function_block, implements(Drive))]
+struct DriveBlock {
+    #[ads_type(name = "bEnabled")]
+    enabled: bool,
+    #[ads_type(name = "fPosition")]
+    position: f64,
+}
+```
+
+```iecst
+FUNCTION_BLOCK FB_Drive IMPLEMENTS I_Drive
+VAR
+    bEnabled  : BOOL;
+    fPosition : LREAL;
+END_VAR
+```
+
+#### Object headers
+
+A function block starts with an object header, which grows with each interface. It has one pointer that TwinCAT
+always needs, and one more for each interface after `IMPLEMENTS`:
+
+| Interfaces | Header on a 64-bit PLC | Header on a 32-bit PLC |
+|------------|------------------------|------------------------|
+| None       | 8 bytes                | 4 bytes                |
+| 1          | 16 bytes               | 8 bytes                |
+| 2          | 24 bytes               | 12 bytes               |
+| 3          | 32 bytes               | 16 bytes               |
+
+An interface that extends another one still counts as one. The header isn't in the list of fields, but `AdsType`
+adds its size for you. In the example, `bEnabled` is therefore at byte 16 on a 64-bit PLC.
+
+> [!WARNING]
+> `tcads::serde::to_vec` fills the header with zeros. Never write these bytes to a function block in a PLC, because
+> the PLC needs the pointers. Use `write_value` of `AdsRuntime`, which keeps them.
+
+## Describing methods
+
+Clients can call the methods of a function block if they have the pragma `{attribute 'TcRpcEnable'}`. To
+describe such methods, put `#[ads_methods]` on an `impl` block, and add `methods` to the struct:
 
 ```rust
 use tcads::derive::{AdsType, ads_methods};
 
 #[derive(AdsType)]
-#[ads_type(name = "FB_Calc", function_block, methods)]
-struct Calculator {
-    calls: u32,
-}
+#[ads_type(name = "FB_Math", function_block, methods)]
+struct Math;
 
 #[ads_methods]
-impl Calculator {
-    /// Adds the numbers of a list
-    #[ads_type(name = "SumDints")]
-    fn sum(
-        &mut self,
+impl Math {
+    /// Adds the values of a list
+    #[ads_type(name = "SumValues")]
+    fn sum_values(
+        &self,
         #[ads_type(name = "nCount")] count: u32,
         #[ads_type(name = "pData", length_is = count)] data: &[i32],
-        #[ads_type(name = "nLargest", out)] largest: &mut i32,
     ) -> i32 {
-        self.calls += 1;
-        let data = &data[..count as usize];
-        *largest = data.iter().copied().max().unwrap_or_default();
-        data.iter().sum()
+        data.iter().take(count as usize).sum()
     }
 }
 ```
 
-This is the same as this PLC code:
+It describes this method:
 
-```text
-// Adds the numbers of a list
+```iecst
+// Adds the values of a list
 {attribute 'TcRpcEnable'}
-METHOD SumDints : DINT
+METHOD SumValues : DINT
 VAR_INPUT
     nCount : UDINT;
     {attribute 'TcRpcLengthIs' := 'nCount'}
     pData : POINTER TO DINT;
 END_VAR
-VAR_OUTPUT
-    nLargest : DINT;
-END_VAR
 ```
 
-- A plain parameter is a `VAR_INPUT`. `&mut` makes it a `VAR_IN_OUT`, and `&mut` with `out` a `VAR_OUTPUT`.
-- **`length_is = count`:** a list can have any length, so the PLC needs another parameter with the number of
-  values. It has to come before the list. TwinCAT ignores a mistake here, and the method then takes only one
-  value. With the macro, your program does not compile.
-- Every function in the block becomes a method. Use `#[ads_type(skip)]` for one that should not, or put it in
-  another `impl` block.
+The Rust type of a parameter decides its kind:
 
-The functions stay as they are, so you can still call them from Rust. The [documentation of
-`ads_methods`][ads_methods] lists all options. For methods that you do not have as Rust functions, implement
-`AdsMethods` by hand.
+| Rust                                 | PLC                                                  |
+|--------------------------------------|------------------------------------------------------|
+| `a: i16`                             | `VAR_INPUT`                                          |
+| `a: &mut i16`                        | `VAR_IN_OUT`                                         |
+| `a: &mut i16` with `out`             | `VAR_OUTPUT`                                         |
+| `a: &[i32]` with `length_is = count` | A list, as a pointer with the pragma `TcRpcLengthIs` |
 
-### Serde has its own names
+`length_is` names the parameter that has the length of the list. That parameter must come before the list.
 
-`#[serde(rename = "...")]` does not change the PLC name, because serde names are often for another format, such
-as JSON. If a field has another name in the PLC, and you want to convert values too, write it twice:
+Every function in the block becomes a method. To leave one out, use `#[ads_type(skip)]` or put it in another
+`impl` block. The [documentation of `ads_methods`][ads_methods] lists all options.
 
-```rust
-use tcads::derive::AdsType;
-use tcads::serde::{Deserialize, Serialize};
+> [!IMPORTANT]
+> `#[ads_methods]` only describes the methods. Your server has to answer the calls itself.
 
-#[derive(AdsType, Serialize, Deserialize)]
-#[ads_type(name = "ST_Pump")]
-struct Pump {
-    #[ads_type(name = "fPressure")]
-    #[serde(rename = "fPressure")]
-    pressure: f64,
-}
-```
+## Collecting the types
 
-If the names are different, `tcads::serde` returns an error when it converts a value.
-
-## Collect the types
-
-An `AdsTypeSet` holds the types for one kind of PLC. `AdsTypeTarget` says which, because a pointer has 4 or 8
-bytes, and TwinCAT 3.1.4026 describes some types in more detail than 4024:
+An `AdsTypeSet` holds the descriptions for one kind of PLC:
 
 ```rust
 use tcads::core::{AdsDescribeError, AdsTypeSet, AdsTypeTarget};
@@ -153,14 +250,14 @@ use tcads::core::{AdsDescribeError, AdsTypeSet, AdsTypeTarget};
 fn main() -> Result<(), AdsDescribeError> {
     let mut types = AdsTypeSet::new(AdsTypeTarget::X64_4026);
 
-    // A type from Rust. `types.add::<Motor>()` works in the same way.
+    // A Rust type, such as `i32` or your own `Motor`
     let list = types.add::<[i16; 4]>()?;
-    println!("{} has {} bytes", list.name(), list.size()); // ARRAY [0..3] OF INT has 8 bytes
+    println!("{}: {} bytes", list.name(), list.size()); // ARRAY [0..3] OF INT: 8 bytes
 
-    // A type by its PLC name
+    // A PLC type by its name
     types.add_named("ARRAY [1..3] OF STRING(20)")?;
 
-    // A type that you only know when the program runs
+    // A type that is only known while the program runs
     types.add_with("ST_Recipe", |f| {
         f.structure()
             .field::<f64>("fTarget")
@@ -172,89 +269,166 @@ fn main() -> Result<(), AdsDescribeError> {
 }
 ```
 
-You get an `AdsTypeInfo`, like the one that `AdsRuntime` gets from a PLC. The set also adds every type that
-yours needs. If something is wrong, you get an error and the set stays as it was.
+`AdsTypeTarget` has the pointer size and the TwinCAT version of the PLC, because both change the descriptions.
+`X64_4026` is TwinCAT 3.1.4026 with 8-byte pointers.
 
-To use the types of a real PLC in your own, pass the PLC's answer to `IndexGroup::DATA_TYPE_UPLOAD` to
-`import`.
+Each call returns the description as an `AdsTypeInfo`. It also adds the types that the new type contains. If it
+fails, the set doesn't change.
 
-## Convert values without a PLC
+> [!TIP]
+> Your types can also contain types from a PLC. Read `IndexGroup::DATA_TYPE_UPLOAD` from the PLC, and pass the
+> answer to `import`.
 
-Put the types into an `AdsTypeCache`. This is what `tcads::serde` uses to look up types:
+## Turning values into bytes
+
+A PLC stores a struct as bytes, with gaps between some fields. `tcads::serde` creates the same bytes from a Rust
+value, and reads them back. It uses `serde`, so your type also derives `Serialize` and `Deserialize`:
 
 ```rust
+use serde::{Deserialize, Serialize};
 use tcads::core::{AdsTypeSet, AdsTypeTarget};
+use tcads::derive::AdsType;
 use tcads::serde::{AdsTypeCache, TypeProvider};
+
+#[derive(AdsType, Serialize, Deserialize)]
+#[ads_type(name = "ST_Limit")]
+struct Limit {
+    #[ads_type(name = "bEnabled")]
+    enabled: bool,
+    #[ads_type(name = "nMax")]
+    max: i32,
+}
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut types = AdsTypeSet::new(AdsTypeTarget::X64_4026);
-    types.add::<[i16; 3]>()?;
+    types.add::<Limit>()?;
 
+    // `tcads::serde` looks up the types here
     let mut cache = AdsTypeCache::new(types.target().pointer_size());
     cache.insert_all(types);
+    let info = cache.get_type_info("ST_Limit").ok_or("type not found")?;
 
-    let info = cache.get_type_info("ARRAY [0..2] OF INT").ok_or("no such type")?;
-    let bytes = tcads::serde::to_vec(&[1i16, 2, 3], info, &cache)?;
-    assert_eq!(bytes, [1, 0, 2, 0, 3, 0]);
+    let limit = Limit { enabled: true, max: 5 };
+    let bytes = tcads::serde::to_vec(&limit, info, &cache)?;
+    println!("{bytes:?}"); // [1, 0, 0, 0, 5, 0, 0, 0]
+
+    let limit: Limit = tcads::serde::from_bytes(&bytes, info, &cache)?;
+    println!("{}", limit.max); // 5
 
     Ok(())
 }
 ```
 
-[Example 47][47] does this with a struct.
+[Example 47][47] does this with more types.
 
-## Serve variables
+### Matching names
 
-An `AdsSymbolSet` gives each variable a name and a place in one block of memory:
+`AdsType` ignores the attributes of `serde`, such as `#[serde(rename = "...")]`.
+
+- **Struct fields** are matched by their order, so their names can differ.
+- **Enum variants** are matched by name. If you rename one, do it for both:
+
+  ```rust
+  use serde::{Deserialize, Serialize};
+  use tcads::derive::AdsType;
+
+  #[derive(AdsType, Serialize, Deserialize)]
+  #[ads_type(name = "E_Direction")]
+  #[repr(i16)]
+  enum Direction {
+      #[ads_type(name = "eLeft")]
+      #[serde(rename = "eLeft")]
+      Left,
+      #[ads_type(name = "eRight")]
+      #[serde(rename = "eRight")]
+      Right,
+  }
+  ```
+
+- **Skipped fields** with `#[ads_type(skip)]` also need `#[serde(skip)]`.
+
+## Serving variables
+
+An `AdsSymbolSet` holds the descriptions of variables. It gives each variable a place in one block of memory,
+which your server creates:
 
 ```rust
 use tcads::core::{AdsDescribeError, AdsSymbolSet, AdsTypeSet, AdsTypeTarget};
+use tcads::derive::AdsType;
+
+#[derive(AdsType)]
+#[ads_type(name = "ST_Motor")]
+struct Motor {
+    #[ads_type(name = "bRunning")]
+    running: bool,
+    #[ads_type(name = "fSpeed")]
+    speed: f64,
+}
 
 fn main() -> Result<(), AdsDescribeError> {
     let mut types = AdsTypeSet::new(AdsTypeTarget::X64_4026);
     let mut symbols = AdsSymbolSet::new();
     symbols.add::<i32>(&mut types, "MAIN.nCount")?;
-    symbols.add::<[f64; 3]>(&mut types, "MAIN.aSpeed")?;
+    symbols.add::<Motor>(&mut types, "MAIN.stMotor")?;
+    symbols.add_named(&mut types, "MAIN.arMotors", "ARRAY [1..2] OF ST_Motor")?;
 
     let mut memory = vec![0; symbols.memory_size()];
     memory[..4].copy_from_slice(&5i32.to_le_bytes()); // MAIN.nCount := 5
 
-    // A client asks for a part of a variable
-    if let Some(symbol) = symbols.find(&types, "MAIN.aSpeed[2]") {
-        println!("at byte {}", symbol.index_offset().as_u32()); // at byte 24
+    for name in ["MAIN.stMotor", "MAIN.stMotor.fSpeed", "MAIN.arMotors[2].fSpeed"] {
+        if let Some(symbol) = symbols.find(&types, name) {
+            let offset = symbol.index_offset().as_u32();
+            println!("{name}: {} at byte {offset}", symbol.type_name());
+        }
     }
 
     Ok(())
 }
 ```
 
-The set does not have the values, and it does not answer requests. Your server does that:
+It prints:
 
-| A client reads                             | Answer                                            |
-|--------------------------------------------|---------------------------------------------------|
-| `IndexGroup::SYMBOL_UPLOAD_INFO2`          | `symbols.upload_info(&types).to_bytes()`          |
-| `IndexGroup::SYMBOL_UPLOAD`                | `symbols.to_vec(encoding)`                        |
-| `IndexGroup::DATA_TYPE_UPLOAD`             | `types.to_vec()`                                  |
-| `IndexGroup::SYMBOL_INFO_BY_NAME_EX`       | `symbols.find(&types, name)`, then `to_vec(encoding)` |
-| `IndexGroup::DATA_TYPE_INFO_BY_NAME_EX`    | `types.get(name)`, then `to_vec(encoding)`        |
-| A value, by name, handle or address        | The part of your memory                           |
+```text
+MAIN.stMotor: ST_Motor at byte 8
+MAIN.stMotor.fSpeed: LREAL at byte 16
+MAIN.arMotors[2].fSpeed: LREAL at byte 48
+```
 
-`encoding` is `types.target().encoding()`. TwinCAT 3.1.4026 stores names and comments as UTF-8, and older
-versions as Windows-1252. The upload info tells the client which one it is.
+You only add whole variables. `find` also finds their fields and array elements, because clients can ask for any
+part of a variable.
 
-[Example 48][48] is a complete server. We tested it with `AdsRuntime` and with Beckhoff's .NET library.
+Your server answers the requests. These are the ones that clients use to find variables:
 
-## Limits
+| Index group                             | Answer                                                |
+|-----------------------------------------|-------------------------------------------------------|
+| `IndexGroup::SYMBOL_UPLOAD_INFO2`       | `symbols.upload_info(&types).to_bytes()`              |
+| `IndexGroup::SYMBOL_UPLOAD`             | `symbols.to_vec(encoding)`                            |
+| `IndexGroup::DATA_TYPE_UPLOAD`          | `types.to_vec()`                                      |
+| `IndexGroup::SYMBOL_INFO_BY_NAME_EX`    | `symbols.find(&types, name)`, then `to_vec(encoding)` |
+| `IndexGroup::DATA_TYPE_INFO_BY_NAME_EX` | `types.get(name)`, then `to_vec(encoding)`            |
 
-- TwinCAT gives each type a GUID. For built-in types, strings and pointers, ours are the same. For your own
-  types, nobody knows how TwinCAT makes them, so they get a GUID of their own. It stays the same until the type
-  changes. If you need the one of a real PLC, set it with `guid = "..."`.
-- The methods of a function block are only described. Your server has to answer the calls.
-- For a method parameter that is a pointer to a pointer, a pointer to an array or an array of pointers, a PLC
-  sends a GUID that none of its types has. Ours has the GUID of its type.
-- A server is not a PLC. We tested it with ADS clients, but not with a PLC that reads from it.
-- We compared the types with those of TwinCAT 3.1.4026 on 64-bit Windows and 3.1.4024 on Windows CE.
-  `AdsTypeTarget::X64_4024` and `AdsTypeTarget::X86_4026` follow the same rules, but we had no such PLC.
+`encoding` is `types.target().encoding()`. TwinCAT 3.1.4026 sends names and comments as UTF-8, and 3.1.4024 as
+Windows-1252.
+
+[Example 48][48] is a complete server that also reads and writes the values.
+
+## Important notes
+
+- **Your own types have a different GUID than in TwinCAT.** TwinCAT gives every type a GUID, and how it creates
+  them for structs, enums and function blocks isn't documented. Yours only changes when the type changes. To
+  use the one from a PLC, set `guid = "..."`.
+- **Some method parameters have a different GUID too:** pointers to pointers, pointers to arrays, and arrays of
+  pointers.
+- **TwinCAT 3.1.4024 doesn't send the attributes of methods and parameters**, so types for it don't have them.
+- **`X64_4024` and `X86_4026` were not compared with a PLC.** `X64_4026` and `X86_4024` were.
+- **Servers were only tested with `AdsRuntime` and Beckhoff's .NET library**, not with a PLC as the client.
+
+## Further reading
+
+- [`tcads-derive`](https://docs.rs/tcads-derive), for all options of the macros
+- [`tcads-core`](https://docs.rs/tcads-core), to describe types and methods without macros
+- [`tcads-serde`](https://docs.rs/tcads-serde), to convert values
+- [`tcads-server`](https://docs.rs/tcads-server), to answer requests
 
 [derive]: https://docs.rs/tcads-derive/latest/tcads_derive/derive.AdsType.html
 [ads_methods]: https://docs.rs/tcads-derive/latest/tcads_derive/attr.ads_methods.html
