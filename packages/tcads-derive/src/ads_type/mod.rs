@@ -147,6 +147,7 @@ impl Context<'_> {
         if !fields.is_empty() {
             return Err(Error::new(fields.span(), "an interface has no fields"));
         }
+        let name = self.options.common.name(&self.input.ident)?;
         let body = if self.options.kind == Kind::Interface {
             quote!(f.interface())
         } else {
@@ -158,7 +159,7 @@ impl Context<'_> {
         };
         Ok(Description {
             body,
-            layout: quote!(::core::option::Option::Some(#krate::__private::Layout::POINTER)),
+            layout: quote!(::core::option::Option::Some(#krate::__private::Layout::interface(#name))),
         })
     }
 
@@ -230,7 +231,7 @@ impl Context<'_> {
         let implements = &self.options.implements;
         let interfaces = implements
             .iter()
-            .map(|interface| quote!(.field(<#interface as #krate::AdsType>::LAYOUT)));
+            .map(|interface| quote!(.implements(<#interface as #krate::AdsType>::LAYOUT)));
         let attributes = attributes(&self.options.common.attributes);
         let methods = self.options.methods.map(|_| quote!(.methods::<Self>()));
 

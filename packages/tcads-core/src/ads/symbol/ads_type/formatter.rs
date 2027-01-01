@@ -444,6 +444,11 @@ impl AdsValueOptions {
     }
 }
 
+/// The attribute with the interfaces of a function block, separated by `;`.
+pub(crate) const IMPLEMENTS: &str = "TcImplements";
+/// The attribute with the base of a type. TwinCAT 3.1.4024 does not send it.
+pub(crate) const EXTENDS: &str = "TcExtends";
+
 /// Collects the fields of a struct, union or function block.
 ///
 /// If something goes wrong, the first error is kept until [`finish`](Self::finish), so you need only
@@ -564,17 +569,42 @@ impl AdsStructFormatter<'_> {
         self.model.align = self.model.align.max(base.align);
         self.model.contains |= base.contains;
         self.model.fields = base.fields;
+        self.model.interfaces = base.interfaces;
         if self.set.target().is_4026() {
-            self = self.attribute("TcExtends", &base.name);
+            self = self.attribute(EXTENDS, &base.name);
         }
         self
     }
 
     /// Adds the interface `T` to a function block, like `IMPLEMENTS`. It needs the space of one
-    /// pointer. Call this before you add fields.
-    pub fn implements<T: AdsType>(self) -> Self {
-        let name = T::name(&self.set.target());
-        self.hidden::<T>().attribute("TcImplements", &name)
+    /// pointer, unless the base of the function block already has it. Call this before you add fields.
+    pub fn implements<T: AdsType>(mut self) -> Self {
+        let interface = match self.set.need::<T>() {
+            Ok(interface) => interface,
+            Err(error) => {
+                self.fail(error);
+                return self;
+            }
+        };
+        let name = &interface.name;
+        let mut known = self.model.interfaces.iter();
+        if !known.any(|known| known.eq_ignore_ascii_case(name)) {
+            if let Err(error) = self.place(&interface, None) {
+                self.fail(error);
+            }
+            self.model.interfaces.push(name.clone());
+        }
+
+        // TwinCAT has all interfaces in one attribute
+        let mut attributes = self.model.attributes.iter_mut();
+        match attributes.find(|(attribute, _)| attribute == IMPLEMENTS) {
+            Some((_, names)) => {
+                names.push(';');
+                names.push_str(name);
+                self
+            }
+            None => self.attribute(IMPLEMENTS, name),
+        }
     }
 
     /// Adds the methods of a function block that a client can call.

@@ -50,6 +50,8 @@ pub(crate) struct TypeModel {
     pub contains: AdsTypeFlags,
     /// A pointer or reference.
     pub is_indirect: bool,
+    /// The interfaces that a function block has a pointer for, also those of its base.
+    pub interfaces: Vec<String>,
 }
 
 impl TypeModel {
@@ -72,6 +74,7 @@ impl TypeModel {
             field_flags: AdsTypeFlags::empty(),
             contains: AdsTypeFlags::empty(),
             is_indirect: false,
+            interfaces: Vec::new(),
         }
     }
 

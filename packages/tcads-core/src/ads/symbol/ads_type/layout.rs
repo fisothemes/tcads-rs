@@ -9,6 +9,39 @@ pub struct Layout {
     size: [u32; 2],
     align: [u32; 2],
     is_bit: bool,
+    /// Of an interface: itself. Of a function block: those that it has a pointer for.
+    interfaces: Interfaces,
+}
+
+/// Names of interfaces, as hashes because a constant cannot have a list of any length.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Interfaces {
+    hashes: [u64; Self::MAX],
+    count: usize,
+}
+
+impl Interfaces {
+    const MAX: usize = 16;
+    const NONE: Self = Self {
+        hashes: [0; Self::MAX],
+        count: 0,
+    };
+
+    const fn has(&self, hash: u64) -> bool {
+        let mut i = 0;
+        while i < self.count {
+            if self.hashes[i] == hash {
+                return true;
+            }
+            i += 1;
+        }
+        false
+    }
+
+    const fn add(&mut self, hash: u64) {
+        self.hashes[self.count] = hash;
+        self.count += 1;
+    }
 }
 
 impl Layout {
@@ -16,11 +49,13 @@ impl Layout {
         size: [4, 8],
         align: [4, 8],
         is_bit: false,
+        interfaces: Interfaces::NONE,
     };
     pub const BIT: Self = Self {
         size: [1, 1],
         align: [1, 1],
         is_bit: true,
+        interfaces: Interfaces::NONE,
     };
 
     pub const fn new(size: u32, align: u32) -> Self {
@@ -28,7 +63,24 @@ impl Layout {
             size: [size; 2],
             align: [align; 2],
             is_bit: false,
+            interfaces: Interfaces::NONE,
         }
+    }
+
+    /// An interface. Upper and lower case of `name` are the same, as in a PLC.
+    pub const fn interface(name: &str) -> Self {
+        // FNV-1a
+        let bytes = name.as_bytes();
+        let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+        let mut i = 0;
+        while i < bytes.len() {
+            hash ^= bytes[i].to_ascii_uppercase() as u64;
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+            i += 1;
+        }
+        let mut layout = Self::POINTER;
+        layout.interfaces.add(hash);
+        layout
     }
 
     pub const fn array(item: Option<Self>, length: u64) -> Option<Self> {
@@ -40,6 +92,7 @@ impl Layout {
             ],
             align: item.align,
             is_bit: false,
+            interfaces: Interfaces::NONE,
         })
     }
 
@@ -71,6 +124,7 @@ pub struct StructLayout {
     pack: u32,
     is_union: bool,
     is_known: bool,
+    interfaces: Interfaces,
 }
 
 impl StructLayout {
@@ -81,6 +135,7 @@ impl StructLayout {
             pack: max(pack, 1),
             is_union: false,
             is_known: true,
+            interfaces: Interfaces::NONE,
         }
     }
 
@@ -109,7 +164,26 @@ impl StructLayout {
             self.align[i] = max(self.align[i], base.align[i]);
             i += 1;
         }
+        self.interfaces = base.interfaces;
         self
+    }
+
+    /// Adds a pointer for the interface, unless the base already has it.
+    pub const fn implements(mut self, interface: Option<Layout>) -> Self {
+        let Some(layout) = interface else {
+            self.is_known = false;
+            return self;
+        };
+        if layout.interfaces.count != 1 || self.interfaces.count == Interfaces::MAX {
+            self.is_known = false;
+            return self;
+        }
+        let hash = layout.interfaces.hashes[0];
+        if self.interfaces.has(hash) {
+            return self;
+        }
+        self.interfaces.add(hash);
+        self.field(interface)
     }
 
     pub const fn field(mut self, field: Option<Layout>) -> Self {
@@ -143,6 +217,7 @@ impl StructLayout {
             size: [self.size(0), self.size(1)],
             align: self.align,
             is_bit: false,
+            interfaces: self.interfaces,
         })
     }
 

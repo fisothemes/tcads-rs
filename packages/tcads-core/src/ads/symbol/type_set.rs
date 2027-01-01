@@ -1,6 +1,7 @@
 use super::ads_type::model::{FieldModel, GuidSource, Part, TypeModel};
 use super::ads_type::{
-    AdsType, AdsTypeFormatter, AdsTypeTarget, builtin, guid_rules, indirect_field_flags, invalid,
+    AdsType, AdsTypeFormatter, AdsTypeTarget, EXTENDS, IMPLEMENTS, builtin, guid_rules,
+    indirect_field_flags, invalid,
 };
 use super::{AdsTypeFlags, AdsTypeId, AdsTypeInfo, Guid};
 use crate::ads::error::AdsDescribeError;
@@ -536,7 +537,26 @@ impl Import<'_> {
         } else if has_attribute(info, "TcPlcInterfaceType") {
             model.field_flags = AdsTypeFlags::METHOD_DEREF | AdsTypeFlags::IGNORE_PERSIST;
         }
+        model.interfaces = self.interfaces(info);
         model
+    }
+
+    /// The interfaces of a function block and of everything that it extends.
+    fn interfaces(&self, info: &AdsTypeInfo) -> Vec<String> {
+        let mut names: Vec<String> = Vec::new();
+        let mut info = Some(info);
+        // A broken type could extend itself
+        for _ in 0..self.types.len() {
+            let Some(current) = info else { break };
+            let own = attribute(current, IMPLEMENTS).unwrap_or_default();
+            names.extend(
+                own.split(';')
+                    .filter(|name| !name.is_empty())
+                    .map(String::from),
+            );
+            info = attribute(current, EXTENDS).and_then(|base| self.types.get(&key(base)));
+        }
+        names
     }
 
     fn align(&mut self, name: &str) -> u32 {
@@ -600,8 +620,14 @@ fn is_indirect(info: &AdsTypeInfo) -> bool {
 }
 
 fn has_attribute(info: &AdsTypeInfo, name: &str) -> bool {
+    attribute(info, name).is_some()
+}
+
+fn attribute<'a>(info: &'a AdsTypeInfo, name: &str) -> Option<&'a str> {
     let mut attributes = info.attributes().iter();
-    attributes.any(|attribute| attribute.name().eq_ignore_ascii_case(name))
+    attributes
+        .find(|attribute| attribute.name().eq_ignore_ascii_case(name))
+        .map(|attribute| attribute.value())
 }
 
 #[cfg(test)]

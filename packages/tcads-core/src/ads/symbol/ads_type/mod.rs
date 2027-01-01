@@ -15,7 +15,7 @@ mod target;
 pub use formatter::{
     AdsEnumFormatter, AdsFieldOptions, AdsStructFormatter, AdsTypeFormatter, AdsValueOptions,
 };
-pub(crate) use formatter::{indirect_field_flags, invalid};
+pub(crate) use formatter::{EXTENDS, IMPLEMENTS, indirect_field_flags, invalid};
 pub use methods::{AdsMethodFormatter, AdsMethods, AdsMethodsFormatter, AdsParamOptions};
 pub use target::AdsTypeTarget;
 
