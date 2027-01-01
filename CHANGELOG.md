@@ -49,9 +49,10 @@ changes.
 - `rpc` can call methods with pointers. With the attribute `TcRpcLengthIs`, you pass or get a list, such as
   `(3u32, vec![1, 2, 30])`. Without it, the PLC takes one value. If the PLC wants an address instead of
   values, you get the new `Error::AddressExpected`, and nothing is sent.
-- You can create PLC types and variables, for a test or for a server that looks like a PLC. The new crate
-  `tcads-derive` turns a Rust struct or enum into a PLC type with `#[derive(AdsType)]`. In `tcads`, turn on
-  the feature `derive`. The guide [Creating PLC types and variables](docs/creating-types.md) explains it.
+- You can create PLC types and variables from Rust types, for example to test without a PLC or to write a server
+  with its own variables. `#[derive(AdsType)]` describes a PLC type with a Rust struct or enum. In `tcads`, turn
+  on the feature `derive`. The guide [Creating PLC types and variables](docs/creating-types.md) explains it.
+- The new crate `tcads-derive` contains the macros of `tcads`.
 - `#[ads_methods]` on an `impl` block describes its functions as methods of a function block, including lists
   with `TcRpcLengthIs`.
 - `tcads-core` has `AdsType`, `AdsMethods`, `AdsTypeSet` and `AdsSymbolSet` for this, and
