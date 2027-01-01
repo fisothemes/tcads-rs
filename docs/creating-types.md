@@ -234,6 +234,9 @@ The Rust type of a parameter decides its kind:
 
 `length_is` names the parameter that has the length of the list. That parameter must come before the list.
 
+An array in `VAR_IN_OUT` needs a type with a name, such as `T_Row`. Without one, a PLC wants an address, and
+so does the description.
+
 Every function in the block becomes a method. To leave one out, use `#[ads_type(skip)]` or put it in another
 `impl` block. The [documentation of `ads_methods`][ads_methods] lists all options.
 

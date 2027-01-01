@@ -166,6 +166,16 @@ pointer_sized! {
     XWORD, 0x73, ("0", "#xffffffff"), ("0", "#xffffffffffffffff");
 }
 
+/// The flags of a field that is a `PVOID`.
+pub(crate) fn pvoid_field_flags(target: AdsTypeTarget) -> AdsTypeFlags {
+    let mut flags = AdsTypeFlags::IGNORE_PERSIST;
+    flags.set(
+        AdsTypeFlags::CONTAINS_ONLINE_CHANGE_PTR_REF,
+        target.is_4026(),
+    );
+    flags
+}
+
 /// A pointer without a type. TwinCAT does not count it as a pointer, but an online change can move
 /// what it points to.
 impl AdsType for PVOID {
@@ -176,13 +186,11 @@ impl AdsType for PVOID {
     }
 
     fn describe(f: &mut AdsTypeFormatter<'_>) -> Result {
-        let (size, is_4026) = (f.target().pointer_size().into(), f.target().is_4026());
+        let target = f.target();
+        let size = target.pointer_size().into();
         f.built_in(0x18, size, AdsTypeId::BigType, |model| {
             model.type_name = "UXINT".into();
-            model.field_flags = AdsTypeFlags::IGNORE_PERSIST;
-            if is_4026 {
-                model.field_flags |= AdsTypeFlags::CONTAINS_ONLINE_CHANGE_PTR_REF;
-            }
+            model.field_flags = pvoid_field_flags(target);
         })
     }
 }

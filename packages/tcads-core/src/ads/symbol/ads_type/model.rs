@@ -295,13 +295,24 @@ impl ParamModel {
 
         // A client does not send an address, but the values behind it. So the description is about them.
         if let Some(name) = &own.points_to {
-            let values = part(name)?;
+            let is_reference = self.type_name.starts_with("REFERENCE TO ");
+            let is_address = name.starts_with("ARRAY ")
+                && (is_reference || self.type_name.starts_with("POINTER TO "));
+            let mut values = part(name)?;
+            // TwinCAT follows a pointer behind a reference, but not one behind a pointer
+            if let Some(name) = values
+                .points_to
+                .as_deref()
+                .filter(|_| is_reference && !is_address)
+            {
+                values = part(name)?;
+            }
             type_id = if values.is_named_array {
                 AdsTypeId::BigType
             } else {
                 values.type_id
             };
-            if name.starts_with("ARRAY ") && self.type_name.starts_with("POINTER TO ") {
+            if is_address {
                 // The exception: here, TwinCAT wants an address
                 align = values.align;
             } else {

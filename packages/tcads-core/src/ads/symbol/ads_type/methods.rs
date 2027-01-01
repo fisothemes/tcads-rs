@@ -170,6 +170,9 @@ impl AdsMethodFormatter<'_> {
 
     /// Adds a parameter that the method can change, like `VAR_IN_OUT`. A client sends the value and gets
     /// the new one back. The PLC describes its type as `REFERENCE TO T`.
+    ///
+    /// For an `ARRAY` without a name of its own, a PLC wants an address instead, and so does this description.
+    /// Give the array a name, such as `T_Row`, if clients should call the method.
     pub fn in_out<T: AdsType>(self, name: &str) -> Self {
         self.in_out_with::<T>(name, |options| options)
     }

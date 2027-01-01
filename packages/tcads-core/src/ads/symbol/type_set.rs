@@ -1,7 +1,7 @@
 use super::ads_type::model::{FieldModel, GuidSource, Part, TypeModel};
 use super::ads_type::{
-    AdsType, AdsTypeFormatter, AdsTypeTarget, EXTENDS, IMPLEMENTS, builtin, guid_rules,
-    indirect_field_flags, invalid,
+    AdsType, AdsTypeFormatter, AdsTypeTarget, EXTENDS, IMPLEMENTS, array_field_flags, builtin,
+    guid_rules, indirect_field_flags, interface_field_flags, invalid, is_indirect_name,
 };
 use super::{AdsTypeFlags, AdsTypeId, AdsTypeInfo, Guid};
 use crate::ads::error::AdsDescribeError;
@@ -122,6 +122,9 @@ impl AdsTypeSet {
     ///
     /// A PLC does not send the alignment of its types, so it is worked out from their fields. This is
     /// wrong for a type with hidden fields that need a larger alignment than the others.
+    ///
+    /// TwinCAT 3.1.4024 does not say which types are interfaces. They are found only if a field of another
+    /// type uses them.
     pub fn import(&mut self, entries: &[u8]) -> Result<usize> {
         let mut imported = BTreeMap::new();
         let mut rest = entries;
@@ -134,6 +137,7 @@ impl AdsTypeSet {
         let mut import = Import {
             target: self.target,
             types: &imported,
+            interfaces: interfaces(&imported),
             aligns: HashMap::new(),
         };
         let mut count = 0;
@@ -495,10 +499,15 @@ fn split_array(name: &str) -> Option<(Vec<(i32, i32)>, &str)> {
     Some((bounds, item[3..].trim()))
 }
 
+/// How deep arrays and pointers can be inside each other. Broken types could go on forever.
+const MAX_DEPTH: usize = 32;
+
 /// Works out what a PLC does not say about its types.
 struct Import<'a> {
     target: AdsTypeTarget,
     types: &'a BTreeMap<String, AdsTypeInfo>,
+    /// The interfaces, and whether they are from TcCOM.
+    interfaces: HashMap<String, bool>,
     aligns: HashMap<String, u32>,
 }
 
@@ -537,22 +546,56 @@ impl Import<'_> {
             });
         }
 
-        model.field_flags = model.flags;
-        let is_reference = info.name().starts_with("REFERENCE TO ");
-        if is_reference || info.name().starts_with("POINTER TO ") {
+        model.field_flags = model.flags | self.field_flags(info, MAX_DEPTH);
+        if is_indirect(info) {
             model.is_indirect = true;
             model.contains = AdsTypeFlags::empty();
-            model.field_flags = indirect_field_flags(self.target, is_reference);
-            let target = self.types.get(&key(info.type_name()));
+            // A pointer to a pointer has the number type of what is at the end
+            let mut target = self.types.get(&key(info.type_name()));
+            for _ in 0..MAX_DEPTH {
+                let Some(pointer) = target.filter(|target| is_indirect(target)) else {
+                    break;
+                };
+                target = self.types.get(&key(pointer.type_name()));
+            }
             model.field_type_id = match target {
                 Some(target) if !is_indirect(target) => target.type_id(),
                 _ => AdsTypeId::BigType,
             };
-        } else if has_attribute(info, "TcPlcInterfaceType") {
-            model.field_flags = AdsTypeFlags::METHOD_DEREF | AdsTypeFlags::IGNORE_PERSIST;
         }
         model.interfaces = self.interfaces(info);
         model
+    }
+
+    /// The flags that a field of this type has. `depth` is how many arrays can be inside each other.
+    fn field_flags(&self, info: &AdsTypeInfo, depth: usize) -> AdsTypeFlags {
+        let inner = self.types.get(&key(info.type_name()));
+        if is_indirect(info) {
+            let interface = inner
+                .and_then(|inner| self.interfaces.get(&key(inner.name())))
+                .map(|is_tcom| interface_field_flags(self.target, *is_tcom));
+            return indirect_field_flags(
+                self.target,
+                info.name().starts_with("REFERENCE TO "),
+                interface.unwrap_or_default(),
+            );
+        }
+        if !info.array_infos().is_empty() {
+            let Some(item) = inner.filter(|_| depth > 0) else {
+                return AdsTypeFlags::empty();
+            };
+            return array_field_flags(
+                self.field_flags(item, depth - 1),
+                is_indirect(item) || is_indirect_name(item.type_name()),
+            );
+        }
+        if info.name().eq_ignore_ascii_case("PVOID") {
+            return builtin::pvoid_field_flags(self.target);
+        }
+        match self.interfaces.get(&key(info.name())) {
+            Some(is_tcom) => interface_field_flags(self.target, *is_tcom),
+            None => AdsTypeFlags::empty(),
+        }
     }
 
     /// The interfaces of a function block and of everything that it extends.
@@ -630,7 +673,33 @@ impl Import<'_> {
 }
 
 fn is_indirect(info: &AdsTypeInfo) -> bool {
-    info.name().starts_with("POINTER TO ") || info.name().starts_with("REFERENCE TO ")
+    is_indirect_name(info.name())
+}
+
+/// Finds the interfaces, and says for each whether it is from TcCOM.
+fn interfaces(types: &BTreeMap<String, AdsTypeInfo>) -> HashMap<String, bool> {
+    let is_plain = |info: &AdsTypeInfo| !is_indirect(info) && info.array_infos().is_empty();
+    let mut found = HashMap::new();
+    for (key, info) in types {
+        let is_tcom = info.flags().is_plc_pointer_type()
+            && info.type_name().is_empty()
+            && info.field_infos().is_empty()
+            && !has_attribute(info, "PouType");
+        if is_plain(info) && (is_tcom || has_attribute(info, "TcPlcInterfaceType")) {
+            found.insert(key.clone(), is_tcom);
+        }
+    }
+    // TwinCAT 3.1.4024 says it only in the fields
+    for field in types.values().flat_map(|info| info.field_infos()) {
+        let key = key(field.type_name());
+        if field.flags().contains(AdsTypeFlags::METHOD_DEREF)
+            && types.get(&key).is_some_and(is_plain)
+        {
+            let is_tcom = field.flags().contains(AdsTypeFlags::TCOM_INTERFACE_PTR);
+            found.entry(key).or_insert(is_tcom);
+        }
+    }
+    found
 }
 
 fn has_attribute(info: &AdsTypeInfo, name: &str) -> bool {
@@ -647,6 +716,7 @@ fn attribute<'a>(info: &'a AdsTypeInfo, name: &str) -> Option<&'a str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ads::symbol::{AdsMethods, AdsMethodsFormatter};
 
     fn set() -> AdsTypeSet {
         AdsTypeSet::new(AdsTypeTarget::X64_4026)
@@ -707,6 +777,130 @@ mod tests {
         assert_eq!(old[3], old[1]);
         assert_eq!(old[6], old[5]);
         assert_eq!(old[..2], new[..2]);
+        Ok(())
+    }
+
+    /// The values are from real PLCs.
+    #[test]
+    fn flags_of_interfaces_in_other_types() -> Result {
+        let id = "00000001-0000-0000-e000-000000000064"
+            .parse::<Guid>()
+            .unwrap();
+        // Flags of the type and of a field
+        let names = [
+            (
+                "ITcUnknown",
+                [0x0080_0081, 0x0088_048a],
+                [0x81, 0x0008_048a],
+            ),
+            (
+                "ARRAY [0..1] OF ITcUnknown",
+                [0x0080_0481, 0x0088_048a],
+                [0x0481, 0x0008_048a],
+            ),
+            (
+                "POINTER TO ITcUnknown",
+                [0x0080_0081, 0x0088_008a],
+                [0x81, 0x0008_008a],
+            ),
+            (
+                "REFERENCE TO ITcUnknown",
+                [0x0080_0081, 0x0088_008e],
+                [0x81, 0x0008_008e],
+            ),
+            (
+                "POINTER TO I_Thing",
+                [0x0080_0081, 0x0888_008a],
+                [0x81, 0x0008_008a],
+            ),
+            (
+                "ARRAY [0..1] OF POINTER TO INT",
+                [0x0080_0081, 0x0008_0082],
+                [0x81, 0x0008_0082],
+            ),
+            (
+                "ARRAY [0..1] OF PVOID",
+                [0x81, 0x0808_0082],
+                [0x81, 0x0008_0082],
+            ),
+        ];
+        for target in [AdsTypeTarget::X64_4026, AdsTypeTarget::X86_4024] {
+            let mut types = AdsTypeSet::new(target);
+            types.add_with("ITcUnknown", |f| f.tcom_interface(id.clone()))?;
+            types.add_with("I_Thing", |f| f.interface())?;
+            // TwinCAT 3.1.4024 says only here that they are interfaces
+            types.add_with("ST_Both", |f| {
+                f.structure()
+                    .field_named("a", "ITcUnknown")
+                    .field_named("b", "I_Thing")
+                    .finish()
+            })?;
+            for (name, ..) in names {
+                types.add_named(name)?;
+            }
+            let mut imported = AdsTypeSet::new(target);
+            imported.import(&types.to_vec())?;
+
+            for mut types in [types, imported] {
+                for (name, new, old) in names {
+                    let [of_type, of_field] = if target.is_4026() { new } else { old };
+                    let info = types.get(name).unwrap();
+                    assert_eq!(info.flags().as_raw(), of_type, "{name}");
+                    let info = types.add_with(&format!("ST_{name}"), |f| {
+                        f.structure().field_named("a", name).finish()
+                    })?;
+                    let field = &info.field_infos()[0];
+                    assert_eq!(field.flags().as_raw(), of_field, "{name} as a field");
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The values are from real PLCs: a size, an alignment, and whether the values are sent and not an
+    /// address.
+    #[test]
+    fn references_as_parameters() -> Result {
+        const CASES: [(&str, [u32; 2], [u32; 2], bool); 7] = [
+            ("REFERENCE TO INT", [2, 8], [2, 4], true),
+            ("REFERENCE TO POINTER TO INT", [2, 8], [2, 4], true),
+            ("POINTER TO POINTER TO INT", [8, 8], [4, 4], true),
+            ("REFERENCE TO T_Row", [12, 8], [12, 4], true),
+            ("REFERENCE TO ARRAY [0..3] OF INT", [8, 2], [4, 2], false),
+            ("REFERENCE TO ARRAY [-5..-3] OF INT", [8, 2], [4, 2], false),
+            ("POINTER TO ARRAY [0..3] OF INT", [8, 2], [4, 2], false),
+        ];
+        struct Block;
+        impl AdsMethods for Block {
+            fn describe_methods(f: &mut AdsMethodsFormatter<'_>) {
+                let mut inputs = f.method("Inputs");
+                for (name, ..) in CASES {
+                    inputs = inputs.input_named(name, name);
+                }
+                f.method("InOut")
+                    .in_out_named("a", "ARRAY [0..3] OF INT")
+                    .in_out_named("b", "T_Row");
+            }
+        }
+        for (target, is_new) in [
+            (AdsTypeTarget::X64_4026, true),
+            (AdsTypeTarget::X86_4024, false),
+        ] {
+            let mut types = AdsTypeSet::new(target);
+            types.add_with("T_Row", |f| f.array::<i32>(&[(0, 3)]))?;
+            let block = types.add_with("FB", |f| f.function_block().methods::<Block>().finish())?;
+            let [inputs, in_out] = block.method_infos() else {
+                panic!("two methods");
+            };
+            for ((name, new, old, is_value), param) in CASES.iter().zip(inputs.parameters()) {
+                let expected = if is_new { new } else { old };
+                assert_eq!([param.size(), param.align_size()], *expected, "{name}");
+                assert_eq!(param.flags().is_reference(), *is_value, "{name}");
+            }
+            let in_out = in_out.parameters().iter();
+            let in_out: Vec<_> = in_out.map(|p| (p.size(), p.flags().as_raw())).collect();
+            assert_eq!(in_out, [(target.pointer_size().into(), 3), (12, 7)]);
+        }
         Ok(())
     }
 

@@ -149,9 +149,15 @@ impl<'a> AdsTypeFormatter<'a> {
         model.dimensions = dimensions.into();
         model.contains = if item.is_indirect {
             item.field_flags & AdsTypeFlags::PLC_POINTER_TYPE
+        } else if item.field_flags.contains(AdsTypeFlags::TCOM_INTERFACE_PTR) {
+            item.contains | item.field_flags & PASSED_ON
         } else {
             item.contains
         };
+        model.field_flags = array_field_flags(
+            item.field_flags,
+            item.is_indirect || is_indirect_name(&item.type_name),
+        );
         model.type_name = item.name;
         self.set.put(model)
     }
@@ -193,7 +199,11 @@ impl<'a> AdsTypeFormatter<'a> {
         model.type_name = target.into();
         model.field_type_id = target_id;
         model.is_indirect = true;
-        model.field_flags = indirect_field_flags(self.target(), is_reference);
+        // A struct that contains this pointer is still open, and an interface never is
+        let target = self.set.model(target).ok();
+        let interface = target.filter(|target| !target.is_indirect && target.dimensions.is_empty());
+        let interface = interface.map_or(AdsTypeFlags::empty(), |target| target.field_flags);
+        model.field_flags = indirect_field_flags(self.target(), is_reference, interface);
         if self.target().is_4026() {
             model.flags = AdsTypeFlags::PLC_POINTER_TYPE;
         }
@@ -244,7 +254,7 @@ impl<'a> AdsTypeFormatter<'a> {
     pub fn interface(&mut self) -> Result {
         let size = self.target().pointer_size().into();
         let mut model = self.model(size, size, AdsTypeId::BigType);
-        model.field_flags = AdsTypeFlags::METHOD_DEREF | AdsTypeFlags::IGNORE_PERSIST;
+        model.field_flags = interface_field_flags(self.target(), false);
         if self.target().is_4026() {
             let attribute = ("TcPlcInterfaceType".into(), String::new());
             model.attributes.push(attribute);
@@ -259,12 +269,9 @@ impl<'a> AdsTypeFormatter<'a> {
         self.guid(guid);
         let size = self.target().pointer_size().into();
         let mut model = self.model(size, size, AdsTypeId::BigType);
-        model.field_flags = AdsTypeFlags::METHOD_DEREF
-            | AdsTypeFlags::TCOM_INTERFACE_PTR
-            | AdsTypeFlags::IGNORE_PERSIST;
+        model.field_flags = interface_field_flags(self.target(), true);
         if self.target().is_4026() {
             model.flags = AdsTypeFlags::PLC_POINTER_TYPE;
-            model.field_flags |= AdsTypeFlags::PLC_POINTER_TYPE;
         }
         self.set.put(model)
     }
@@ -320,14 +327,44 @@ impl<'a> AdsTypeFormatter<'a> {
     }
 }
 
-/// The flags of a field that is a pointer or reference.
-pub(crate) fn indirect_field_flags(target: AdsTypeTarget, is_reference: bool) -> AdsTypeFlags {
-    let mut flags = AdsTypeFlags::IGNORE_PERSIST;
+/// The flags of a field that is a pointer or reference. `points_to` are the flags that a field of the
+/// target has.
+pub(crate) fn indirect_field_flags(
+    target: AdsTypeTarget,
+    is_reference: bool,
+    points_to: AdsTypeFlags,
+) -> AdsTypeFlags {
+    let mut flags = AdsTypeFlags::IGNORE_PERSIST | points_to & AdsTypeFlags::METHOD_DEREF;
     flags.set(AdsTypeFlags::REFERENCE_TO, is_reference);
     if target.is_4026() {
-        flags |= AdsTypeFlags::PLC_POINTER_TYPE | AdsTypeFlags::CONTAINS_ONLINE_CHANGE_PTR_REF;
+        flags |= AdsTypeFlags::PLC_POINTER_TYPE;
+        flags.set(
+            AdsTypeFlags::CONTAINS_ONLINE_CHANGE_PTR_REF,
+            !points_to.contains(AdsTypeFlags::TCOM_INTERFACE_PTR),
+        );
     }
     flags
+}
+
+/// The flags of a field that is an interface.
+pub(crate) fn interface_field_flags(target: AdsTypeTarget, is_tcom: bool) -> AdsTypeFlags {
+    let mut flags = AdsTypeFlags::METHOD_DEREF | AdsTypeFlags::IGNORE_PERSIST;
+    flags.set(AdsTypeFlags::TCOM_INTERFACE_PTR, is_tcom);
+    flags.set(AdsTypeFlags::PLC_POINTER_TYPE, is_tcom && target.is_4026());
+    flags
+}
+
+/// The flags of a field that is an array. `item` are the flags that a field of the element type has.
+pub(crate) fn array_field_flags(item: AdsTypeFlags, is_indirect: bool) -> AdsTypeFlags {
+    let mut flags = AdsTypeFlags::IGNORE_PERSIST;
+    if !is_indirect {
+        flags |= AdsTypeFlags::METHOD_DEREF | PASSED_ON;
+    }
+    item & flags
+}
+
+pub(crate) fn is_indirect_name(name: &str) -> bool {
+    name.starts_with("POINTER TO ") || name.starts_with("REFERENCE TO ")
 }
 
 pub(crate) fn invalid(name: &str, reason: &str) -> AdsDescribeError {
