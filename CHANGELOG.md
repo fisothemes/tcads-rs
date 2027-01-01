@@ -83,6 +83,8 @@ changes.
 - `to_vec` of an `AdsTypeInfo` returns the bytes that the PLC sent. Before, enums with comments, methods with a
   character such as `ä`, and some rare parts came out wrong.
 - `AdsRefactorInfo` reads the number of renames and the names after the first one correctly.
+- Programs with Beckhoff's .NET client can subscribe to variables of a `tcads-server`. Before, they got
+  `AdsErrDeviceInvalidParm`.
 
 ## 0.3.0-alpha.1
 

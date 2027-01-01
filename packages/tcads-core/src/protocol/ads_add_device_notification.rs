@@ -35,7 +35,8 @@ use crate::ams::{AmsAddr, AmsCommand};
 ///     a notification before sending it. `0` means send it immediately.
 ///   * **Cycle Time:** 4 bytes (u32, 100ns steps) - how often the server checks the
 ///     variable for changes.
-///   * **Reserved:** 16 bytes - always zero.
+///   * **Reserved:** 16 bytes - always zero. Beckhoff's .NET client leaves them out, and TwinCAT
+///     accepts that, so they can be missing when a request is parsed.
 ///
 /// # Note
 /// The [TE1000 manual](https://infosys.beckhoff.com/content/1033/tc3_ads_intro/115880971.html?id=7388557527878561663)
@@ -55,6 +56,9 @@ impl AdsAddDeviceNotificationRequest {
 
     /// Size of the reserved block at the end of the payload.
     pub const RESERVED_SIZE: usize = 16;
+
+    /// Size of the ADS payload of a client that leaves out the reserved block.
+    pub const MIN_PAYLOAD_SIZE: usize = Self::PAYLOAD_SIZE - Self::RESERVED_SIZE;
 
     /// Creates a new Add Device Notification Request with zeroed reserved bytes.
     ///
@@ -175,27 +179,28 @@ impl AdsAddDeviceNotificationRequest {
         &self.reserved
     }
 
-    /// Parses only the ADS payload portion (40 bytes).
+    /// Parses only the ADS payload portion (40 bytes, or 24 without the reserved bytes).
     ///
     /// Returns the [Index Group](IndexGroup), [Index Offset](IndexOffset), length of the bytes sent
     /// every notification, [Transmission Mode](AdsTransMode), maximum buffering delay in
     /// milliseconds, cyclic check interval in milliseconds, and the reserved bytes at
-    /// the end of the payload.
+    /// the end of the payload. They are zero if the payload has none.
     #[allow(clippy::type_complexity)]
     pub fn parse_payload(
         payload: &[u8],
     ) -> Result<(IndexGroup, IndexOffset, AdsNotificationAttrib, &[u8]), ProtocolError> {
-        if payload.len() != Self::PAYLOAD_SIZE {
-            Err(AdsError::UnexpectedDataLength {
+        let reserved = match payload.len() {
+            Self::PAYLOAD_SIZE => &payload[Self::MIN_PAYLOAD_SIZE..],
+            Self::MIN_PAYLOAD_SIZE => &[0; Self::RESERVED_SIZE],
+            got => Err(AdsError::UnexpectedDataLength {
                 expected: Self::PAYLOAD_SIZE,
-                got: payload.len(),
-            })?;
-        }
+                got,
+            })?,
+        };
 
         let index_group = IndexGroup::from_bytes(payload[0..4].try_into().unwrap());
         let index_offset = IndexOffset::from_bytes(payload[4..8].try_into().unwrap());
         let notif_attribs = AdsNotificationAttrib::from_bytes(payload[8..24].try_into().unwrap());
-        let reserved = &payload[24..40];
 
         Ok((index_group, index_offset, notif_attribs, reserved))
     }
@@ -229,6 +234,17 @@ impl TryFrom<&AmsFrame> for AdsAddDeviceNotificationRequest {
         let (header, data) = parse_ads_frame(value, AdsCommand::AdsAddDeviceNotification, true)?;
 
         let (index_group, index_offset, notif_attr, reserved) = Self::parse_payload(data)?;
+
+        // The request always has the reserved bytes once it is parsed, so its length includes them.
+        let header = AdsHeader::new(
+            *header.target(),
+            *header.source(),
+            header.command_id(),
+            header.state_flags(),
+            Self::PAYLOAD_SIZE as u32,
+            header.error_code(),
+            header.invoke_id(),
+        );
 
         Ok(Self {
             header,
@@ -490,6 +506,51 @@ mod tests {
             frame.header().length() as usize,
             AdsHeader::LENGTH + AdsAddDeviceNotificationRequest::PAYLOAD_SIZE
         );
+    }
+
+    /// Beckhoff's .NET client leaves out the reserved bytes, and TwinCAT accepts that.
+    #[test]
+    fn test_request_without_reserved_bytes() {
+        let (target, source) = make_addrs();
+        let request = AdsAddDeviceNotificationRequest::new(
+            target,
+            source,
+            1,
+            IndexGroup::new(0x4020),
+            IndexOffset::new(8),
+            AdsNotificationAttrib::new(
+                4,
+                AdsTransMode::ServerOnChange,
+                Duration::ZERO,
+                Duration::from_millis(100),
+            ),
+        );
+        let data = request.to_frame().payload()[AdsHeader::LENGTH..].to_vec();
+        let with_length = |length: usize| {
+            let header = AdsHeader::new(
+                target,
+                source,
+                AdsCommand::AdsAddDeviceNotification,
+                StateFlag::tcp_ads_request(),
+                length as u32,
+                AdsReturnCode::Ok,
+                1,
+            );
+            let frame = AmsFrame::new(
+                AmsCommand::AdsCommand,
+                [&header.to_bytes()[..], &data[..length]].concat(),
+            );
+            AdsAddDeviceNotificationRequest::try_from(&frame)
+        };
+
+        // It is the same request, also when it is sent on.
+        let short = with_length(24).unwrap();
+        assert_eq!(short, request);
+        assert_eq!(short.to_frame(), request.to_frame());
+
+        for length in [0, 23, 25, 39] {
+            assert!(with_length(length).is_err(), "{length} bytes");
+        }
     }
 
     #[test]
