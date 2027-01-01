@@ -52,7 +52,10 @@ changes.
 - You can create PLC types and variables, for a test or for a server that looks like a PLC. The new crate
   `tcads-derive` turns a Rust struct or enum into a PLC type with `#[derive(AdsType)]`. In `tcads`, turn on
   the feature `derive`. The guide [Creating PLC types and variables](docs/creating-types.md) explains it.
-- `tcads-core` has `AdsType`, `AdsTypeSet` and `AdsSymbolSet` for this, and `IndexGroup::PLC_DATA_BITS`.
+- `#[ads_methods]` on an `impl` block describes its functions as methods of a function block, including lists
+  with `TcRpcLengthIs`.
+- `tcads-core` has `AdsType`, `AdsMethods`, `AdsTypeSet` and `AdsSymbolSet` for this, and
+  `IndexGroup::PLC_DATA_BITS`.
 
 ### Fixes
 
