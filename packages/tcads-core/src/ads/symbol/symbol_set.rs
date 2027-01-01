@@ -30,11 +30,11 @@ type Result<T = ()> = std::result::Result<T, AdsDescribeError>;
 ///     let mut symbols = AdsSymbolSet::new();
 ///
 ///     symbols.add::<i16>(&mut types, "MAIN.nCount")?;
-///     symbols.add::<[f64; 3]>(&mut types, "MAIN.aSpeed")?;
+///     symbols.add::<[f64; 3]>(&mut types, "MAIN.arSpeed")?;
 ///     assert_eq!(symbols.memory_size(), 32);
 ///
 ///     // A client can also ask for a part of a variable
-///     let speed = symbols.find(&types, "MAIN.aSpeed[2]").unwrap();
+///     let speed = symbols.find(&types, "MAIN.arSpeed[2]").unwrap();
 ///     assert_eq!(speed.type_name(), "LREAL");
 ///     assert_eq!(speed.index_offset().as_u32(), 24);
 ///     Ok(())
@@ -107,7 +107,7 @@ impl AdsSymbolSet {
         self.symbols.get(&key(name))
     }
 
-    /// Finds a variable or a part of one, such as `MAIN.aMotors[2].fSpeed`.
+    /// Finds a variable or a part of one, such as `MAIN.arMotors[2].fSpeed`.
     ///
     /// A `BIT` has the index group [`IndexGroup::PLC_DATA_BITS`], and its index offset is in bits. All
     /// other variables are in [`IndexGroup::PLC_DATA_BYTES`].

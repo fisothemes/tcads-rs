@@ -1,18 +1,17 @@
 //! Example 48: A Server with PLC Variables
 //! Run with: `cargo run --bin 48_server_symbols`
 //!
-//! This server looks like a PLC to other programs. It has these variables:
+//! This server has variables that clients can list, read and write by name, as in a PLC:
 //!
-//! | Variable     | Type                       | Value                                       |
-//! |--------------|----------------------------|---------------------------------------------|
-//! | `GVL.count`  | `DINT`                     | How many read requests the server has got   |
-//! | `GVL.motors` | `ARRAY [1..2] OF ST_Motor` | Two motors with the names `left` and `right` |
+//! | Variable       | Type                       | Value                                        |
+//! |----------------|----------------------------|----------------------------------------------|
+//! | `GVL.nCount`   | `DINT`                     | How many read requests the server received   |
+//! | `GVL.arMotors` | `ARRAY [1..2] OF ST_Motor` | Two motors with the names `left` and `right` |
 //!
-//! A client can list them, and read and write them by name, such as `GVL.motors[2].speed`. That works with
-//! `AdsRuntime`, and with programs that use the .NET library of Beckhoff. The server runs until you stop it
-//! with Ctrl+C.
+//! Clients can also use a part of a variable, such as `GVL.arMotors[2].fSpeed`. This works with `AdsRuntime` and
+//! with Beckhoff's .NET library. Stop the server with Ctrl+C.
 //!
-//! The server does not send notifications for these variables, and has no methods.
+//! The server doesn't send notifications for these variables, and it has no methods.
 //!
 //! ## PREREQUISITE
 //!
@@ -48,8 +47,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("  {}: {}", symbol.name(), symbol.type_name());
     }
 
-    // Our own client subscribes to the symbol version, to learn when the variables change. They never do
-    // here, so it gets only the current version.
+    // `AdsRuntime` subscribes to the symbol version, to know when the variables change. Here they never do,
+    // so it only gets the current version.
     let mut subscribers = Vec::new();
 
     for request in server.incoming() {
@@ -136,9 +135,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[derive(AdsType, Serialize)]
 #[ads_type(name = "ST_Motor")]
 struct Motor {
+    #[ads_type(name = "bRunning")]
     running: bool,
+    #[ads_type(name = "fSpeed")]
     speed: f64,
-    #[ads_type(string = 20)]
+    #[ads_type(name = "sName", string = 20)]
     name: String,
 }
 
@@ -146,8 +147,9 @@ struct Motor {
 #[derive(AdsType, Serialize)]
 #[ads_type(name = "GVL")]
 struct Globals {
+    #[ads_type(name = "nCount")]
     count: i32,
-    #[ads_type(bounds = 1..=2)]
+    #[ads_type(name = "arMotors", bounds = 1..=2)]
     motors: [Motor; 2],
 }
 
@@ -290,7 +292,7 @@ impl Plc {
     }
 
     fn count(&mut self) {
-        if let Ok(memory) = self.memory_of("GVL.count")
+        if let Ok(memory) = self.memory_of("GVL.nCount")
             && let Ok(bytes) = <[u8; 4]>::try_from(&*memory)
         {
             let count = i32::from_le_bytes(bytes).wrapping_add(1);
