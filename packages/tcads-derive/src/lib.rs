@@ -7,14 +7,15 @@ use proc_macro::TokenStream;
 use quote::quote;
 use syn::{DeriveInput, ItemImpl, parse_macro_input};
 
-/// Says which PLC type a Rust type is, by implementing `AdsType` from
+/// Describes a PLC type with a Rust type, by implementing `AdsType` from
 /// [`tcads-core`](https://docs.rs/tcads-core).
 ///
 /// A struct becomes a `STRUCT` with the same fields, an enum with a `repr` becomes an `ENUM`, and a struct
 /// with one field and no name for it, such as `struct Speed(f64)`, becomes another name for the type
 /// inside. Comments with `///` become comments of the PLC type.
 ///
-/// Attributes of `serde` are ignored. If you rename a field for one of them, rename it for the other too.
+/// Attributes of `serde` are ignored. `tcads-serde` matches struct fields by their order, so their names can
+/// differ. It matches enum variants by name, so if you rename one here, rename it for `serde` too.
 ///
 /// # Example
 ///
@@ -32,7 +33,7 @@ use syn::{DeriveInput, ItemImpl, parse_macro_input};
 ///     status: u16,
 ///     #[ads_type(name = "sName", string = 20)]
 ///     name: String,
-///     #[ads_type(name = "aLimits", bounds = 1..=2)]
+///     #[ads_type(name = "arLimits", bounds = 1..=2)]
 ///     limits: [i32; 2],
 /// }
 ///
