@@ -194,11 +194,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## Features
 
-| Feature    | Default | Adds                                             |
-|------------|---------|--------------------------------------------------|
-| `blocking` | yes     | Clients and servers that use threads             |
-| `tokio`    | no      | Async clients and servers                        |
-| `derive`   | no      | `tcads::derive`, to turn Rust types into PLC types |
+| Feature    | Default | Adds                                      |
+|------------|---------|-------------------------------------------|
+| `blocking` | yes     | Clients and servers that use threads      |
+| `tokio`    | no      | Async clients and servers                 |
+| `derive`   | no      | `tcads::derive`, macros such as `AdsType` |
 
 ## Further reading
 

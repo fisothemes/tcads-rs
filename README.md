@@ -60,9 +60,9 @@ Tokio.
 Every AMS frame goes through an AMS router, which comes with TwinCAT. How you connect depends on where
 your program runs:
 
-| Your program runs on       | Connect with                                 |
-|----------------------------|----------------------------------------------|
-| A computer with TwinCAT    | `connect` or `connect_local`                 |
+| Your program runs on       | Connect with                                  |
+|----------------------------|-----------------------------------------------|
+| A computer with TwinCAT    | `connect` or `connect_local`                  |
 | A computer without TwinCAT | `connect_remote`, to the router of the target |
 
 ```rust
@@ -96,8 +96,9 @@ finds it by itself, see [Connecting over Unix domain sockets](docs/unix-domain-s
 
 ## Creating PLC types
 
-Your program can describe PLC types and variables itself, for tests without a PLC or for a server that looks
-like one. See [Creating PLC types and variables](docs/creating-types.md).
+You can describe PLC types and variables with Rust types, for example to test without a PLC or to write a server
+with its own variables. This needs the feature `derive`, see
+[Creating PLC types and variables](docs/creating-types.md).
 
 ## Examples
 
@@ -107,15 +108,15 @@ The examples are in [`examples/src/bin`](examples/src/bin). Start one with its f
 
 ## Crates
 
-| Crate                                  | Contains                                             |
-|----------------------------------------|------------------------------------------------------|
-| [`tcads`](packages/tcads)              | All crates below in one                              |
-| [`tcads-client`](packages/tcads-client) | `AdsDevice` clients                                  |
-| [`tcads-server`](packages/tcads-server) | `AdsDevice` servers                                  |
-| [`tcads-core`](packages/tcads-core)    | Structures and definitions of the ADS protocol       |
-| [`tcads-io`](packages/tcads-io)        | Transport layer that sends and receives AMS frames   |
-| [`tcads-serde`](packages/tcads-serde)  | Conversion between Rust types and PLC memory         |
-| [`tcads-derive`](packages/tcads-derive) | Macros that turn Rust types into PLC types          |
+| Crate                                   | Contains                                           |
+|-----------------------------------------|----------------------------------------------------|
+| [`tcads`](packages/tcads)               | All crates below in one                            |
+| [`tcads-client`](packages/tcads-client) | `AdsDevice` clients                                |
+| [`tcads-server`](packages/tcads-server) | `AdsDevice` servers                                |
+| [`tcads-core`](packages/tcads-core)     | Structures and definitions of the ADS protocol     |
+| [`tcads-io`](packages/tcads-io)         | Transport layer that sends and receives AMS frames |
+| [`tcads-serde`](packages/tcads-serde)   | Conversion between Rust types and PLC memory       |
+| [`tcads-derive`](packages/tcads-derive) | Procedural macros, such as `AdsType`               |
 
 ## Acknowledgments
 

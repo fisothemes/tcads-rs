@@ -95,12 +95,12 @@ Put them in an `AdsTypeCache`:
 use tcads_serde::AdsTypeCache;
 use tcads_serde::core::{AdsSymbolUploadInfo, AdsTypeInfo, AdsTypeInfoIteratorOwned};
 
-/// `info` is the answer for `0xF00F`, and `descriptions` the one for `0xF00E`.
+/// `info` is what the PLC returns for index group `0xF00F`, and `descriptions` for `0xF00E`.
 fn load_types(
     info: &[u8],
     descriptions: Vec<u8>,
 ) -> Result<AdsTypeCache, Box<dyn std::error::Error>> {
-    // The PLC says how it stores names and comments, and how large a pointer is
+    // Has the encoding of names and comments, and the pointer size
     let info = AdsSymbolUploadInfo::try_from_slice(info)?;
     let types: Vec<AdsTypeInfo> =
         AdsTypeInfoIteratorOwned::new(descriptions, info.text_encoding())

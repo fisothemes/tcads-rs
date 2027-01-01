@@ -228,8 +228,8 @@ fn print_fields(
 }
 ```
 
-`encoding` says how the PLC stores names and comments: as UTF-8 from TwinCAT 3.1.4026 onwards, and before as
-Windows-1252. `text_encoding` of the `AdsSymbolUploadInfo` tells you, which you read from index group `0xF00F`.
+`encoding` is how the PLC sends names and comments: UTF-8 since TwinCAT 3.1.4026, and Windows-1252 before. To get
+it, read an `AdsSymbolUploadInfo` from index group `0xF00F`, and call `text_encoding`.
 
 For `ST_RecipeStep` from the [example project][examples], it prints:
 
@@ -241,10 +241,10 @@ tDuration: TIME at byte 16
 
 [`tcads-serde`](https://docs.rs/tcads-serde) uses these descriptions to convert PLC values to Rust types.
 
-### Your own types and variables
+### Creating your own
 
-You can also create these descriptions, for a test or for a server that looks like a PLC. An `AdsTypeSet`
-collects types, and an `AdsSymbolSet` collects variables:
+You can also create these descriptions, for example to test without a PLC or to write a server with its own
+variables. `AdsTypeSet` holds types, and `AdsSymbolSet` holds variables:
 
 ```rust
 use tcads_core::{AdsDescribeError, AdsSymbolSet, AdsTypeSet, AdsTypeTarget};
@@ -268,10 +268,8 @@ fn main() -> Result<(), AdsDescribeError> {
 }
 ```
 
-With [`tcads-derive`](https://docs.rs/tcads-derive), a Rust struct describes its PLC type itself. The guide
-[Creating PLC types and variables][types] shows both.
-
-[types]: https://github.com/fisothemes/tcads-rs/blob/master/docs/creating-types.md
+[`tcads-derive`](https://docs.rs/tcads-derive) creates them from Rust structs and enums. See the guide
+[Creating PLC types and variables][types].
 
 ## Return codes
 
@@ -328,5 +326,6 @@ There are also structures for the services of TwinCAT:
 
 [examples]: https://github.com/fisothemes/tcads-rs/tree/master/examples
 [ads]: https://infosys.beckhoff.com/content/1033/tc3_ads_intro/index.html
+[types]: https://github.com/fisothemes/tcads-rs/blob/master/docs/creating-types.md
 [frame]: https://infosys.beckhoff.com/content/1033/tc3_ads_intro/115845259.html
 [codes]: https://infosys.beckhoff.com/content/1033/tc3_ads_intro/374277003.html
