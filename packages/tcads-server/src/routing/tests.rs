@@ -963,3 +963,94 @@ async fn handlers_see_the_attributes_of_a_subscription() {
         assert_eq!(samples.next().await, [in_sample]);
     }
 }
+
+// Variables
+
+#[tokio::test]
+async fn clients_read_write_and_watch_a_variable() {
+    let setpoint = Variable::new(180u16);
+    let client = connect(router().route((OVEN, 0), setpoint.clone()));
+    assert_eq!(
+        read_at(&client, at(0), 2).await.unwrap(),
+        180u16.to_le_bytes()
+    );
+
+    let mut samples = Subscriber::open(&client, 0, attributes(2, ON_CHANGE, 5))
+        .await
+        .unwrap();
+    assert_eq!(samples.next().await, 180u16.to_le_bytes());
+    write_at(&client, 0, &200u16.to_le_bytes()).await.unwrap();
+    assert_eq!(setpoint.get(), 200);
+    assert_eq!(samples.next().await, 200u16.to_le_bytes());
+    setpoint.update(|value| *value += 5);
+    assert_eq!(samples.next().await, 205u16.to_le_bytes());
+    setpoint.update(|_| ());
+    samples.nothing().await;
+
+    let size = Err(AdsReturnCode::AdsErrDeviceInvalidSize);
+    assert_eq!(write_at(&client, 0, &[1]).await, size);
+    assert_eq!(setpoint.get(), 205);
+    let short = Subscriber::open(&client, 0, attributes(1, ON_CHANGE, 5)).await;
+    assert_eq!(short.map(drop), size);
+}
+
+#[tokio::test]
+async fn a_program_sees_what_clients_write() {
+    let setpoint = Variable::new(1u8);
+    let client = connect(router().route((OVEN, 0), setpoint.clone()));
+    let mut changes = setpoint.changes();
+    let early = timeout(Duration::from_millis(20), changes.next()).await;
+    assert!(early.is_err(), "the value did not change yet");
+    write_at(&client, 0, &[2]).await.unwrap();
+    assert_eq!(timeout(SOON, changes.next()).await.unwrap(), Some(2));
+    // Only the newest, also as a stream.
+    for value in [3, 4] {
+        write_at(&client, 0, &[value]).await.unwrap();
+    }
+    assert_eq!(
+        timeout(SOON, StreamExt::next(&mut changes)).await.unwrap(),
+        Some(4)
+    );
+}
+
+#[tokio::test]
+async fn changes_end_with_the_variable() {
+    let variable = Variable::new(1);
+    let mut changes = variable.changes();
+    let clone = variable.clone();
+    drop(variable);
+    clone.update(|value| *value = 2);
+    drop(clone);
+    assert_eq!(changes.next().await, Some(2));
+    assert_eq!(changes.next().await, None);
+    assert_eq!(changes.next().await, None);
+}
+
+#[test]
+fn no_update_is_lost() {
+    let count = Variable::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| (0..1000).for_each(|_| count.update(|n| *n += 1)));
+        }
+    });
+    assert_eq!(count.get(), 4000);
+}
+
+#[tokio::test]
+async fn a_variable_works_with_and_without_a_state() {
+    let shared = Variable::new(7u8);
+    let get = async |State(variable): State<Variable<u8>>| Data(variable.get());
+    let app = router()
+        .route((OVEN, 0), read(get))
+        .route((OVEN, 1), shared.clone())
+        .with_state(shared.clone())
+        .route((OVEN, 2), shared);
+    let client = connect(app);
+    write_at(&client, 2, &[8]).await.unwrap();
+    for offset in 0..3 {
+        assert_eq!(read_at(&client, at(offset), 1).await, Ok(vec![8]));
+    }
+    let only_read = Err(AdsReturnCode::AdsErrDeviceSrvNotSupp);
+    assert_eq!(write_at(&client, 0, &[9]).await, only_read);
+}

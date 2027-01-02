@@ -52,6 +52,8 @@ impl<S> AdsDeviceRouter<S> {
 
     /// Adds handlers for an [`Address`]: one index offset, a range of them, or a whole index group.
     ///
+    /// Instead of handlers, it also takes a [`Variable`](super::Variable).
+    ///
     /// You can add several routes for an address, as long as they have different operations.
     pub fn route(mut self, address: impl Into<Address>, route: impl Into<Route<S>>) -> Self {
         self.routes.push((address.into(), route.into()));

@@ -73,6 +73,8 @@
 //!
 //! All of them can also return a `Result` with an [`AdsReturnCode`](tcads_core::AdsReturnCode).
 //!
+//! For a value that is only stored, pass a [`Variable`] to the route instead of handlers.
+//!
 //! # Order
 //!
 //! Requests of one client are handled one after the other, in the order in which they arrive. Requests
@@ -107,6 +109,7 @@ mod table;
 #[cfg(test)]
 mod tests;
 mod types;
+mod variable;
 
 pub use address::{Address, Offsets};
 pub use error::SetupError;
@@ -118,3 +121,4 @@ pub use route::{Route, read, read_write, subscribe, write};
 pub use router::AdsDeviceRouter;
 pub use serve::serve;
 pub use subscribe::{IntoSamples, PollHandler, Samples, Subscribe, poll};
+pub use variable::{Changes, Variable};
