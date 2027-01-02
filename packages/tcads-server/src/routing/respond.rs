@@ -13,6 +13,11 @@ pub trait IntoAdsData {
     /// Turns it into the bytes that the client gets, or into an error.
     fn into_data(self, request: &Request) -> Result<Vec<u8>, AdsReturnCode>;
 
+    /// How many bytes it has, if this is always the same. A subscription for fewer bytes is refused.
+    fn length(_request: &Request) -> Option<usize> {
+        None
+    }
+
     /// Adds the PLC types that it needs. See
     /// [`FromAdsRequest::add_types`](super::FromAdsRequest::add_types).
     fn add_types(_types: &mut AdsTypeSet) -> Result<(), AdsDescribeError> {
@@ -46,6 +51,10 @@ impl<T: AdsType + Serialize> IntoAdsData for Data<T> {
         request.types.encode(&self.0)
     }
 
+    fn length(request: &Request) -> Option<usize> {
+        request.types.size_of::<T>()
+    }
+
     fn add_types(types: &mut AdsTypeSet) -> Result<(), AdsDescribeError> {
         types.add::<T>().map(drop)
     }
@@ -60,6 +69,10 @@ impl IntoAdsData for RawData {
 impl<T: IntoAdsData, E: Into<AdsReturnCode>> IntoAdsData for Result<T, E> {
     fn into_data(self, request: &Request) -> Result<Vec<u8>, AdsReturnCode> {
         self.map_err(Into::into)?.into_data(request)
+    }
+
+    fn length(request: &Request) -> Option<usize> {
+        T::length(request)
     }
 
     fn add_types(types: &mut AdsTypeSet) -> Result<(), AdsDescribeError> {

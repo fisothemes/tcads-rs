@@ -1,15 +1,16 @@
-use super::handler::{Answer, Endpoint, Reply};
+use super::handler::{Answer, Endpoint, Reply, catch_panic};
+use super::serve::Subscriptions;
+use super::subscribe::Feed;
 use super::table::{Missing, Table};
 use super::types::Types;
 use super::{Operation, Request};
 use crate::tasks::AdsRequest;
 use crate::tasks::responder::Responder;
-use std::future::poll_fn;
-use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::pin::pin;
 use std::sync::Arc;
-use std::task::Poll;
-use tcads_core::{AdsDeviceVersion, AdsReturnCode, AdsState, AmsAddr, IndexGroup, IndexOffset};
+use tcads_core::{
+    AdsDeviceVersion, AdsNotificationAttrib, AdsReturnCode, AdsState, AmsAddr, IndexGroup,
+    IndexOffset,
+};
 
 /// A checked router. Turns each request into calls of handlers, and answers it.
 pub struct App {
@@ -58,6 +59,11 @@ impl App {
                 index_offset,
                 ..
             } => (Operation::ReadWrite, index_group, index_offset),
+            AdsRequest::AddNotification {
+                index_group,
+                index_offset,
+                ..
+            } => (Operation::Subscribe, index_group, index_offset),
             _ => return false,
         };
         let entry = self.table.find(operation, *group, *offset);
@@ -67,7 +73,11 @@ impl App {
     /// Calls the handlers for a request, and answers it.
     ///
     /// The only error is a lost connection, which [`serve`](super::serve) notices by itself.
-    pub async fn answer(&self, request: AdsRequest) -> crate::Result<()> {
+    pub async fn answer(
+        &self,
+        request: AdsRequest,
+        subscriptions: &Subscriptions,
+    ) -> crate::Result<()> {
         match request {
             AdsRequest::ReadDeviceInfo(responder) => responder.ok(self.version, &self.name),
             AdsRequest::ReadState(responder) => {
@@ -141,6 +151,20 @@ impl App {
                     Err(code) => responder.err(code),
                 }
             }
+            AdsRequest::AddNotification {
+                index_group,
+                index_offset,
+                attributes,
+                responder,
+            } => {
+                let (caller, at) = (Caller::of(&responder), (index_group, index_offset));
+                let length = attributes.length();
+                match self.subscribe(caller, at, attributes).await {
+                    Ok(feed) => subscriptions.start(responder.ok()?, feed, length),
+                    Err(code) => responder.err(code)?,
+                }
+                Ok(())
+            }
 
             // Each part is a request of its own. The client gets one answer, after the last part.
             AdsRequest::SumRead { items, responder } => {
@@ -174,6 +198,24 @@ impl App {
                     results.push(self.read_write(caller, at, length, data).await);
                 }
                 responder.ok(results)
+            }
+
+            AdsRequest::SumAddNotification { items, responder } => {
+                let caller = Caller::of(&responder);
+                let (mut results, mut feeds) = (Vec::with_capacity(items.len()), Vec::new());
+                for item in &items {
+                    let at = (item.index_group(), item.index_offset());
+                    let attributes = item.attributes().clone();
+                    let length = attributes.length();
+                    let feed = self.subscribe(caller, at, attributes).await;
+                    results.push(feed.map(|feed| feeds.push((feed, length))));
+                }
+                // There is a feed for each part that was accepted.
+                let notifiers = responder.ok(results)?.into_iter().flatten();
+                for (notifier, (feed, length)) in notifiers.zip(feeds) {
+                    subscriptions.start(notifier, feed, length);
+                }
+                Ok(())
             }
 
             // Dropping the responder refuses the request.
@@ -225,22 +267,44 @@ impl App {
         .await
     }
 
+    async fn subscribe(
+        &self,
+        caller: Caller,
+        at: At,
+        attributes: AdsNotificationAttrib,
+    ) -> Result<Feed, AdsReturnCode> {
+        let request = Request {
+            address: Some(at),
+            length: Some(attributes.length()),
+            attributes: Some(attributes),
+            ..self.request(Operation::Subscribe, caller)
+        };
+        match self.call(at, request).await? {
+            Reply::Samples(feed) => Ok(feed),
+            _ => Err(AdsReturnCode::AdsErrDeviceError),
+        }
+    }
+
     /// Calls the handler for a request with an address. Returns its data, which is empty for a write.
     async fn data(&self, at: At, request: Request) -> Result<Vec<u8>, AdsReturnCode> {
-        let entry = self.table.find(request.operation, at.0, at.1);
-        let entry = entry.map_err(|missing| match missing {
-            Missing::Offset => AdsReturnCode::AdsErrDeviceInvalidOffset,
-            Missing::Group | Missing::Operation => AdsReturnCode::AdsErrDeviceSrvNotSupp,
-        })?;
-
         let length = request.length;
-        match call(&entry.endpoint, request).await? {
+        match self.call(at, request).await? {
             Reply::Data(data) if length.is_some_and(|length| data.len() > length as usize) => {
                 Err(AdsReturnCode::AdsErrDeviceInvalidSize)
             }
             Reply::Data(data) => Ok(data),
             _ => Ok(Vec::new()),
         }
+    }
+
+    async fn call(&self, at: At, request: Request) -> Answer {
+        let entry = self.table.find(request.operation, at.0, at.1);
+        let entry = entry.map_err(|missing| match missing {
+            Missing::Offset => AdsReturnCode::AdsErrDeviceInvalidOffset,
+            Missing::Group | Missing::Operation => AdsReturnCode::AdsErrDeviceSrvNotSupp,
+        })?;
+
+        call(&entry.endpoint, request).await
     }
 
     fn request(&self, operation: Operation, caller: Caller) -> Request {
@@ -251,6 +315,7 @@ impl App {
             address: None,
             length: None,
             state: None,
+            attributes: None,
             data: Vec::new(),
             types: self.types.clone(),
         }
@@ -259,10 +324,5 @@ impl App {
 
 /// Calls a handler. If it panics, only this request fails.
 async fn call(endpoint: &Endpoint, request: Request) -> Answer {
-    let mut answer = pin!(async move { endpoint(request).await });
-    poll_fn(|cx| {
-        let poll = catch_unwind(AssertUnwindSafe(|| answer.as_mut().poll(cx)));
-        poll.unwrap_or(Poll::Ready(Err(AdsReturnCode::AdsErrDeviceSrvNotSupp)))
-    })
-    .await
+    catch_panic(async move { endpoint(request).await }).await
 }

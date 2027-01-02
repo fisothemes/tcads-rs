@@ -1,5 +1,5 @@
 use super::handler::{Action, Reply};
-use super::{Handler, IntoAdsData, IntoWriteResult, Operation};
+use super::{Handler, IntoAdsData, IntoWriteResult, Operation, Subscribe};
 use std::fmt;
 
 /// The handlers of one address, one for each operation. Make one with [`read`], [`write`](fn@write) or
@@ -45,6 +45,15 @@ where
     S: Clone + Send + Sync + 'static,
 {
     Route::new().read_write(handler)
+}
+
+/// Lets clients subscribe to `source`. See [`Route::subscribe`].
+pub fn subscribe<T, M, S>(source: T) -> Route<S>
+where
+    T: Subscribe<M, S>,
+    S: Clone + Send + Sync + 'static,
+{
+    Route::new().subscribe(source)
 }
 
 impl<S> Route<S> {
@@ -104,6 +113,24 @@ impl<S: Clone + Send + Sync + 'static> Route<S> {
         H: Handler<M, S, Output: IntoAdsData>,
     {
         self.on_data(Operation::ReadWrite, handler)
+    }
+
+    /// Lets clients subscribe to `source`: [`poll(handler)`](super::poll), or a handler that returns
+    /// [`Samples`](super::Samples). Without it, they get `AdsErrDeviceSrvNotSupp`.
+    ///
+    /// The first value is sent at once. Each value is sent as soon as it is there, so the longest delay
+    /// that the client allows has no effect.
+    pub fn subscribe<T, M>(mut self, source: T) -> Self
+    where
+        T: Subscribe<M, S>,
+    {
+        let open = move |request, state| {
+            let source = source.clone();
+            async move { source.open(request, state).await.map(Reply::Samples) }
+        };
+        let action = Action::from_fn(open, T::add_types());
+        self.actions.push((Operation::Subscribe, action));
+        self
     }
 
     fn on_data<H, M>(mut self, operation: Operation, handler: H) -> Self

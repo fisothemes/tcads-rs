@@ -4,17 +4,20 @@ use std::future::pending;
 use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tcads_client::devices::tokio::AdsDevice;
+use tcads_client::devices::tokio::{AdsDevice, NotificationReceiver};
 use tcads_core::protocol::{AdsReadRequest, AdsReadResponse};
 use tcads_core::{
-    AdsDeviceVersion, AdsReturnCode, AdsState, AdsTypeTarget, AmsAddr, DeviceState, IndexGroup,
-    IndexOffset, SumReadRequest, SumReadWriteRequest, SumWriteRequest,
+    AdsDeviceVersion, AdsNotificationAttrib, AdsNotificationHandle, AdsReturnCode, AdsState,
+    AdsTransMode, AdsTypeTarget, AmsAddr, DeviceState, IndexGroup, IndexOffset,
+    SumAddNotificationRequest, SumReadRequest, SumReadWriteRequest, SumWriteRequest,
 };
 use tcads_io::tokio::{AmsReader, AmsWriter};
 use tokio::io::{DuplexStream, ReadHalf, WriteHalf, duplex, split};
-use tokio::sync::{Notify, Semaphore};
+use tokio::sync::{Notify, Semaphore, watch};
 use tokio::task::JoinHandle;
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout};
+use tokio_stream::wrappers::WatchStream;
+use tokio_stream::{Stream, StreamExt};
 
 const OVEN: u32 = 0x1000;
 const SOON: Duration = Duration::from_secs(5);
@@ -589,4 +592,374 @@ fn routes_next_to_each_other_do_not_overlap() {
         .route((OVEN, 10), read(three))
         .route((OVEN, 0..10), write(async |_: RawData| ()));
     assert!(app.finish().is_ok());
+}
+
+// Subscriptions
+
+const CYCLIC: AdsTransMode = AdsTransMode::ServerCycle;
+const ON_CHANGE: AdsTransMode = AdsTransMode::ServerOnChange;
+
+fn attributes(length: u32, mode: AdsTransMode, cycle: u64) -> AdsNotificationAttrib {
+    AdsNotificationAttrib::new(length, mode, Duration::ZERO, Duration::from_millis(cycle))
+}
+
+struct Subscriber(NotificationReceiver, AdsNotificationHandle);
+
+impl Subscriber {
+    async fn open(
+        client: &AdsDevice,
+        offset: u32,
+        attributes: AdsNotificationAttrib,
+    ) -> Result<Self, AdsReturnCode> {
+        let (group, offset) = at(offset);
+        let opened = client.add_notification(server(), group, offset, attributes);
+        code(opened.await).map(|(samples, handle)| Self(samples, handle))
+    }
+
+    /// The next sample. Empty if the server ended the subscription.
+    async fn next(&mut self) -> Vec<u8> {
+        let sample = timeout(SOON, self.0.recv()).await.unwrap().unwrap();
+        sample.value().to_vec()
+    }
+
+    async fn nothing(&mut self) {
+        let sample = timeout(Duration::from_millis(60), self.0.recv()).await;
+        assert!(sample.is_err(), "{sample:?}");
+    }
+}
+
+/// A value that a test changes, and how often the handler was called.
+#[derive(Clone)]
+struct Value {
+    value: watch::Receiver<u8>,
+    calls: Arc<AtomicU32>,
+}
+
+fn value() -> (watch::Sender<u8>, Value) {
+    let (sender, value) = watch::channel(1);
+    (
+        sender,
+        Value {
+            value,
+            calls: Arc::default(),
+        },
+    )
+}
+
+async fn current(State(state): State<Value>) -> Result<Data<u8>, AdsReturnCode> {
+    state.calls.fetch_add(1, SeqCst);
+    match *state.value.borrow() {
+        0 => Err(AdsReturnCode::AdsErrDeviceNotReady),
+        255 => panic!("on purpose"),
+        value => Ok(Data(value)),
+    }
+}
+
+async fn watched(State(state): State<Value>) -> Samples<impl Stream<Item = Data<u8>>> {
+    Samples::new(WatchStream::new(state.value).map(Data))
+}
+
+#[tokio::test]
+async fn poll_sends_the_first_value_and_then_changes() {
+    let (sender, state) = value();
+    let client = connect(
+        router()
+            .route((OVEN, 0), subscribe(poll(current)))
+            .with_state(state.clone()),
+    );
+    let mut samples = Subscriber::open(&client, 0, attributes(1, ON_CHANGE, 5))
+        .await
+        .unwrap();
+    assert_eq!(samples.next().await, [1]);
+    samples.nothing().await;
+    assert!(state.calls.load(SeqCst) > 1);
+    sender.send(2).unwrap();
+    assert_eq!(samples.next().await, [2]);
+    samples.nothing().await;
+}
+
+#[tokio::test]
+async fn poll_skips_errors_and_panics() {
+    let (sender, state) = value();
+    let client = connect(
+        router()
+            .route((OVEN, 0), subscribe(poll(current)))
+            .with_state(state),
+    );
+    let mut samples = Subscriber::open(&client, 0, attributes(1, CYCLIC, 1))
+        .await
+        .unwrap();
+    for wrong in [0, 255] {
+        sender.send(wrong).unwrap();
+        // Samples from before the change can still arrive.
+        while timeout(Duration::from_millis(60), samples.0.recv())
+            .await
+            .is_ok()
+        {}
+        sender.send(3).unwrap();
+        assert_eq!(samples.next().await, [3]);
+    }
+}
+
+#[tokio::test]
+async fn both_sources_send_each_cycle_in_cyclic_mode() {
+    let (_sender, state) = value();
+    let app = router()
+        .route((OVEN, 0), subscribe(poll(current)))
+        .route((OVEN, 1), subscribe(watched))
+        .with_state(state);
+    let client = connect(app);
+    for offset in [0, 1] {
+        let mut samples = Subscriber::open(&client, offset, attributes(1, CYCLIC, 20))
+            .await
+            .unwrap();
+        let start = Instant::now();
+        for _ in 0..5 {
+            assert_eq!(samples.next().await, [1]);
+        }
+        assert!(
+            start.elapsed() >= Duration::from_millis(60),
+            "{:?}",
+            start.elapsed()
+        );
+    }
+}
+
+#[tokio::test]
+async fn samples_have_the_newest_value_of_each_cycle() {
+    let (sender, state) = value();
+    let client = connect(
+        router()
+            .route((OVEN, 0), subscribe(watched))
+            .with_state(state),
+    );
+    let mut samples = Subscriber::open(&client, 0, attributes(1, ON_CHANGE, 100))
+        .await
+        .unwrap();
+    assert_eq!(samples.next().await, [1]);
+    for value in 2..=9 {
+        sender.send(value).unwrap();
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    assert_eq!(samples.next().await, [9]);
+
+    // Back to the old value within a cycle: the client does not see it.
+    sender.send(10).unwrap();
+    tokio::time::sleep(Duration::from_millis(1)).await;
+    sender.send(9).unwrap();
+    assert!(
+        timeout(Duration::from_millis(250), samples.0.recv())
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn every_sends_each_item_and_the_end() {
+    let three = async || Samples::every(tokio_stream::iter([1u8, 1, 2]).map(Data));
+    let client = connect(router().route((OVEN, 0), subscribe(three)));
+    let mut samples = Subscriber::open(&client, 0, attributes(1, ON_CHANGE, 10_000))
+        .await
+        .unwrap();
+    for expected in [&[1u8][..], &[1], &[2], &[]] {
+        assert_eq!(samples.next().await, expected);
+    }
+}
+
+#[tokio::test]
+async fn the_last_value_is_sent_before_the_end() {
+    let three = async || Samples::new(tokio_stream::iter([1u8, 2, 3]).map(Data));
+    let client = connect(router().route((OVEN, 0), subscribe(three)));
+    for mode in [CYCLIC, ON_CHANGE] {
+        let mut samples = Subscriber::open(&client, 0, attributes(1, mode, 10_000))
+            .await
+            .unwrap();
+        assert_eq!(samples.next().await, [3]);
+        assert!(samples.next().await.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_stream_without_end_does_not_block_others() {
+    let endless = || tokio_stream::iter(std::iter::repeat(Data(7u8)));
+    let app = router()
+        .route((OVEN, 0), read(one))
+        .route((OVEN, 1), subscribe(async move || Samples::new(endless())))
+        .route(
+            (OVEN, 2),
+            subscribe(async move || Samples::every(endless())),
+        );
+    let client = connect(app);
+    for offset in [1, 2] {
+        let mut samples = Subscriber::open(&client, offset, attributes(1, ON_CHANGE, 1))
+            .await
+            .unwrap();
+        assert_eq!(samples.next().await, [7]);
+        assert_eq!(
+            timeout(SOON, read_at(&client, at(0), 1)).await.unwrap(),
+            Ok(vec![1])
+        );
+        client
+            .delete_notification(server(), samples.1)
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn subscriptions_are_refused_with_the_right_error() {
+    use AdsReturnCode::{
+        AdsErrDeviceInvalidOffset, AdsErrDeviceInvalidParm, AdsErrDeviceInvalidSize,
+        AdsErrDeviceNotReady, AdsErrDeviceSrvNotSupp,
+    };
+    let (sender, state) = value();
+    let refused = async || Err::<Samples<tokio_stream::Empty<Data<u8>>>, _>(AdsErrDeviceNotReady);
+    let app = router()
+        .route((OVEN, 0), subscribe(poll(current)))
+        .route((OVEN, 1), subscribe(watched))
+        .route((OVEN, 2), read(one))
+        .route((OVEN, 3), subscribe(refused))
+        .with_state(state);
+    let client = connect(app);
+    let open = async |offset, length, mode| {
+        let opened = Subscriber::open(&client, offset, attributes(length, mode, 10)).await;
+        opened.map(drop)
+    };
+    for offset in [0, 1] {
+        assert_eq!(
+            open(offset, 0, ON_CHANGE).await,
+            Err(AdsErrDeviceInvalidSize)
+        );
+        for mode in [0, 1, 2, 5, 6, 99] {
+            let opened = open(offset, 1, mode.into()).await;
+            assert_eq!(opened, Err(AdsErrDeviceInvalidParm), "{mode}");
+        }
+        assert_eq!(open(offset, 8, CYCLIC).await, Ok(()));
+    }
+    assert_eq!(open(2, 1, CYCLIC).await, Err(AdsErrDeviceSrvNotSupp));
+    assert_eq!(open(3, 1, CYCLIC).await, Err(AdsErrDeviceNotReady));
+    assert_eq!(open(4, 1, CYCLIC).await, Err(AdsErrDeviceInvalidOffset));
+    sender.send(0).unwrap();
+    assert_eq!(open(0, 1, CYCLIC).await, Err(AdsErrDeviceNotReady));
+}
+
+/// Says when it is dropped.
+struct Dropped(Arc<Notify>);
+
+impl Drop for Dropped {
+    fn drop(&mut self) {
+        self.0.notify_one();
+    }
+}
+
+/// A subscription without values, whose stream says when it is dropped.
+fn silent(dropped: Arc<Notify>) -> AdsDeviceRouter {
+    let silent = async |State(dropped): State<Arc<Notify>>| {
+        let guard = Dropped(dropped);
+        Samples::new(tokio_stream::pending::<Data<u8>>().map(move |item| {
+            let _ = &guard;
+            item
+        }))
+    };
+    router()
+        .route((OVEN, 0), subscribe(silent))
+        .with_state(dropped)
+}
+
+#[tokio::test]
+async fn the_stream_is_dropped_when_the_client_unsubscribes() {
+    let dropped = Arc::new(Notify::new());
+    let client = connect(silent(dropped.clone()));
+    // The second round would fail if the first one left something behind.
+    for _ in 0..2 {
+        let samples = Subscriber::open(&client, 0, attributes(1, ON_CHANGE, 1))
+            .await
+            .unwrap();
+        client
+            .delete_notification(server(), samples.1)
+            .await
+            .unwrap();
+        timeout(SOON, dropped.notified()).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn the_stream_is_dropped_when_serve_ends() {
+    for abort in [true, false] {
+        let dropped = Arc::new(Notify::new());
+        let (reader, writer, serving) = start(silent(dropped.clone()));
+        let client = AdsDevice::new(
+            AmsReader::new(reader),
+            AmsWriter::new(writer),
+            client(1),
+            SOON,
+        );
+        let _samples = Subscriber::open(&client, 0, attributes(1, ON_CHANGE, 1))
+            .await
+            .unwrap();
+        if abort {
+            serving.abort();
+        } else {
+            drop(client);
+            drop(_samples);
+        }
+        timeout(SOON, dropped.notified()).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_sum_command_opens_many_subscriptions() {
+    let (_sender, state) = value();
+    let app = router()
+        .route((OVEN, 0), subscribe(poll(current)))
+        .route((OVEN, 1), read(one))
+        .route(
+            (OVEN, 2),
+            subscribe(async || Samples::every(tokio_stream::iter([Data(5u8)]))),
+        )
+        .with_state(state);
+    let client = connect(app);
+    let (group, _) = at(0);
+    let parts = [0, 1, 2]
+        .map(|o| SumAddNotificationRequest::new(group, o.into(), attributes(1, ON_CHANGE, 10)));
+    let opened = client
+        .add_multi_notification(server(), parts)
+        .await
+        .unwrap();
+    let mut values = Vec::new();
+    for result in opened {
+        values.push(match result {
+            Ok((handle, samples)) => Ok(Subscriber(samples, handle).next().await),
+            Err(code) => Err(code),
+        });
+    }
+    assert_eq!(
+        values,
+        [
+            Ok(vec![1]),
+            Err(AdsReturnCode::AdsErrDeviceSrvNotSupp),
+            Ok(vec![5])
+        ]
+    );
+}
+
+#[tokio::test]
+async fn handlers_see_the_attributes_of_a_subscription() {
+    let cycle =
+        async |attributes: AdsNotificationAttrib| Data(attributes.cycle_time().as_millis() as u8);
+    let maybe = async |attributes: Option<AdsNotificationAttrib>| Data(attributes.is_some());
+    let app = router()
+        .route((OVEN, 0), read(cycle).subscribe(poll(cycle)))
+        .route((OVEN, 1), read(maybe).subscribe(poll(maybe)));
+    let client = connect(app);
+    for (offset, in_read, in_sample) in [
+        (0, Err(AdsReturnCode::AdsErrDeviceError), 33),
+        (1, Ok(vec![0]), 1),
+    ] {
+        assert_eq!(read_at(&client, at(offset), 1).await, in_read);
+        let mut samples = Subscriber::open(&client, offset, attributes(1, ON_CHANGE, 33))
+            .await
+            .unwrap();
+        assert_eq!(samples.next().await, [in_sample]);
+    }
 }

@@ -14,9 +14,10 @@ version.workspace = true
 default = ["blocking"]
 blocking = ["tcads-io/blocking"]
 tokio = ["tcads-io/tokio", "dep:tokio"]
-routing = ["tokio", "dep:tcads-serde"]
+routing = ["tokio", "dep:futures-core", "dep:tcads-serde"]
 
 [dependencies]
+futures-core = { workspace = true, optional = true }
 tcads-core = { workspace = true }
 tcads-io = { workspace = true }
 tcads-serde = { workspace = true, optional = true }
@@ -27,6 +28,7 @@ tokio = { workspace = true, features = ["io-util", "net", "rt", "sync", "time"],
 serde = { workspace = true, features = ["derive"] }
 tcads-client = { workspace = true, features = ["tokio"] }
 tcads-derive = { workspace = true }
+tokio-stream = { workspace = true, features = ["sync"] }
 tokio = { workspace = true, features = ["full"] }
 
 [package.metadata.docs.rs]

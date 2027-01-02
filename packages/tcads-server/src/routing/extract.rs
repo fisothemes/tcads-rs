@@ -1,8 +1,8 @@
 use super::Request;
 use std::future::{Future, ready};
 use tcads_core::{
-    AdsDescribeError, AdsReturnCode, AdsState, AdsType, AdsTypeSet, AmsAddr, DeviceState,
-    IndexGroup, IndexOffset,
+    AdsDescribeError, AdsNotificationAttrib, AdsReturnCode, AdsState, AdsType, AdsTypeSet, AmsAddr,
+    DeviceState, IndexGroup, IndexOffset,
 };
 use tcads_serde::DeserializeOwned;
 
@@ -122,4 +122,6 @@ from_request! {
     IndexOffset: |request| request.index_offset(),
     AdsState: |request| request.requested_state().map(|(state, _)| state),
     (AdsState, DeviceState): |request| request.requested_state(),
+    AdsNotificationAttrib: |request| request.attributes().cloned(),
+    Option<AdsNotificationAttrib>: |request| Some(request.attributes().cloned()),
 }

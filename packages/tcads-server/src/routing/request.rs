@@ -1,6 +1,6 @@
 use super::types::Types;
 use std::sync::Arc;
-use tcads_core::{AdsState, AmsAddr, DeviceState, IndexGroup, IndexOffset};
+use tcads_core::{AdsNotificationAttrib, AdsState, AmsAddr, DeviceState, IndexGroup, IndexOffset};
 
 /// What a client asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -12,6 +12,8 @@ pub enum Operation {
     Write,
     /// The client sends data and gets data back.
     ReadWrite,
+    /// The client subscribes to data.
+    Subscribe,
     /// The client asks for the ADS state and the device state.
     ReadState,
     /// The client asks to change the ADS state and the device state.
@@ -28,6 +30,7 @@ pub struct Request {
     pub(super) server: AmsAddr,
     pub(super) address: Option<(IndexGroup, IndexOffset)>,
     pub(super) length: Option<u32>,
+    pub(super) attributes: Option<AdsNotificationAttrib>,
     pub(super) state: Option<(AdsState, DeviceState)>,
     pub(super) data: Vec<u8>,
     pub(super) types: Arc<Types>,
@@ -61,9 +64,16 @@ impl Request {
         self.address.map(|(_, offset)| offset)
     }
 
-    /// How many bytes the client wants to get. `None` if the operation does not read.
+    /// How many bytes the client wants to get, for a subscription in each sample. `None` if the client
+    /// only writes.
     pub fn length(&self) -> Option<u32> {
         self.length
+    }
+
+    /// When and how often the client wants a sample. `None` for everything but
+    /// [`Subscribe`](Operation::Subscribe).
+    pub fn attributes(&self) -> Option<&AdsNotificationAttrib> {
+        self.attributes.as_ref()
     }
 
     /// The ADS state and the device state that the client asks for. `None` for everything but

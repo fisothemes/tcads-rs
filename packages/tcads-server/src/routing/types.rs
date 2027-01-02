@@ -33,6 +33,11 @@ impl Types {
         })
     }
 
+    /// How many bytes a value has.
+    pub fn size_of<T: AdsType>(&self) -> Option<usize> {
+        self.with::<T, _>(|info, _| Ok(info.size() as usize)).ok()
+    }
+
     fn with<T: AdsType, R>(
         &self,
         f: impl FnOnce(&AdsTypeInfo, &AdsTypeCache) -> Result<R, AdsReturnCode>,

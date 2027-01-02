@@ -67,6 +67,7 @@
 //! |---|---|
 //! | [`read`], [`read_write`] | [`Data`] or [`RawData`] |
 //! | [`write`](fn@write) | `()` |
+//! | [`subscribe`](fn@subscribe) | [`Samples`], or a value with [`poll`] |
 //! | [`read_state`](AdsDeviceRouter::read_state) | `AdsState`, or `(AdsState, DeviceState)` |
 //! | [`write_control`](AdsDeviceRouter::write_control) | `()` |
 //!
@@ -88,6 +89,7 @@
 //! | The client wrote too few or too many bytes | `AdsErrDeviceInvalidSize` |
 //! | The client asked for fewer bytes than the value has | `AdsErrDeviceInvalidSize` |
 //! | The bytes are not a valid value | `AdsErrDeviceInvalidData` |
+//! | The client subscribes with another mode than cyclic or on change | `AdsErrDeviceInvalidParm` |
 //! | The handler panicked | `AdsErrDeviceSrvNotSupp` |
 
 mod address;
@@ -100,6 +102,7 @@ mod respond;
 mod route;
 mod router;
 mod serve;
+mod subscribe;
 mod table;
 #[cfg(test)]
 mod tests;
@@ -111,6 +114,7 @@ pub use extract::{Client, Data, FromAdsRequest, RawData, State};
 pub use handler::Handler;
 pub use request::{Operation, Request};
 pub use respond::{IntoAdsData, IntoAdsState, IntoWriteResult};
-pub use route::{Route, read, read_write, write};
+pub use route::{Route, read, read_write, subscribe, write};
 pub use router::AdsDeviceRouter;
 pub use serve::serve;
+pub use subscribe::{IntoSamples, PollHandler, Samples, Subscribe, poll};
