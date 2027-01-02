@@ -1,0 +1,79 @@
+use super::types::Types;
+use std::sync::Arc;
+use tcads_core::{AdsState, AmsAddr, DeviceState, IndexGroup, IndexOffset};
+
+/// What a client asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Operation {
+    /// The client reads data.
+    Read,
+    /// The client writes data.
+    Write,
+    /// The client sends data and gets data back.
+    ReadWrite,
+    /// The client asks for the ADS state and the device state.
+    ReadState,
+    /// The client asks to change the ADS state and the device state.
+    WriteControl,
+}
+
+/// A request from a client, as the arguments of a handler see it.
+///
+/// A part of a sum command is a request of its own.
+#[derive(Debug, Clone)]
+pub struct Request {
+    pub(super) operation: Operation,
+    pub(super) client: AmsAddr,
+    pub(super) server: AmsAddr,
+    pub(super) address: Option<(IndexGroup, IndexOffset)>,
+    pub(super) length: Option<u32>,
+    pub(super) state: Option<(AdsState, DeviceState)>,
+    pub(super) data: Vec<u8>,
+    pub(super) types: Arc<Types>,
+}
+
+impl Request {
+    /// What the client asks for.
+    pub fn operation(&self) -> Operation {
+        self.operation
+    }
+
+    /// The client that sent the request.
+    pub fn client(&self) -> AmsAddr {
+        self.client
+    }
+
+    /// The address of this server.
+    pub fn server(&self) -> AmsAddr {
+        self.server
+    }
+
+    /// The index group. `None` for [`ReadState`](Operation::ReadState) and
+    /// [`WriteControl`](Operation::WriteControl).
+    pub fn index_group(&self) -> Option<IndexGroup> {
+        self.address.map(|(group, _)| group)
+    }
+
+    /// The index offset. `None` for [`ReadState`](Operation::ReadState) and
+    /// [`WriteControl`](Operation::WriteControl).
+    pub fn index_offset(&self) -> Option<IndexOffset> {
+        self.address.map(|(_, offset)| offset)
+    }
+
+    /// How many bytes the client wants to get. `None` if the operation does not read.
+    pub fn length(&self) -> Option<u32> {
+        self.length
+    }
+
+    /// The ADS state and the device state that the client asks for. `None` for everything but
+    /// [`WriteControl`](Operation::WriteControl).
+    pub fn requested_state(&self) -> Option<(AdsState, DeviceState)> {
+        self.state
+    }
+
+    /// The bytes that the client sent. Empty if it sent none.
+    pub fn data(&self) -> &[u8] {
+        &self.data
+    }
+}

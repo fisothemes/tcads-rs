@@ -63,6 +63,10 @@ pub enum Error {
     /// The answer to a sum command had more or fewer results than the request had items.
     #[error("sum command has {expected} items, but got {got} results")]
     SumResultCount { expected: usize, got: usize },
+    /// The router passed to [`serve`](crate::routing::serve) has a mistake in it.
+    #[cfg(feature = "routing")]
+    #[error(transparent)]
+    Setup(#[from] crate::routing::SetupError),
     /// No request arrived within the timeout given to `recv_timeout`.
     #[error("Timed out")]
     Timeout,

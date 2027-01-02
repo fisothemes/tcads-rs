@@ -1,0 +1,115 @@
+use super::AdsDeviceRouter;
+use super::app::App;
+use crate::devices::tokio::AdsDevice;
+use crate::tasks::AdsRequest;
+use std::collections::VecDeque;
+use std::collections::hash_map::{Entry, HashMap};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use tcads_core::AmsAddr;
+
+/// Answers the requests that `device` receives with the handlers of `router`, until the connection
+/// ends.
+///
+/// To stop it, call [`shutdown`](crate::devices::ads_device::ShutdownToken::shutdown) on a
+/// [`shutdown_token`](AdsDevice::shutdown_token) that you took from the device before.
+///
+/// When it returns, requests that still wait are not handled any more. Handlers that are already
+/// running carry on until they are done, but their clients do not get the answer.
+///
+/// # Errors
+///
+/// - [`Error::Setup`](crate::Error::Setup) if the router has a mistake, before the first request is
+///   answered.
+/// - The error that ended the connection, as in [`AdsDevice::join`]. If the router closed it
+///   normally, this is `Ok`.
+pub async fn serve(mut device: AdsDevice, router: AdsDeviceRouter) -> crate::Result<()> {
+    let app = Arc::new(router.finish()?);
+    let clients = Clients::default();
+
+    while let Ok(request) = device.recv().await {
+        let Some(client) = client(&request) else {
+            continue;
+        };
+        if app.is_concurrent(&request) {
+            let app = app.clone();
+            tokio::spawn(async move { app.answer(request).await });
+        } else if let Some(first) = clients.0.add(client, request) {
+            tokio::spawn(work(app.clone(), clients.0.clone(), client, first));
+        }
+    }
+    device.join().await
+}
+
+/// Handles the requests of one client one after the other, until none is waiting.
+async fn work(app: Arc<App>, queues: Queues, client: AmsAddr, first: AdsRequest) {
+    let mut next = Some(first);
+    while let Some(request) = next {
+        // The only error is a lost connection. Then `serve` ends and empties the queues.
+        let _ = app.answer(request).await;
+        next = queues.next(client);
+    }
+}
+
+/// The client that waits for an answer. `None` for events.
+fn client(request: &AdsRequest) -> Option<AmsAddr> {
+    Some(match request {
+        AdsRequest::ReadDeviceInfo(responder) => responder.target(),
+        AdsRequest::Read { responder, .. } => responder.target(),
+        AdsRequest::Write { responder, .. } => responder.target(),
+        AdsRequest::ReadWrite { responder, .. } => responder.target(),
+        AdsRequest::ReadState(responder) => responder.target(),
+        AdsRequest::WriteControl { responder, .. } => responder.target(),
+        AdsRequest::AddNotification { responder, .. } => responder.target(),
+        AdsRequest::SumRead { responder, .. } => responder.target(),
+        AdsRequest::SumWrite { responder, .. } => responder.target(),
+        AdsRequest::SumReadWrite { responder, .. } => responder.target(),
+        AdsRequest::SumAddNotification { responder, .. } => responder.target(),
+        AdsRequest::RouterState(_) | AdsRequest::NotificationClosed { .. } => return None,
+    })
+}
+
+/// The waiting requests of each client. A client is in here as long as a task works for it.
+#[derive(Clone, Default)]
+struct Queues(Arc<Mutex<HashMap<AmsAddr, VecDeque<AdsRequest>>>>);
+
+impl Queues {
+    /// Adds a request. Returns it if no task works for this client yet.
+    fn add(&self, client: AmsAddr, request: AdsRequest) -> Option<AdsRequest> {
+        match self.lock().entry(client) {
+            Entry::Occupied(mut queue) => {
+                queue.get_mut().push_back(request);
+                None
+            }
+            Entry::Vacant(client) => {
+                client.insert(VecDeque::new());
+                Some(request)
+            }
+        }
+    }
+
+    /// The next request of a client. If there is none, its task has to end.
+    fn next(&self, client: AmsAddr) -> Option<AdsRequest> {
+        let mut queues = self.lock();
+        let next = queues.get_mut(&client)?.pop_front();
+        if next.is_none() {
+            queues.remove(&client);
+        }
+        next
+    }
+
+    fn lock(&self) -> MutexGuard<'_, HashMap<AmsAddr, VecDeque<AdsRequest>>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Empties the queues when [`serve`] ends, also if its future is dropped.
+#[derive(Default)]
+struct Clients(Queues);
+
+impl Drop for Clients {
+    fn drop(&mut self) {
+        // The requests are dropped after the lock is free, because each of them sends an answer.
+        let waiting = std::mem::take(&mut *self.0.lock());
+        drop(waiting);
+    }
+}

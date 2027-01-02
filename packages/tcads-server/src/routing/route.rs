@@ -1,0 +1,147 @@
+use super::handler::{Action, Reply};
+use super::{Handler, IntoAdsData, IntoWriteResult, Operation};
+use std::fmt;
+
+/// The handlers of one address, one for each operation. Make one with [`read`], [`write`](fn@write) or
+/// [`read_write`], and add more with the methods of the same names.
+///
+/// ```
+/// # use tcads_server::routing::{AdsDeviceRouter, Data, read};
+/// # async fn setpoint() -> Data<f32> { Data(180.0) }
+/// # async fn set_setpoint(Data(_): Data<f32>) {}
+/// # const OVEN: u32 = 0x1000;
+/// # let app: AdsDeviceRouter = AdsDeviceRouter::new()
+/// .route((OVEN, 4), read(setpoint).write(set_setpoint))
+/// # ;
+/// ```
+#[must_use = "a route does nothing until it is added to a router"]
+pub struct Route<S = ()> {
+    pub(super) actions: Vec<(Operation, Action<S>)>,
+    pub(super) concurrent: bool,
+}
+
+/// Calls `handler` if a client reads.
+pub fn read<H, M, S>(handler: H) -> Route<S>
+where
+    H: Handler<M, S, Output: IntoAdsData>,
+    S: Clone + Send + Sync + 'static,
+{
+    Route::new().read(handler)
+}
+
+/// Calls `handler` if a client writes.
+pub fn write<H, M, S>(handler: H) -> Route<S>
+where
+    H: Handler<M, S, Output: IntoWriteResult>,
+    S: Clone + Send + Sync + 'static,
+{
+    Route::new().write(handler)
+}
+
+/// Calls `handler` if a client sends data and asks for data back in the same request.
+pub fn read_write<H, M, S>(handler: H) -> Route<S>
+where
+    H: Handler<M, S, Output: IntoAdsData>,
+    S: Clone + Send + Sync + 'static,
+{
+    Route::new().read_write(handler)
+}
+
+impl<S> Route<S> {
+    fn new() -> Self {
+        Self {
+            actions: Vec::new(),
+            concurrent: false,
+        }
+    }
+
+    /// Handles requests for this route at the same time as others of the same client.
+    ///
+    /// Without it, the requests of a client wait for each other, as on a PLC. Use it for handlers that
+    /// take long and do not depend on the order.
+    ///
+    /// The parts of a sum command are always handled one after the other.
+    pub fn concurrent(mut self) -> Self {
+        self.concurrent = true;
+        self
+    }
+
+    pub(super) fn with_state<S2>(self, state: &S) -> Route<S2>
+    where
+        S: Clone,
+    {
+        let actions = self.actions.into_iter();
+        Route {
+            actions: actions
+                .map(|(operation, action)| (operation, action.with_state(state.clone())))
+                .collect(),
+            concurrent: self.concurrent,
+        }
+    }
+}
+
+impl<S: Clone + Send + Sync + 'static> Route<S> {
+    /// Calls `handler` if a client reads.
+    pub fn read<H, M>(self, handler: H) -> Self
+    where
+        H: Handler<M, S, Output: IntoAdsData>,
+    {
+        self.on_data(Operation::Read, handler)
+    }
+
+    /// Calls `handler` if a client writes.
+    pub fn write<H, M>(mut self, handler: H) -> Self
+    where
+        H: Handler<M, S, Output: IntoWriteResult>,
+    {
+        self.actions.push((Operation::Write, on_write(handler)));
+        self
+    }
+
+    /// Calls `handler` if a client sends data and asks for data back in the same request.
+    pub fn read_write<H, M>(self, handler: H) -> Self
+    where
+        H: Handler<M, S, Output: IntoAdsData>,
+    {
+        self.on_data(Operation::ReadWrite, handler)
+    }
+
+    fn on_data<H, M>(mut self, operation: Operation, handler: H) -> Self
+    where
+        H: Handler<M, S, Output: IntoAdsData>,
+    {
+        let action = Action::new(
+            handler,
+            |output, request| output.into_data(request).map(Reply::Data),
+            H::Output::add_types,
+        );
+        self.actions.push((operation, action));
+        self
+    }
+}
+
+pub(super) fn on_write<H, M, S>(handler: H) -> Action<S>
+where
+    H: Handler<M, S, Output: IntoWriteResult>,
+    S: Clone + Send + Sync + 'static,
+{
+    Action::new(
+        handler,
+        |output, _| output.into_result().map(|()| Reply::Done),
+        |_| Ok(()),
+    )
+}
+
+impl<S> fmt::Debug for Route<S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let operations: Vec<_> = self
+            .actions
+            .iter()
+            .map(|(operation, _)| operation)
+            .collect();
+        f.debug_struct("Route")
+            .field("operations", &operations)
+            .field("concurrent", &self.concurrent)
+            .finish()
+    }
+}

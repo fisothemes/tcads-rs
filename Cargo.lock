@@ -800,9 +800,12 @@ dependencies = [
 name = "tcads-server"
 version = "0.3.0-alpha.1"
 dependencies = [
+ "serde",
  "tcads-client",
  "tcads-core",
+ "tcads-derive",
  "tcads-io",
+ "tcads-serde",
  "thiserror",
  "tokio",
 ]

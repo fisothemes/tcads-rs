@@ -4,6 +4,8 @@
 #[cfg(any(feature = "blocking", feature = "tokio"))]
 pub mod devices;
 pub mod error;
+#[cfg(feature = "routing")]
+pub mod routing;
 #[cfg(any(feature = "blocking", feature = "tokio"))]
 pub mod tasks;
 

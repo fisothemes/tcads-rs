@@ -1,0 +1,116 @@
+//! Answers ADS requests with async functions, one for each address.
+//!
+//! An [`AdsDeviceRouter`] maps index groups and offsets to handlers, and [`serve`] runs it on an
+//! [`AdsDevice`](crate::devices::tokio::AdsDevice). It answers sum commands too: each of their parts
+//! is handled like a request of its own.
+//!
+//! To handle requests yourself, use [`AdsDevice::recv`](crate::devices::tokio::AdsDevice::recv)
+//! instead.
+//!
+//! # Example
+//!
+//! An oven with a temperature that clients can read, and a setpoint that they can also write.
+//!
+//! ```no_run
+//! use std::sync::{Arc, Mutex};
+//! use std::time::Duration;
+//! use tcads_server::core::{AdsDeviceVersion, AdsReturnCode};
+//! use tcads_server::devices::tokio::AdsDevice;
+//! use tcads_server::routing::{AdsDeviceRouter, Data, State, read, serve};
+//!
+//! const OVEN: u32 = 0x1000;
+//!
+//! #[tokio::main]
+//! async fn main() -> Result<(), Box<dyn std::error::Error>> {
+//!     let app = AdsDeviceRouter::new()
+//!         .device_info("Oven", AdsDeviceVersion::new(1, 0, 0))
+//!         .route((OVEN, 0), read(temperature))
+//!         .route((OVEN, 4), read(setpoint).write(set_setpoint))
+//!         .with_state(Oven::default());
+//!
+//!     let device = AdsDevice::bind(26777, Duration::from_secs(5)).await?;
+//!     serve(device, app).await?;
+//!     Ok(())
+//! }
+//!
+//! #[derive(Clone, Default)]
+//! struct Oven {
+//!     setpoint: Arc<Mutex<f32>>,
+//! }
+//!
+//! async fn temperature() -> Data<f32> {
+//!     Data(21.5)
+//! }
+//!
+//! async fn setpoint(State(oven): State<Oven>) -> Data<f32> {
+//!     Data(*oven.setpoint.lock().unwrap())
+//! }
+//!
+//! async fn set_setpoint(
+//!     State(oven): State<Oven>,
+//!     Data(new): Data<f32>,
+//! ) -> Result<(), AdsReturnCode> {
+//!     if new > 300.0 {
+//!         return Err(AdsReturnCode::AdsErrDeviceInvalidData);
+//!     }
+//!     *oven.setpoint.lock().unwrap() = new;
+//!     Ok(())
+//! }
+//! ```
+//!
+//! # Handlers
+//!
+//! A handler is an async function. Its arguments say what it needs from the request, and each of them
+//! implements [`FromAdsRequest`]. What it returns depends on the operation:
+//!
+//! | Operation | Returns |
+//! |---|---|
+//! | [`read`], [`read_write`] | [`Data`] or [`RawData`] |
+//! | [`write`](fn@write) | `()` |
+//! | [`read_state`](AdsDeviceRouter::read_state) | `AdsState`, or `(AdsState, DeviceState)` |
+//! | [`write_control`](AdsDeviceRouter::write_control) | `()` |
+//!
+//! All of them can also return a `Result` with an [`AdsReturnCode`](tcads_core::AdsReturnCode).
+//!
+//! # Order
+//!
+//! Requests of one client are handled one after the other, in the order in which they arrive. Requests
+//! of different clients are handled at the same time, so handlers that share a value need a lock.
+//! [`Route::concurrent`] turns the order off for a route.
+//!
+//! # Errors that the router sends
+//!
+//! | Situation | Error |
+//! |---|---|
+//! | No route in this index group | `AdsErrDeviceSrvNotSupp`, in a sum read `AdsErrDeviceInvalidGrp` |
+//! | No route for this index offset | `AdsErrDeviceInvalidOffset` |
+//! | The route does not have this operation | `AdsErrDeviceSrvNotSupp` |
+//! | The client wrote too few or too many bytes | `AdsErrDeviceInvalidSize` |
+//! | The client asked for fewer bytes than the value has | `AdsErrDeviceInvalidSize` |
+//! | The bytes are not a valid value | `AdsErrDeviceInvalidData` |
+//! | The handler panicked | `AdsErrDeviceSrvNotSupp` |
+
+mod address;
+mod app;
+mod error;
+mod extract;
+mod handler;
+mod request;
+mod respond;
+mod route;
+mod router;
+mod serve;
+mod table;
+#[cfg(test)]
+mod tests;
+mod types;
+
+pub use address::{Address, Offsets};
+pub use error::SetupError;
+pub use extract::{Client, Data, FromAdsRequest, RawData, State};
+pub use handler::Handler;
+pub use request::{Operation, Request};
+pub use respond::{IntoAdsData, IntoAdsState, IntoWriteResult};
+pub use route::{Route, read, read_write, write};
+pub use router::AdsDeviceRouter;
+pub use serve::serve;
