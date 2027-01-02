@@ -209,7 +209,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 - [More examples][examples], from AMS frames to a web server, with a TwinCAT project to run them
   against
 - Guides: [connect without a local router][routes], [connect over Unix domain sockets][uds] on
-  Beckhoff RT Linux and TwinCAT/BSD, and [create PLC types and variables][types]
+  Beckhoff RT Linux and TwinCAT/BSD, [route requests to functions][routing], and
+  [create PLC types and variables][types]
 - The crates that `tcads` consists of: [`tcads-client`][client], [`tcads-server`][server],
   [`tcads-core`][core], [`tcads-io`][io], [`tcads-serde`][serde] and [`tcads-derive`][derive]
 - Beckhoff's [introduction to ADS][ads]
@@ -223,5 +224,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 [io]: https://docs.rs/tcads-io
 [serde]: https://docs.rs/tcads-serde
 [derive]: https://docs.rs/tcads-derive
+[routing]: https://github.com/fisothemes/tcads-rs/blob/master/docs/routing-requests.md
 [types]: https://github.com/fisothemes/tcads-rs/blob/master/docs/creating-types.md
 [ads]: https://infosys.beckhoff.com/content/1033/tc3_ads_intro/index.html

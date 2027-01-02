@@ -579,6 +579,9 @@ An `AdsDeviceRouter` handles the requests of one client one after the other, and
 the same time. So a slow handler only holds up the client that called it. Use `concurrent` on a route to
 handle its requests at the same time, also for one client.
 
+The guide [Routing ADS requests to functions][routing] has the details, and shows how to write your own arguments
+for handlers.
+
 ## Important notes
 
 - **Always set a timeout.** `None` waits forever for the router.
@@ -600,12 +603,14 @@ handle its requests at the same time, also for one client.
 - [Example 46][example], a counter server with a PLC program that uses it, and
   [example 50][routing-example], the same server with an `AdsDeviceRouter`
 - Guides: [connect without a local router][routes], [connect over Unix domain sockets][uds] on
-  Beckhoff RT Linux and TwinCAT/BSD, and [create PLC types and variables][types]
+  Beckhoff RT Linux and TwinCAT/BSD, [route requests to functions][routing], and
+  [create PLC types and variables][types]
 - [`tcads-client`](https://docs.rs/tcads-client), for devices that act as clients
 - Beckhoff's [introduction to ADS][ads]
 
 [example]: https://github.com/fisothemes/tcads-rs/blob/master/examples/src/bin/46_server_basic.rs
 [routing-example]: https://github.com/fisothemes/tcads-rs/blob/master/examples/src/bin/50_server_routing.rs
+[routing]: https://github.com/fisothemes/tcads-rs/blob/master/docs/routing-requests.md
 [types]: https://github.com/fisothemes/tcads-rs/blob/master/docs/creating-types.md
 [routes]: https://github.com/fisothemes/tcads-rs/blob/master/docs/static-routes.md
 [uds]: https://github.com/fisothemes/tcads-rs/blob/master/docs/unix-domain-sockets.md
