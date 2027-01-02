@@ -20,10 +20,11 @@ tcads-server = "0.3.0-alpha.1"
 The types from [`tcads-core`](https://docs.rs/tcads-core), such as `IndexGroup`, are included as
 `tcads_server::core`. This crate is also part of [`tcads`](https://docs.rs/tcads), as `tcads::server`.
 
-| Feature    | Default | Adds                                                 |
-|------------|---------|------------------------------------------------------|
-| `blocking` | yes     | `devices::blocking`, a server that uses threads      |
-| `tokio`    | no      | `devices::tokio`, the same server for async programs |
+| Feature    | Default | Adds                                                            |
+|------------|---------|-----------------------------------------------------------------|
+| `blocking` | yes     | `devices::blocking`, a server that uses threads                 |
+| `tokio`    | no      | `devices::tokio`, the same server for async programs            |
+| `routing`  | no      | `routing`, an async function for each address. Includes `tokio` |
 
 ## Answering requests
 
@@ -341,6 +342,243 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 This server stops when you press Ctrl+C. There is no `incoming`, so call `recv` in a loop.
 
+## Routing requests to functions
+
+With the feature `routing`, you write an async function for each address instead of one big `match`. This server
+has a temperature that clients can read:
+
+```rust,no_run
+use std::time::Duration;
+use tcads_server::core::AdsDeviceVersion;
+use tcads_server::devices::tokio::AdsDevice;
+use tcads_server::routing::{AdsDeviceRouter, Data, read, serve};
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let router = AdsDeviceRouter::new()
+        .device_info("Thermometer", AdsDeviceVersion::new(1, 0, 0))
+        .route((0x1000, 0), read(temperature));
+
+    let device = AdsDevice::bind(26777, Duration::from_secs(5)).await?;
+    serve(device, router).await?;
+    Ok(())
+}
+
+async fn temperature() -> Data<f32> {
+    Data(21.5)
+}
+```
+
+`route` connects an address, here index group `0x1000` and index offset `0`, to the function `temperature`. Such a
+function is called a handler. `Data` converts its value to the format of the PLC, so an `f32` becomes a `REAL`.
+
+`device_info` sets the name and version that clients see, and is required. `serve` answers requests until the
+connection ends. For an address without a route, clients get an error.
+
+A client on the same computer reads it with [`tcads-client`](https://docs.rs/tcads-client):
+
+```rust,no_run
+use std::time::Duration;
+use tcads_client::core::AmsAddr;
+use tcads_client::devices::blocking::AdsDevice;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let client = AdsDevice::connect(Duration::from_secs(5))?;
+    let server = AmsAddr::new(client.get_local_net_id()?, 26777);
+
+    let data = client.read(server, 0x1000.into(), 0.into(), 4)?;
+    let temperature = f32::from_le_bytes(data.as_slice().try_into()?);
+    println!("{temperature}"); // 21.5
+
+    Ok(())
+}
+```
+
+`26777` is the port of the server, and `4` is the number of bytes to read.
+
+### Sharing a value
+
+A `Variable` is a value that your program shares with its clients. Pass it to a route, and clients can read it,
+write it and subscribe to it. This server has a counter that goes up every second:
+
+```rust,no_run
+use std::time::Duration;
+use tcads_server::core::AdsDeviceVersion;
+use tcads_server::devices::tokio::AdsDevice;
+use tcads_server::routing::{AdsDeviceRouter, Variable, serve};
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let count = Variable::new(0_i32);
+
+    let router = AdsDeviceRouter::new()
+        .device_info("Counter", AdsDeviceVersion::new(1, 0, 0))
+        .route((0x1000, 0), count.clone());
+
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            count.update(|count| *count += 1);
+            println!("{}", count.get());
+        }
+    });
+
+    let device = AdsDevice::bind(26777, Duration::from_secs(5)).await?;
+    serve(device, router).await?;
+    Ok(())
+}
+```
+
+The clone has the same value, so the clients and the task work with the same counter. This client sets it to 100
+and then prints each new value:
+
+```rust,no_run
+use std::time::Duration;
+use tcads_client::core::{AdsNotificationAttrib, AdsTransMode, AmsAddr};
+use tcads_client::devices::blocking::AdsDevice;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let client = AdsDevice::connect(Duration::from_secs(5))?;
+    let server = AmsAddr::new(client.get_local_net_id()?, 26777);
+
+    client.write(server, 0x1000.into(), 0.into(), 100_i32.to_le_bytes())?;
+
+    let on_change = AdsNotificationAttrib::new(
+        4, // Bytes in each notification
+        AdsTransMode::ServerOnChange,
+        Duration::ZERO,             // Longest delay
+        Duration::from_millis(100), // Look for changes every 100 ms
+    );
+    let (counts, _) = client.add_notification(server, 0x1000.into(), 0.into(), on_change)?;
+
+    for count in counts.iter() {
+        println!("{}", i32::from_le_bytes(count.value.as_slice().try_into()?)); // 100, 101, 102, ...
+    }
+
+    Ok(())
+}
+```
+
+The server counts on from 100, because the client changed the value of the `Variable`. Your program can also wait
+for such a change, see `changes`.
+
+### Checking what clients write
+
+To refuse a value, write the handlers yourself. This setpoint has to be between 0 and 300:
+
+```rust
+use tcads_server::core::{AdsDeviceVersion, AdsReturnCode};
+use tcads_server::routing::{AdsDeviceRouter, Data, State, Variable, read};
+
+let router: AdsDeviceRouter = AdsDeviceRouter::new()
+    .device_info("Oven", AdsDeviceVersion::new(1, 0, 0))
+    .route((0x1000, 4), read(setpoint).write(set_setpoint))
+    .with_state(Variable::new(180.0));
+
+async fn setpoint(State(setpoint): State<Variable<f32>>) -> Data<f32> {
+    Data(setpoint.get())
+}
+
+async fn set_setpoint(
+    State(setpoint): State<Variable<f32>>,
+    Data(new): Data<f32>,
+) -> Result<(), AdsReturnCode> {
+    if !(0.0..=300.0).contains(&new) {
+        return Err(AdsReturnCode::AdsErrDeviceInvalidData);
+    }
+    setpoint.update(|setpoint| *setpoint = new);
+    Ok(())
+}
+```
+
+`with_state` takes what your handlers share, and each handler that has a `State` argument gets a clone of it. To
+share several values, use a struct that is `Clone`.
+
+`Data` as an argument is the value that the client sent. If a handler returns an error, the client gets it.
+
+### Arguments of a handler
+
+The arguments say what a handler needs from the request. Use as many as you like, in any order:
+
+| Argument                    | Contains                                                          |
+|-----------------------------|-------------------------------------------------------------------|
+| `Data<T>`                   | The value that the client sent                                    |
+| `RawData`                   | The bytes that the client sent                                    |
+| `State<S>`                  | A clone of what you passed to `with_state`                        |
+| `Client`                    | The address of the client                                         |
+| `IndexGroup`, `IndexOffset` | The address that the client uses, for a route that covers several |
+
+`T` can be a number, an array of them, or your own struct with `#[derive(AdsType)]`, see
+[Creating PLC types and variables][types].
+
+A route can cover a range of index offsets, such as `(0x1000, 0..100)`, or a whole index group, such as
+`IndexGroup::new(0x1000)`.
+
+### Subscriptions
+
+Without a `Variable`, a route needs `subscribe`. `poll` calls a handler in each cycle that the client asks for, but
+at most once per millisecond:
+
+```rust
+use tcads_server::core::AdsDeviceVersion;
+use tcads_server::routing::{AdsDeviceRouter, Data, poll, read};
+
+let router: AdsDeviceRouter = AdsDeviceRouter::new()
+    .device_info("Thermometer", AdsDeviceVersion::new(1, 0, 0))
+    .route((0x1000, 0), read(temperature).subscribe(poll(temperature)));
+
+async fn temperature() -> Data<f32> {
+    Data(21.5)
+}
+```
+
+To send values when they arrive instead, return a stream from the handler, see `Samples`.
+
+Clients can subscribe in two modes, `ServerCycle` and `ServerOnChange`. For all others, they get
+`AdsErrDeviceInvalidParm`.
+
+### Running code around handlers
+
+A layer runs before and after handlers, for example to log requests or to limit their time. `layer` adds one to
+a handler, a route or an `AdsDeviceRouter`. `merge` adds the routes of one `AdsDeviceRouter` to another. Here,
+only the two writes have a time limit:
+
+```rust
+use std::time::Duration;
+use tcads_server::core::AdsDeviceVersion;
+use tcads_server::routing::{AdsDeviceRouter, Data, TimeoutLayer, read, write};
+
+let writes = AdsDeviceRouter::new()
+    .route((0x1000, 4), write(set_setpoint))
+    .route((0x1000, 8), write(start))
+    .layer(TimeoutLayer::new(Duration::from_secs(1)));
+
+let router: AdsDeviceRouter = AdsDeviceRouter::new()
+    .device_info("Oven", AdsDeviceVersion::new(1, 0, 0))
+    .route((0x1000, 0), read(temperature))
+    .merge(writes);
+
+async fn temperature() -> Data<f32> {
+    Data(21.5)
+}
+
+async fn set_setpoint(Data(new): Data<f32>) {
+    println!("The new setpoint is {new}");
+}
+
+async fn start() {
+    println!("The oven starts");
+}
+```
+
+Layers of the crate `tower` work too, such as `ConcurrencyLimitLayer`. To write your own, see `AdsLayer`.
+
+### Order of the requests
+
+An `AdsDeviceRouter` handles the requests of one client one after the other, and those of different clients at
+the same time. So a slow handler only holds up the client that called it. Use `concurrent` on a route to
+handle its requests at the same time, also for one client.
+
 ## Important notes
 
 - **Always set a timeout.** `None` waits forever for the router.
@@ -359,13 +597,16 @@ This server stops when you press Ctrl+C. There is no `incoming`, so call `recv` 
 
 ## Further reading
 
-- [Example 46][example], a counter server with a PLC program that uses it
-- Guides: [connect without a local router][routes], and [connect over Unix domain sockets][uds] on
-  Beckhoff RT Linux and TwinCAT/BSD
+- [Example 46][example], a counter server with a PLC program that uses it, and
+  [example 50][routing-example], the same server with an `AdsDeviceRouter`
+- Guides: [connect without a local router][routes], [connect over Unix domain sockets][uds] on
+  Beckhoff RT Linux and TwinCAT/BSD, and [create PLC types and variables][types]
 - [`tcads-client`](https://docs.rs/tcads-client), for devices that act as clients
 - Beckhoff's [introduction to ADS][ads]
 
 [example]: https://github.com/fisothemes/tcads-rs/blob/master/examples/src/bin/46_server_basic.rs
+[routing-example]: https://github.com/fisothemes/tcads-rs/blob/master/examples/src/bin/50_server_routing.rs
+[types]: https://github.com/fisothemes/tcads-rs/blob/master/docs/creating-types.md
 [routes]: https://github.com/fisothemes/tcads-rs/blob/master/docs/static-routes.md
 [uds]: https://github.com/fisothemes/tcads-rs/blob/master/docs/unix-domain-sockets.md
 [ads]: https://infosys.beckhoff.com/content/1033/tc3_ads_intro/index.html

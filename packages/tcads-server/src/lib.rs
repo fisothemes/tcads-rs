@@ -1,4 +1,3 @@
-// The README has a Tokio example, so it only compiles with both features. `ReadmeDoctests` tests it.
 #![cfg_attr(not(doctest), doc = include_str!("../README.md"))]
 
 #[cfg(any(feature = "blocking", feature = "tokio"))]
@@ -15,6 +14,6 @@ pub use tcads_io as io;
 pub use error::{Error, Result};
 
 /// Compiles the README's examples as doctests, so they cannot drift from the API.
-#[cfg(all(doctest, feature = "blocking", feature = "tokio"))]
+#[cfg(all(doctest, feature = "blocking", feature = "routing"))]
 #[doc = include_str!("../README.md")]
 pub struct ReadmeDoctests;
