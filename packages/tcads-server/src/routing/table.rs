@@ -23,6 +23,15 @@ pub struct Entry {
     pub concurrent: bool,
 }
 
+/// A handler for one operation, and the addresses that it covers.
+#[derive(Clone)]
+pub struct Leaf {
+    pub address: Address,
+    pub operation: Operation,
+    pub endpoint: Endpoint,
+    pub concurrent: bool,
+}
+
 /// Why there is no handler.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Missing {
@@ -32,13 +41,16 @@ pub enum Missing {
 }
 
 impl Table {
-    pub fn insert(
-        &mut self,
-        address: Address,
-        operation: Operation,
-        endpoint: Endpoint,
-        concurrent: bool,
-    ) -> Result<(), SetupError> {
+    pub fn new(leaves: impl IntoIterator<Item = Leaf>) -> Result<Self, SetupError> {
+        let mut table = Self::default();
+        for leaf in leaves {
+            table.insert(leaf)?;
+        }
+        Ok(table)
+    }
+
+    fn insert(&mut self, leaf: Leaf) -> Result<(), SetupError> {
+        let (address, operation) = (leaf.address, leaf.operation);
         let Address { group, offsets } = address;
         if offsets.is_empty() {
             return Err(SetupError::EmptyRange(address));
@@ -55,8 +67,8 @@ impl Table {
         }
 
         let entry = Entry {
-            endpoint,
-            concurrent,
+            endpoint: leaf.endpoint,
+            concurrent: leaf.concurrent,
         };
         if offsets == Offsets::ALL {
             places.all = Some(entry);

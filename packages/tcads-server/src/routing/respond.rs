@@ -1,6 +1,37 @@
+use super::subscribe::Feed;
 use super::{Data, RawData, Request};
-use tcads_core::{AdsDescribeError, AdsReturnCode, AdsState, AdsType, AdsTypeSet, DeviceState};
+use tcads_core::{
+    AdsDescribeError, AdsDeviceVersion, AdsReturnCode, AdsState, AdsType, AdsTypeSet, DeviceState,
+};
 use tcads_serde::Serialize;
+
+/// The answer to a [`Request`], if it is no error. Only layers see it.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum Response {
+    /// A write, or a change of the state, succeeded.
+    Done,
+    /// The bytes that the client gets.
+    Data(Vec<u8>),
+    /// The state of this device.
+    State(AdsState, DeviceState),
+    /// The version and the name of this device.
+    DeviceInfo(AdsDeviceVersion, String),
+    /// The client has a subscription.
+    Samples(Feed),
+}
+
+impl Response {
+    /// Checks that the client has room for the data. `None` is for operations that do not read.
+    pub(super) fn that_fits(self, length: Option<u32>) -> Result<Self, AdsReturnCode> {
+        match (&self, length) {
+            (Self::Data(data), Some(length)) if data.len() > length as usize => {
+                Err(AdsReturnCode::AdsErrDeviceInvalidSize)
+            }
+            _ => Ok(self),
+        }
+    }
+}
 
 /// What a handler for [`read`](super::read) or [`read_write`](super::read_write) returns.
 ///

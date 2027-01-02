@@ -1,11 +1,12 @@
-use super::subscribe::Feed;
-use super::{FromAdsRequest, Request};
+use super::{AdsLayer, FromAdsRequest, Request, Response};
+use std::fmt;
 use std::future::{Future, poll_fn};
+use std::marker::PhantomData;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::pin::{Pin, pin};
 use std::sync::Arc;
 use std::task::Poll;
-use tcads_core::{AdsDescribeError, AdsReturnCode, AdsState, AdsTypeSet, DeviceState};
+use tcads_core::{AdsDescribeError, AdsReturnCode, AdsTypeSet};
 
 /// An async function that handles requests.
 ///
@@ -29,6 +30,81 @@ pub trait Handler<M, S>: Clone + Send + Sync + Sized + 'static {
 
     /// Adds the PLC types of the arguments.
     fn add_types(types: &mut AdsTypeSet) -> Result<(), AdsDescribeError>;
+
+    /// Adds a layer that only runs for this handler. See [`AdsLayer`].
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// use tcads_server::routing::{AdsDeviceRouter, Data, Handler, TimeoutLayer, read};
+    ///
+    /// # async fn setpoint() -> Data<f32> { Data(180.0) }
+    /// # async fn set_setpoint(Data(_): Data<f32>) {}
+    /// let timeout = TimeoutLayer::new(Duration::from_secs(1));
+    /// let app: AdsDeviceRouter = AdsDeviceRouter::new()
+    ///     .route((0x1000, 4), read(setpoint).write(set_setpoint.layer(timeout)));
+    /// ```
+    fn layer<L: AdsLayer + Clone + Sync>(self, layer: L) -> Layered<Self, L, M, S> {
+        Layered {
+            handler: self,
+            layer,
+            _types: PhantomData,
+        }
+    }
+
+    /// Puts the layers of this handler around it.
+    #[doc(hidden)]
+    fn wrap(&self, endpoint: Endpoint) -> Endpoint {
+        endpoint
+    }
+}
+
+/// A handler with a layer, from [`Handler::layer`].
+pub struct Layered<H, L, M, S> {
+    handler: H,
+    layer: L,
+    _types: PhantomData<fn(S) -> M>,
+}
+
+impl<H: Clone, L: Clone, M, S> Clone for Layered<H, L, M, S> {
+    fn clone(&self) -> Self {
+        Self {
+            handler: self.handler.clone(),
+            layer: self.layer.clone(),
+            _types: PhantomData,
+        }
+    }
+}
+
+impl<H, L, M, S> fmt::Debug for Layered<H, L, M, S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Layered").finish_non_exhaustive()
+    }
+}
+
+impl<H, L, M, S> Handler<M, S> for Layered<H, L, M, S>
+where
+    H: Handler<M, S>,
+    L: AdsLayer + Clone + Sync,
+    M: 'static,
+    S: Sync + 'static,
+{
+    type Output = H::Output;
+
+    fn call(
+        self,
+        request: &Request,
+        state: &S,
+    ) -> impl Future<Output = Result<H::Output, AdsReturnCode>> + Send {
+        self.handler.call(request, state)
+    }
+
+    fn add_types(types: &mut AdsTypeSet) -> Result<(), AdsDescribeError> {
+        H::add_types(types)
+    }
+
+    fn wrap(&self, endpoint: Endpoint) -> Endpoint {
+        self.layer.wrap(self.handler.wrap(endpoint))
+    }
 }
 
 macro_rules! handler {
@@ -67,19 +143,12 @@ handler!(A1 A2 A3 A4 A5 A6);
 handler!(A1 A2 A3 A4 A5 A6 A7);
 handler!(A1 A2 A3 A4 A5 A6 A7 A8);
 
-/// What goes back to the client, if it is no error.
-pub enum Reply {
-    Done,
-    Data(Vec<u8>),
-    State(AdsState, DeviceState),
-    Samples(Feed),
-}
-
-pub type Answer = Result<Reply, AdsReturnCode>;
+pub type Answer = Result<Response, AdsReturnCode>;
 
 /// A handler with its state. Handlers have different types, so this is where they become one.
-pub type Endpoint =
-    Arc<dyn Fn(Request) -> Pin<Box<dyn Future<Output = Answer> + Send>> + Send + Sync>;
+pub type Endpoint = Arc<dyn Fn(Request) -> Running + Send + Sync>;
+
+pub type Running = Pin<Box<dyn Future<Output = Answer> + Send>>;
 
 pub type AddTypes = fn(&mut AdsTypeSet) -> Result<(), AdsDescribeError>;
 
@@ -101,20 +170,35 @@ impl<S: Clone + Send + Sync + 'static> Action<S> {
         reply: fn(H::Output, &Request) -> Answer,
         add_types: AddTypes,
     ) -> Self {
+        let wrap = handler.clone();
         let call = move |request: Request, state: S| {
             let handler = handler.clone();
-            async move { reply(handler.call(&request, &state).await?, &request) }
+            async move {
+                let response = reply(handler.call(&request, &state).await?, &request)?;
+                response.that_fits(request.length)
+            }
         };
-        Self::from_fn(call, [H::add_types, add_types])
+        let types = [H::add_types, add_types];
+        Self::from_fn(call, move |endpoint| wrap.wrap(endpoint), types)
     }
 
-    pub fn from_fn<F, Fut>(call: F, add_types: [AddTypes; 2]) -> Self
+    /// `wrap` puts the layers of the handler around it.
+    pub fn from_fn<F, Fut>(
+        call: F,
+        wrap: impl FnOnce(Endpoint) -> Endpoint + Send + 'static,
+        add_types: [AddTypes; 2],
+    ) -> Self
     where
         F: Fn(Request, S) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Answer> + Send + 'static,
     {
         let bind = |state: S| -> Endpoint {
-            Arc::new(move |request| Box::pin(call(request, state.clone())))
+            let call = Arc::new(call);
+            wrap(Arc::new(move |request| {
+                let (call, state) = (call.clone(), state.clone());
+                // The layers see a panic as an error.
+                Box::pin(catch_panic(async move { call(request, state).await }))
+            }))
         };
         Self {
             endpoint: Unbound::Waiting(Box::new(bind)),

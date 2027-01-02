@@ -1,9 +1,12 @@
-use super::app::App;
-use super::handler::{Action, Reply};
+use super::app::{App, Device, dispatch};
+use super::handler::Action;
+use super::layer::Layers;
 use super::route::on_write;
-use super::table::Table;
+use super::table::{Leaf, Table};
 use super::types::Types;
-use super::{Address, Handler, IntoAdsState, IntoWriteResult, Route, SetupError};
+use super::{
+    Address, AdsLayer, Handler, IntoAdsState, IntoWriteResult, Response, Route, SetupError,
+};
 use std::fmt;
 use std::sync::Arc;
 use tcads_core::ads::AdsString;
@@ -20,10 +23,12 @@ use tcads_core::{AdsDeviceVersion, AdsTypeSet, AdsTypeTarget};
 #[must_use = "a router does nothing until it is served"]
 pub struct AdsDeviceRouter<S = ()> {
     routes: Vec<(Address, Route<S>)>,
+    groups: Vec<AdsDeviceRouter<S>>,
+    layers: Layers,
     device_info: Option<(String, AdsDeviceVersion)>,
     read_state: Option<Action<S>>,
     write_control: Option<Action<S>>,
-    target: AdsTypeTarget,
+    target: Option<AdsTypeTarget>,
 }
 
 impl<S> AdsDeviceRouter<S> {
@@ -31,10 +36,12 @@ impl<S> AdsDeviceRouter<S> {
     pub fn new() -> Self {
         Self {
             routes: Vec::new(),
+            groups: Vec::new(),
+            layers: Layers::default(),
             device_info: None,
             read_state: None,
             write_control: None,
-            target: AdsTypeTarget::X64_4026,
+            target: None,
         }
     }
 
@@ -60,11 +67,55 @@ impl<S> AdsDeviceRouter<S> {
         self
     }
 
+    /// Adds the routes of `group`, with their layers. Use it to put a layer around some of your routes.
+    ///
+    /// A device has only one name, state and target, so they belong to the router that you serve. It is a
+    /// [`SetupError`] if `group` has them.
+    ///
+    /// # Example
+    ///
+    /// Everyone can read the setpoint, and only operators can change it. An address can be in two
+    /// groups, as long as it has different operations there.
+    ///
+    /// ```
+    /// # use tcads_server::routing::{AdsDeviceRouter, AdsLayer, Data, TimeoutLayer, read, write};
+    /// # fn only_operators() -> impl AdsLayer { TimeoutLayer::new(std::time::Duration::MAX) }
+    /// # async fn setpoint() -> Data<f32> { Data(180.0) }
+    /// # async fn set_setpoint(Data(_): Data<f32>) {}
+    /// # async fn start() {}
+    /// # const OVEN: u32 = 0x1000;
+    /// let operators = AdsDeviceRouter::new()
+    ///     .route((OVEN, 4), write(set_setpoint))
+    ///     .route((OVEN, 8), write(start))
+    ///     .layer(only_operators());
+    ///
+    /// let app: AdsDeviceRouter = AdsDeviceRouter::new()
+    ///     .route((OVEN, 4), read(setpoint))
+    ///     .merge(operators);
+    /// ```
+    pub fn merge(mut self, group: AdsDeviceRouter<S>) -> Self {
+        self.groups.push(group);
+        self
+    }
+
+    /// Adds a layer around this router. See [`AdsLayer`].
+    ///
+    /// It also runs for routes that you add afterwards. If there are several layers, the last one sees a
+    /// request first.
+    ///
+    /// On the router that you serve, it runs for every request, also if there is no route for it, and if
+    /// a client asks for the name or the state of this device. On a router that you
+    /// [`merge`](Self::merge), it only runs for the routes of that router.
+    pub fn layer(mut self, layer: impl AdsLayer) -> Self {
+        self.layers.push(layer);
+        self
+    }
+
     /// Sets the PLC that the values are for. It decides where the fields of a struct are.
     ///
     /// The default is [`AdsTypeTarget::X64_4026`].
     pub fn target(mut self, target: AdsTypeTarget) -> Self {
-        self.target = target;
+        self.target = Some(target);
         self
     }
 
@@ -77,10 +128,15 @@ impl<S> AdsDeviceRouter<S> {
         S: Clone,
     {
         let routes = self.routes.into_iter();
+        let groups = self.groups.into_iter();
         AdsDeviceRouter {
             routes: routes
                 .map(|(address, route)| (address, route.with_state(&state)))
                 .collect(),
+            groups: groups
+                .map(|group| group.with_state(state.clone()))
+                .collect(),
+            layers: self.layers,
             device_info: self.device_info,
             read_state: self.read_state.map(|a| a.with_state(state.clone())),
             write_control: self.write_control.map(|a| a.with_state(state)),
@@ -102,7 +158,7 @@ impl<S: Clone + Send + Sync + 'static> AdsDeviceRouter<S> {
             handler,
             |output, _| {
                 let (ads_state, device_state) = output.into_state()?;
-                Ok(Reply::State(ads_state, device_state))
+                Ok(Response::State(ads_state, device_state))
             },
             |_| Ok(()),
         ));
@@ -131,28 +187,91 @@ impl AdsDeviceRouter {
             return Err(SetupError::InvalidDeviceName { name, source });
         }
 
-        let mut types = AdsTypeSet::new(self.target);
-        let mut table = Table::default();
-        for (address, route) in self.routes {
-            for (operation, action) in route.actions {
-                let endpoint = action.finish(&mut types)?;
-                table.insert(address, operation, endpoint, route.concurrent)?;
-            }
-        }
+        let mut types = AdsTypeSet::new(self.target.unwrap_or(AdsTypeTarget::X64_4026));
+        let leaves = leaves(self.routes, self.groups, &mut types)?;
+        let table = Arc::new(Table::new(leaves)?);
         let mut finish =
             |action: Option<Action<()>>| action.map(|action| action.finish(&mut types)).transpose();
-        let read_state = finish(self.read_state)?;
-        let write_control = finish(self.write_control)?;
-
-        Ok(App {
+        let device = Device {
             name,
             version,
+            read_state: finish(self.read_state)?,
+            write_control: finish(self.write_control)?,
+        };
+
+        Ok(App {
+            endpoint: self.layers.wrap(dispatch(device, table.clone())),
             table,
-            read_state,
-            write_control,
             types: Arc::new(Types::new(types)),
         })
     }
+
+    /// The handlers of a router that was merged into another one, with its layers around them.
+    fn into_leaves(self, types: &mut AdsTypeSet) -> Result<Vec<Leaf>, SetupError> {
+        let setting = match &self {
+            Self {
+                device_info: Some(_),
+                ..
+            } => Some("device_info"),
+            Self {
+                read_state: Some(_),
+                ..
+            } => Some("read_state"),
+            Self {
+                write_control: Some(_),
+                ..
+            } => Some("write_control"),
+            Self {
+                target: Some(_), ..
+            } => Some("target"),
+            _ => None,
+        };
+        if let Some(setting) = setting {
+            return Err(SetupError::SettingInGroup(setting));
+        }
+
+        let leaves = leaves(self.routes, self.groups, types)?;
+        wrap(leaves, self.layers)
+    }
+}
+
+/// All handlers of a router, with the layers of its routes and groups.
+fn leaves(
+    routes: Vec<(Address, Route)>,
+    groups: Vec<AdsDeviceRouter>,
+    types: &mut AdsTypeSet,
+) -> Result<Vec<Leaf>, SetupError> {
+    let mut all = Vec::new();
+    for (address, route) in routes {
+        let mut leaves = Vec::new();
+        for (operation, action) in route.actions {
+            leaves.push(Leaf {
+                address,
+                operation,
+                endpoint: action.finish(types)?,
+                concurrent: route.concurrent,
+            });
+        }
+        all.extend(wrap(leaves, route.layers)?);
+    }
+    for group in groups {
+        all.extend(group.into_leaves(types)?);
+    }
+    Ok(all)
+}
+
+/// Puts layers around several handlers at once. So a layer that allows one request at a time allows one
+/// for all of them, and not one for each.
+fn wrap(mut leaves: Vec<Leaf>, layers: Layers) -> Result<Vec<Leaf>, SetupError> {
+    if layers.is_empty() {
+        return Ok(leaves);
+    }
+    let table = Table::new(leaves.iter().cloned())?;
+    let endpoint = layers.wrap(Arc::new(move |request| table.call(request)));
+    for leaf in &mut leaves {
+        leaf.endpoint = endpoint.clone();
+    }
+    Ok(leaves)
 }
 
 impl<S> Default for AdsDeviceRouter<S> {
@@ -166,6 +285,7 @@ impl<S> fmt::Debug for AdsDeviceRouter<S> {
         f.debug_struct("AdsDeviceRouter")
             .field("device_info", &self.device_info)
             .field("routes", &self.routes)
+            .field("groups", &self.groups)
             .field("target", &self.target)
             .finish_non_exhaustive()
     }

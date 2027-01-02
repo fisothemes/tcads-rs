@@ -45,6 +45,9 @@ tokio-stream = "0.1"
 tokio = "1.47"
 tokio-test = "0.4"
 thiserror = "2"
+tower = "0.5"
+tower-layer = "0.3"
+tower-service = "0.3"
 
 [workspace.lints.clippy]
 await_holding_lock = "deny"

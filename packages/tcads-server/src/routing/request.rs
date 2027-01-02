@@ -14,6 +14,8 @@ pub enum Operation {
     ReadWrite,
     /// The client subscribes to data.
     Subscribe,
+    /// The client asks for the name and the version of this device.
+    ReadDeviceInfo,
     /// The client asks for the ADS state and the device state.
     ReadState,
     /// The client asks to change the ADS state and the device state.
@@ -34,6 +36,8 @@ pub struct Request {
     pub(super) state: Option<(AdsState, DeviceState)>,
     pub(super) data: Vec<u8>,
     pub(super) types: Arc<Types>,
+    /// A part of a sum read. Only the error for an unknown index group is different.
+    pub(super) is_in_sum_read: bool,
 }
 
 impl Request {
@@ -52,14 +56,12 @@ impl Request {
         self.server
     }
 
-    /// The index group. `None` for [`ReadState`](Operation::ReadState) and
-    /// [`WriteControl`](Operation::WriteControl).
+    /// The index group. `None` if the client asks for the name or the state, or changes the state.
     pub fn index_group(&self) -> Option<IndexGroup> {
         self.address.map(|(group, _)| group)
     }
 
-    /// The index offset. `None` for [`ReadState`](Operation::ReadState) and
-    /// [`WriteControl`](Operation::WriteControl).
+    /// The index offset. `None` if the client asks for the name or the state, or changes the state.
     pub fn index_offset(&self) -> Option<IndexOffset> {
         self.address.map(|(_, offset)| offset)
     }

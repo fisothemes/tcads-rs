@@ -1,7 +1,8 @@
-use super::handler::{AddTypes, Reply, catch_panic};
-use super::{Handler, IntoAdsData, Request};
+use super::handler::{AddTypes, Endpoint, catch_panic};
+use super::{Handler, IntoAdsData, Request, Response};
 use crate::tasks::Notifier;
 use futures_core::Stream;
+use std::fmt;
 use std::future::{Future, poll_fn};
 use std::marker::PhantomData;
 use std::pin::{Pin, pin};
@@ -35,6 +36,10 @@ pub trait Subscribe<M, S>: Clone + Send + Sync + 'static {
     /// Adds the PLC types that the handler uses.
     #[doc(hidden)]
     fn add_types() -> [AddTypes; 2];
+
+    /// Puts the layers of the handler around it.
+    #[doc(hidden)]
+    fn wrap(&self, endpoint: Endpoint) -> Endpoint;
 }
 
 /// See [`poll`].
@@ -171,8 +176,8 @@ where
             let mut open = sink.send(&last);
             while open {
                 timer.next().await;
-                let read = async { self.read(&request, &state).await.map(Reply::Data) };
-                if let Ok(Reply::Data(data)) = catch_panic(read).await
+                let read = async { self.read(&request, &state).await.map(Response::Data) };
+                if let Ok(Response::Data(data)) = catch_panic(read).await
                     && (plan.cyclic || data != last)
                 {
                     open = sink.send(&data);
@@ -184,6 +189,10 @@ where
 
     fn add_types() -> [AddTypes; 2] {
         [H::add_types, H::Output::add_types]
+    }
+
+    fn wrap(&self, endpoint: Endpoint) -> Endpoint {
+        self.0.wrap(endpoint)
     }
 }
 
@@ -218,6 +227,10 @@ where
 
     fn add_types() -> [AddTypes; 2] {
         [H::add_types, Item::<H::Output>::add_types]
+    }
+
+    fn wrap(&self, endpoint: Endpoint) -> Endpoint {
+        Handler::wrap(self, endpoint)
     }
 }
 
@@ -367,10 +380,16 @@ impl Timer {
     }
 }
 
-/// Sends the samples of one subscription, once the client has its answer.
+/// An open subscription, as a layer sees it. It sends the samples once the client has its answer.
 pub struct Feed(Box<dyn FnOnce(Sink) -> Running + Send>);
 
 type Running = Pin<Box<dyn Future<Output = ()> + Send>>;
+
+impl fmt::Debug for Feed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Feed").finish_non_exhaustive()
+    }
+}
 
 impl Feed {
     fn new<F, Fut>(run: F) -> Self
@@ -382,7 +401,7 @@ impl Feed {
     }
 
     /// Runs until the stream ends, or the subscription does.
-    pub fn run(self, notifier: Notifier, length: u32) -> impl Future<Output = ()> + Send {
+    pub(super) fn run(self, notifier: Notifier, length: u32) -> impl Future<Output = ()> + Send {
         let length = length as usize;
         (self.0)(Sink { notifier, length })
     }

@@ -81,6 +81,12 @@
 //! of different clients are handled at the same time, so handlers that share a value need a lock.
 //! [`Route::concurrent`] turns the order off for a route.
 //!
+//! # Layers
+//!
+//! A layer runs around handlers, for example to log requests or to check who sent them. You can put one
+//! on a handler, a route, a group of routes or the whole router. See [`AdsLayer`]. [`TimeoutLayer`] is
+//! one of them.
+//!
 //! # Errors that the router sends
 //!
 //! | Situation | Error |
@@ -99,6 +105,7 @@ mod app;
 mod error;
 mod extract;
 mod handler;
+mod layer;
 mod request;
 mod respond;
 mod route;
@@ -114,11 +121,12 @@ mod variable;
 pub use address::{Address, Offsets};
 pub use error::SetupError;
 pub use extract::{Client, Data, FromAdsRequest, RawData, State};
-pub use handler::Handler;
+pub use handler::{Handler, Layered};
+pub use layer::{AdsLayer, Next, Timeout, TimeoutLayer};
 pub use request::{Operation, Request};
-pub use respond::{IntoAdsData, IntoAdsState, IntoWriteResult};
+pub use respond::{IntoAdsData, IntoAdsState, IntoWriteResult, Response};
 pub use route::{Route, read, read_write, subscribe, write};
 pub use router::AdsDeviceRouter;
 pub use serve::serve;
-pub use subscribe::{IntoSamples, PollHandler, Samples, Subscribe, poll};
+pub use subscribe::{Feed, IntoSamples, PollHandler, Samples, Subscribe, poll};
 pub use variable::{Changes, Variable};

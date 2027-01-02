@@ -1,8 +1,10 @@
 use super::*;
 use crate::devices::tokio::AdsDevice as Server;
-use std::future::pending;
+use std::future::{Future, pending};
+use std::pin::Pin;
 use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
 use std::time::Duration;
 use tcads_client::devices::tokio::{AdsDevice, NotificationReceiver};
 use tcads_core::protocol::{AdsReadRequest, AdsReadResponse};
@@ -18,6 +20,9 @@ use tokio::task::JoinHandle;
 use tokio::time::{Instant, timeout};
 use tokio_stream::wrappers::WatchStream;
 use tokio_stream::{Stream, StreamExt};
+use tower::layer::layer_fn;
+use tower::limit::ConcurrencyLimitLayer;
+use tower::{Layer, Service, ServiceBuilder, service_fn};
 
 const OVEN: u32 = 0x1000;
 const SOON: Duration = Duration::from_secs(5);
@@ -1053,4 +1058,387 @@ async fn a_variable_works_with_and_without_a_state() {
     }
     let only_read = Err(AdsReturnCode::AdsErrDeviceSrvNotSupp);
     assert_eq!(write_at(&client, 0, &[9]).await, only_read);
+}
+
+// Layers and groups
+
+type Log = Arc<Mutex<Vec<String>>>;
+
+/// Writes its name, the operation, and how it ended.
+#[derive(Clone)]
+struct LogLayer(&'static str, Log);
+
+#[derive(Clone)]
+struct LogService<S>(LogLayer, S);
+
+fn log(name: &'static str, log: &Log) -> LogLayer {
+    LogLayer(name, log.clone())
+}
+
+impl<S> Layer<S> for LogLayer {
+    type Service = LogService<S>;
+
+    fn layer(&self, inner: S) -> LogService<S> {
+        LogService(self.clone(), inner)
+    }
+}
+
+impl<S> Service<Request> for LogService<S>
+where
+    S: Service<Request, Response = Response, Future: Send + 'static>,
+{
+    type Response = Response;
+    type Error = S::Error;
+    type Future = Pin<Box<dyn Future<Output = Result<Response, S::Error>> + Send>>;
+
+    fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), S::Error>> {
+        self.1.poll_ready(cx)
+    }
+
+    fn call(&mut self, request: Request) -> Self::Future {
+        let (LogLayer(name, log), operation) = (self.0.clone(), request.operation());
+        let answer = self.1.call(request);
+        Box::pin(async move {
+            let answer = answer.await;
+            let ended = if answer.is_ok() { "ok" } else { "error" };
+            log.lock()
+                .unwrap()
+                .push(format!("{name} {operation:?} {ended}"));
+            answer
+        })
+    }
+}
+
+/// What was logged since the last call. The innermost layer comes first.
+fn taken(log: &Log) -> Vec<String> {
+    std::mem::take(&mut log.lock().unwrap())
+}
+
+fn refuse() -> impl AdsLayer + Clone + Sync {
+    layer_fn(|_: Next| {
+        service_fn(async |_: Request| Err::<Response, _>(AdsReturnCode::AdsErrDeviceAccessDenied))
+    })
+}
+
+const DENIED: AdsReturnCode = AdsReturnCode::AdsErrDeviceAccessDenied;
+
+async fn ignore(_: RawData) {}
+
+#[tokio::test]
+async fn layers_run_at_four_levels_from_the_outside_in() {
+    let all = Log::default();
+    let group = router_without_info()
+        .layer(log("group 1", &all))
+        .route(
+            (OVEN, 0),
+            read(
+                one.layer(log("handler 1", &all))
+                    .layer(log("handler 2", &all)),
+            )
+            .layer(log("route 1", &all))
+            .write(ignore)
+            .layer(log("route 2", &all)),
+        )
+        .layer(log("group 2", &all));
+    let app = router()
+        .layer(log("router 1", &all))
+        .merge(group)
+        .route((OVEN, 1), read(one))
+        .layer(log("router 2", &all));
+    let client = connect(app);
+
+    read_at(&client, at(0), 1).await.unwrap();
+    let names = [
+        "handler 1",
+        "handler 2",
+        "route 1",
+        "route 2",
+        "group 1",
+        "group 2",
+        "router 1",
+        "router 2",
+    ];
+    assert_eq!(taken(&all), names.map(|name| format!("{name} Read ok")));
+
+    write_at(&client, 0, &[1]).await.unwrap();
+    assert_eq!(
+        taken(&all),
+        names[2..]
+            .iter()
+            .map(|name| format!("{name} Write ok"))
+            .collect::<Vec<_>>()
+    );
+
+    // Outside of the group, and where there is no route.
+    read_at(&client, at(1), 1).await.unwrap();
+    assert_eq!(taken(&all), ["router 1 Read ok", "router 2 Read ok"]);
+    read_at(&client, at(2), 1).await.unwrap_err();
+    assert_eq!(taken(&all), ["router 1 Read error", "router 2 Read error"]);
+    client.read_device_info(server()).await.unwrap();
+    client.read_state(server()).await.unwrap();
+    client
+        .write_control(server(), AdsState::Stop, 0, &[])
+        .await
+        .unwrap_err();
+    assert_eq!(
+        taken(&all),
+        [
+            "router 1 ReadDeviceInfo ok",
+            "router 2 ReadDeviceInfo ok",
+            "router 1 ReadState ok",
+            "router 2 ReadState ok",
+            "router 1 WriteControl error",
+            "router 2 WriteControl error",
+        ]
+    );
+}
+
+fn router_without_info<S>() -> AdsDeviceRouter<S> {
+    AdsDeviceRouter::new()
+}
+
+#[tokio::test]
+async fn a_group_can_restrict_one_operation_of_an_address() {
+    let operators = router_without_info()
+        .route((OVEN, 0), write(ignore))
+        .route((OVEN, 0..10), read(two))
+        .layer(refuse());
+    let app = router()
+        .route((OVEN, 0), read(one))
+        .merge(operators)
+        .route((OVEN, 5), write(ignore.layer(refuse())).read(three));
+    let client = connect(app);
+    assert_eq!(read_at(&client, at(0), 1).await, Ok(vec![1]));
+    assert_eq!(write_at(&client, 0, &[1]).await, Err(DENIED));
+    assert_eq!(read_at(&client, at(1), 1).await, Err(DENIED));
+    assert_eq!(read_at(&client, at(5), 1).await, Ok(vec![3]));
+    assert_eq!(write_at(&client, 5, &[1]).await, Err(DENIED));
+}
+
+#[tokio::test]
+async fn groups_in_groups_can_have_their_own_state() {
+    let all = Log::default();
+    let get = async |State(value): State<u8>| Data(value);
+    let inner = router_without_info()
+        .route((OVEN, 1), read(get))
+        .layer(log("inner", &all))
+        .with_state(1);
+    let outer = router_without_info()
+        .route((OVEN, 2), read(get))
+        .layer(log("outer", &all))
+        .with_state(2)
+        .merge(inner);
+    let client = connect(
+        router()
+            .route((OVEN, 3), read(get))
+            .merge(outer)
+            .with_state(3),
+    );
+    for (value, logged) in [
+        (1, &["inner Read ok", "outer Read ok"][..]),
+        (2, &["outer Read ok"]),
+        (3, &[]),
+    ] {
+        assert_eq!(read_at(&client, at(value.into()), 1).await, Ok(vec![value]));
+        assert_eq!(taken(&all), logged);
+    }
+}
+
+#[tokio::test]
+async fn each_part_of_a_sum_command_passes_the_layers() {
+    let all = Log::default();
+    let secret = router_without_info()
+        .route((OVEN, 1), read(two))
+        .layer(refuse());
+    let client = connect(
+        router()
+            .route((OVEN, 0), read(one))
+            .merge(secret)
+            .layer(log("all", &all)),
+    );
+    let parts = [at(0), at(1), (1.into(), 0.into())]
+        .map(|(group, offset)| SumReadRequest::new(group, offset, 1));
+    let results = client.read_multi(server(), parts).await.unwrap();
+    let expected = [
+        Ok(&[1][..]),
+        Err(DENIED),
+        Err(AdsReturnCode::AdsErrDeviceInvalidGrp),
+    ];
+    assert_eq!(results.iter().collect::<Vec<_>>(), expected);
+    assert_eq!(
+        taken(&all),
+        ["all Read ok", "all Read error", "all Read error"]
+    );
+}
+
+#[tokio::test]
+async fn a_layer_runs_once_for_a_subscription() {
+    let all = Log::default();
+    let app = router()
+        .route((OVEN, 0), subscribe(poll(one.layer(log("poll", &all)))))
+        .route(
+            (OVEN, 1),
+            subscribe(
+                (async || Samples::every(tokio_stream::iter([Data(1u8), Data(2)])))
+                    .layer(log("stream", &all)),
+            ),
+        )
+        .route((OVEN, 2), subscribe(poll(one)).layer(refuse()));
+    let client = connect(app);
+    for (offset, name) in [(0, "poll"), (1, "stream")] {
+        let mut samples = Subscriber::open(&client, offset, attributes(1, CYCLIC, 1))
+            .await
+            .unwrap();
+        samples.next().await;
+        samples.next().await;
+        assert_eq!(taken(&all), [format!("{name} Subscribe ok")]);
+    }
+    let refused = Subscriber::open(&client, 2, attributes(1, CYCLIC, 1)).await;
+    assert_eq!(refused.map(drop), Err(DENIED));
+}
+
+#[tokio::test]
+async fn slow_handlers_get_a_timeout() {
+    let timeout = TimeoutLayer::new(Duration::from_millis(20));
+    let app = router()
+        .route((OVEN, 0), read(pending::<Data<u8>>))
+        .route((OVEN, 1), read(one).subscribe(poll(one)))
+        .layer(timeout);
+    let client = connect(app);
+    assert_eq!(
+        read_at(&client, at(0), 1).await,
+        Err(AdsReturnCode::AdsErrDeviceTimeout)
+    );
+    assert_eq!(read_at(&client, at(1), 1).await, Ok(vec![1]));
+    // The subscription lasts longer than the timeout.
+    let mut samples = Subscriber::open(&client, 1, attributes(1, CYCLIC, 30))
+        .await
+        .unwrap();
+    for _ in 0..3 {
+        assert_eq!(samples.next().await, [1]);
+    }
+}
+
+#[tokio::test]
+async fn layers_of_tower_work() {
+    let all = Log::default();
+    // The first one is the outermost.
+    let stack = ServiceBuilder::new()
+        .layer(tower::timeout::TimeoutLayer::new(Duration::from_millis(20)))
+        .layer(log("top", &all))
+        .layer(log("bottom", &all));
+    let app = router()
+        .route((OVEN, 0), read(one))
+        .route((OVEN, 1), read(pending::<Data<u8>>))
+        .layer(stack);
+    let client = connect(app);
+    assert_eq!(read_at(&client, at(0), 1).await, Ok(vec![1]));
+    assert_eq!(taken(&all), ["bottom Read ok", "top Read ok"]);
+    // An error that the router does not know.
+    assert_eq!(
+        read_at(&client, at(1), 1).await,
+        Err(AdsReturnCode::AdsErrDeviceError)
+    );
+}
+
+#[tokio::test]
+async fn a_limit_counts_for_the_whole_group() {
+    let running = Arc::new((AtomicU32::new(0), AtomicU32::new(0)));
+    let slow = async |State(running): State<Arc<(AtomicU32, AtomicU32)>>| {
+        let now = running.0.fetch_add(1, SeqCst) + 1;
+        running.1.fetch_max(now, SeqCst);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        running.0.fetch_sub(1, SeqCst);
+        Data(1u8)
+    };
+    for (limit, most) in [(1, 1), (10, 3)] {
+        let group = router_without_info()
+            .route((OVEN, 0), read(slow).concurrent())
+            .route((OVEN, 1), read(slow).concurrent())
+            .route((OVEN, 2), read(slow).concurrent())
+            .layer(ConcurrencyLimitLayer::new(limit));
+        running.1.store(0, SeqCst);
+        let client = connect(router().merge(group).with_state(running.clone()));
+        let read = |offset| read_at(&client, at(offset), 1);
+        let results = tokio::join!(read(0), read(1), read(2));
+        assert_eq!(results, (Ok(vec![1]), Ok(vec![1]), Ok(vec![1])));
+        assert_eq!(running.1.load(SeqCst), most);
+    }
+}
+
+#[tokio::test]
+async fn layers_see_errors_and_panics_and_can_answer() {
+    let all = Log::default();
+    let answer = layer_fn(|_: Next| {
+        service_fn(async |_: Request| Ok::<_, AdsReturnCode>(Response::Data(vec![1, 2])))
+    });
+    let broken = layer_fn(|_: Next| {
+        service_fn(async |_: Request| -> Result<Response, AdsReturnCode> { panic!("on purpose") })
+    });
+    let app = router()
+        .route(
+            (OVEN, 0),
+            read(async || -> Data<u8> { panic!("on purpose") }),
+        )
+        .route((OVEN, 1), read(async || Data(0u32)))
+        .route((OVEN, 2), read(one).layer(answer))
+        .route((OVEN, 3), read(one).layer(broken))
+        .layer(log("all", &all));
+    let client = connect(app);
+    assert_eq!(
+        read_at(&client, at(0), 1).await,
+        Err(AdsReturnCode::AdsErrDeviceSrvNotSupp)
+    );
+    assert_eq!(
+        read_at(&client, at(1), 1).await,
+        Err(AdsReturnCode::AdsErrDeviceInvalidSize)
+    );
+    assert_eq!(taken(&all), ["all Read error", "all Read error"]);
+    assert_eq!(read_at(&client, at(2), 2).await, Ok(vec![1, 2]));
+    assert_eq!(
+        read_at(&client, at(2), 1).await,
+        Err(AdsReturnCode::AdsErrDeviceInvalidSize)
+    );
+    assert_eq!(
+        read_at(&client, at(3), 1).await,
+        Err(AdsReturnCode::AdsErrDeviceSrvNotSupp)
+    );
+}
+
+#[test]
+fn mistakes_in_groups_are_found() {
+    let version = AdsDeviceVersion::new(1, 0, 0);
+    let groups = [
+        (
+            "device_info",
+            router_without_info().device_info("Group", version),
+        ),
+        (
+            "read_state",
+            router_without_info().read_state(async || AdsState::Run),
+        ),
+        (
+            "write_control",
+            router_without_info().write_control(async || ()),
+        ),
+        (
+            "target",
+            router_without_info().target(AdsTypeTarget::X64_4026),
+        ),
+    ];
+    for (setting, group) in groups {
+        let error = router().merge(group).finish().err();
+        assert_eq!(error, Some(SetupError::SettingInGroup(setting)));
+    }
+    let group = || router_without_info().route((OVEN, 0), read(one));
+    for app in [
+        router().merge(group()).merge(group().layer(refuse())),
+        router().route((OVEN, 0), read(two)).merge(group()),
+        router().route((OVEN, 0), read(one).read(two).layer(refuse())),
+    ] {
+        assert!(matches!(
+            app.finish(),
+            Err(SetupError::OverlappingRoutes { .. })
+        ));
+    }
 }

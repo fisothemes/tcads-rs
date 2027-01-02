@@ -23,6 +23,10 @@ pub enum SetupError {
         first: Address,
         second: Address,
     },
+    /// A router that was merged into another one sets something that only the outer one can have, such as
+    /// `device_info`.
+    #[error("a merged router must not use `{0}`, use it on the router that you serve")]
+    SettingInGroup(&'static str),
     /// The range of a route has no index offsets, such as `5..5`.
     #[error("a route has an empty range: {0}")]
     EmptyRange(Address),

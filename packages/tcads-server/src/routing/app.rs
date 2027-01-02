@@ -1,11 +1,12 @@
-use super::handler::{Answer, Endpoint, Reply, catch_panic};
+use super::handler::{Answer, Endpoint, catch_panic};
 use super::serve::Subscriptions;
 use super::subscribe::Feed;
 use super::table::{Missing, Table};
 use super::types::Types;
-use super::{Operation, Request};
+use super::{Operation, Request, Response};
 use crate::tasks::AdsRequest;
 use crate::tasks::responder::Responder;
+use std::future::ready;
 use std::sync::Arc;
 use tcads_core::{
     AdsDeviceVersion, AdsNotificationAttrib, AdsReturnCode, AdsState, AmsAddr, IndexGroup,
@@ -14,12 +15,57 @@ use tcads_core::{
 
 /// A checked router. Turns each request into calls of handlers, and answers it.
 pub struct App {
+    /// Takes every request. It has the layers of the whole router.
+    pub endpoint: Endpoint,
+    pub table: Arc<Table>,
+    pub types: Arc<Types>,
+}
+
+/// What a router has besides its routes.
+pub struct Device {
     pub name: String,
     pub version: AdsDeviceVersion,
-    pub table: Table,
     pub read_state: Option<Endpoint>,
     pub write_control: Option<Endpoint>,
-    pub types: Arc<Types>,
+}
+
+/// Calls the right handler for any request, without the layers of the whole router.
+pub fn dispatch(device: Device, table: Arc<Table>) -> Endpoint {
+    Arc::new(move |request| {
+        let answer = match request.operation {
+            Operation::ReadDeviceInfo => {
+                Ok(Response::DeviceInfo(device.version, device.name.clone()))
+            }
+            Operation::ReadState => match &device.read_state {
+                Some(endpoint) => return endpoint(request),
+                None => Ok(Response::State(AdsState::Run, 0)),
+            },
+            Operation::WriteControl => match &device.write_control {
+                Some(endpoint) => return endpoint(request),
+                None => Err(AdsReturnCode::AdsErrDeviceSrvNotSupp),
+            },
+            _ => return table.call(request),
+        };
+        Box::pin(ready(answer))
+    })
+}
+
+impl Table {
+    /// Calls the handler for the address of a request.
+    pub fn call(&self, request: Request) -> super::handler::Running {
+        let found = request
+            .address
+            .ok_or(Missing::Operation)
+            .and_then(|(group, offset)| self.find(request.operation, group, offset));
+        let code = match found {
+            Ok(entry) => return (entry.endpoint)(request),
+            // A PLC has a different error for this in a sum read.
+            Err(Missing::Group) if request.is_in_sum_read => AdsReturnCode::AdsErrDeviceInvalidGrp,
+            Err(Missing::Group | Missing::Operation) => AdsReturnCode::AdsErrDeviceSrvNotSupp,
+            Err(Missing::Offset) => AdsReturnCode::AdsErrDeviceInvalidOffset,
+        };
+        Box::pin(ready(Err(code)))
+    }
 }
 
 /// Who sent a request, and to whom.
@@ -79,15 +125,18 @@ impl App {
         subscriptions: &Subscriptions,
     ) -> crate::Result<()> {
         match request {
-            AdsRequest::ReadDeviceInfo(responder) => responder.ok(self.version, &self.name),
+            AdsRequest::ReadDeviceInfo(responder) => {
+                let request = self.request(Operation::ReadDeviceInfo, Caller::of(&responder));
+                match self.call(request).await {
+                    Ok(Response::DeviceInfo(version, name)) => responder.ok(version, name),
+                    Ok(_) => responder.err(AdsReturnCode::AdsErrDeviceError),
+                    Err(code) => responder.err(code),
+                }
+            }
             AdsRequest::ReadState(responder) => {
                 let request = self.request(Operation::ReadState, Caller::of(&responder));
-                let answer = match &self.read_state {
-                    Some(endpoint) => call(endpoint, request).await,
-                    None => Ok(Reply::State(AdsState::Run, 0)),
-                };
-                match answer {
-                    Ok(Reply::State(ads_state, device_state)) => {
+                match self.call(request).await {
+                    Ok(Response::State(ads_state, device_state)) => {
                         responder.ok(ads_state, device_state)
                     }
                     Ok(_) => responder.err(AdsReturnCode::AdsErrDeviceError),
@@ -105,11 +154,7 @@ impl App {
                     data,
                     ..self.request(Operation::WriteControl, Caller::of(&responder))
                 };
-                let answer = match &self.write_control {
-                    Some(endpoint) => call(endpoint, request).await,
-                    None => Err(AdsReturnCode::AdsErrDeviceSrvNotSupp),
-                };
-                match answer {
+                match self.call(request).await {
                     Ok(_) => responder.ok(),
                     Err(code) => responder.err(code),
                 }
@@ -121,7 +166,8 @@ impl App {
                 responder,
             } => {
                 let at = (index_group, index_offset);
-                match self.read(Caller::of(&responder), at, length).await {
+                let request = self.read(Caller::of(&responder), at, length);
+                match self.data(request).await {
                     Ok(data) => responder.ok(data),
                     Err(code) => responder.err(code),
                 }
@@ -133,8 +179,9 @@ impl App {
                 responder,
             } => {
                 let at = (index_group, index_offset);
-                match self.write(Caller::of(&responder), at, data).await {
-                    Ok(()) => responder.ok(),
+                let request = self.write(Caller::of(&responder), at, data);
+                match self.call(request).await {
+                    Ok(_) => responder.ok(),
                     Err(code) => responder.err(code),
                 }
             }
@@ -145,8 +192,9 @@ impl App {
                 data,
                 responder,
             } => {
-                let (caller, at) = (Caller::of(&responder), (index_group, index_offset));
-                match self.read_write(caller, at, read_length, data).await {
+                let at = (index_group, index_offset);
+                let request = self.read_write(Caller::of(&responder), at, read_length, data);
+                match self.data(request).await {
                     Ok(data) => responder.ok(data),
                     Err(code) => responder.err(code),
                 }
@@ -172,11 +220,11 @@ impl App {
                 let mut results = Vec::with_capacity(items.len());
                 for item in &items {
                     let at = (item.index_group(), item.index_offset());
-                    results.push(match self.table.find(Operation::Read, at.0, at.1) {
-                        // A PLC has a different error for this here than in a read.
-                        Err(Missing::Group) => Err(AdsReturnCode::AdsErrDeviceInvalidGrp),
-                        _ => self.read(caller, at, item.length()).await,
-                    });
+                    let request = Request {
+                        is_in_sum_read: true,
+                        ..self.read(caller, at, item.length())
+                    };
+                    results.push(self.data(request).await);
                 }
                 responder.ok(results)
             }
@@ -185,7 +233,8 @@ impl App {
                 let mut results = Vec::with_capacity(items.len());
                 for item in &items {
                     let at = (item.index_group(), item.index_offset());
-                    results.push(self.write(caller, at, item.data().to_vec()).await);
+                    let request = self.write(caller, at, item.data().to_vec());
+                    results.push(self.call(request).await.map(drop));
                 }
                 responder.ok(results)
             }
@@ -195,11 +244,11 @@ impl App {
                 for item in &items {
                     let at = (item.index_group(), item.index_offset());
                     let (length, data) = (item.read_length(), item.write_data().to_vec());
-                    results.push(self.read_write(caller, at, length, data).await);
+                    let request = self.read_write(caller, at, length, data);
+                    results.push(self.data(request).await);
                 }
                 responder.ok(results)
             }
-
             AdsRequest::SumAddNotification { items, responder } => {
                 let caller = Caller::of(&responder);
                 let (mut results, mut feeds) = (Vec::with_capacity(items.len()), Vec::new());
@@ -223,48 +272,29 @@ impl App {
         }
     }
 
-    async fn read(&self, caller: Caller, at: At, length: u32) -> Result<Vec<u8>, AdsReturnCode> {
-        self.data(
-            at,
-            Request {
-                address: Some(at),
-                length: Some(length),
-                ..self.request(Operation::Read, caller)
-            },
-        )
-        .await
+    fn read(&self, caller: Caller, at: At, length: u32) -> Request {
+        Request {
+            address: Some(at),
+            length: Some(length),
+            ..self.request(Operation::Read, caller)
+        }
     }
 
-    async fn write(&self, caller: Caller, at: At, data: Vec<u8>) -> Result<(), AdsReturnCode> {
-        self.data(
-            at,
-            Request {
-                address: Some(at),
-                data,
-                ..self.request(Operation::Write, caller)
-            },
-        )
-        .await
-        .map(drop)
+    fn write(&self, caller: Caller, at: At, data: Vec<u8>) -> Request {
+        Request {
+            address: Some(at),
+            data,
+            ..self.request(Operation::Write, caller)
+        }
     }
 
-    async fn read_write(
-        &self,
-        caller: Caller,
-        at: At,
-        length: u32,
-        data: Vec<u8>,
-    ) -> Result<Vec<u8>, AdsReturnCode> {
-        self.data(
-            at,
-            Request {
-                address: Some(at),
-                length: Some(length),
-                data,
-                ..self.request(Operation::ReadWrite, caller)
-            },
-        )
-        .await
+    fn read_write(&self, caller: Caller, at: At, length: u32, data: Vec<u8>) -> Request {
+        Request {
+            address: Some(at),
+            length: Some(length),
+            data,
+            ..self.request(Operation::ReadWrite, caller)
+        }
     }
 
     async fn subscribe(
@@ -279,32 +309,26 @@ impl App {
             attributes: Some(attributes),
             ..self.request(Operation::Subscribe, caller)
         };
-        match self.call(at, request).await? {
-            Reply::Samples(feed) => Ok(feed),
+        match self.call(request).await? {
+            Response::Samples(feed) => Ok(feed),
             _ => Err(AdsReturnCode::AdsErrDeviceError),
         }
     }
 
-    /// Calls the handler for a request with an address. Returns its data, which is empty for a write.
-    async fn data(&self, at: At, request: Request) -> Result<Vec<u8>, AdsReturnCode> {
+    /// Calls the handler for a request that reads, and returns its data.
+    async fn data(&self, request: Request) -> Result<Vec<u8>, AdsReturnCode> {
         let length = request.length;
-        match self.call(at, request).await? {
-            Reply::Data(data) if length.is_some_and(|length| data.len() > length as usize) => {
-                Err(AdsReturnCode::AdsErrDeviceInvalidSize)
-            }
-            Reply::Data(data) => Ok(data),
-            _ => Ok(Vec::new()),
+        // A handler checks the length itself, but a layer can answer too.
+        match self.call(request).await?.that_fits(length)? {
+            Response::Data(data) => Ok(data),
+            _ => Err(AdsReturnCode::AdsErrDeviceError),
         }
     }
 
-    async fn call(&self, at: At, request: Request) -> Answer {
-        let entry = self.table.find(request.operation, at.0, at.1);
-        let entry = entry.map_err(|missing| match missing {
-            Missing::Offset => AdsReturnCode::AdsErrDeviceInvalidOffset,
-            Missing::Group | Missing::Operation => AdsReturnCode::AdsErrDeviceSrvNotSupp,
-        })?;
-
-        call(&entry.endpoint, request).await
+    /// Passes a request through the layers to its handler. If one of them panics, only this request
+    /// fails.
+    async fn call(&self, request: Request) -> Answer {
+        catch_panic(async move { (self.endpoint)(request).await }).await
     }
 
     fn request(&self, operation: Operation, caller: Caller) -> Request {
@@ -318,11 +342,7 @@ impl App {
             attributes: None,
             data: Vec::new(),
             types: self.types.clone(),
+            is_in_sum_read: false,
         }
     }
-}
-
-/// Calls a handler. If it panics, only this request fails.
-async fn call(endpoint: &Endpoint, request: Request) -> Answer {
-    catch_panic(async move { endpoint(request).await }).await
 }
