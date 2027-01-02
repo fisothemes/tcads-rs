@@ -68,6 +68,9 @@ changes.
   `IndexGroup::PLC_DATA_BITS`.
 - `AdsTmcFile` loads the types and variables of a PLC project from its `.tmc` file, for example to write a server
   that stands in for the PLC. Turn on the feature `tmc` of `tcads` or `tcads-core`.
+- `AdsDeviceRouter` in `tcads-server` calls an async function for each index group and offset, so you don't need
+  one big `match`. It answers sum commands, converts values and sends notifications. `Variable` shares a value with
+  clients, and layers run code around the functions. Turn on the feature `routing` of `tcads` or `tcads-server`.
 
 ### Fixes
 

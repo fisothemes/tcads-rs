@@ -142,6 +142,9 @@ This server counts how often it is read. A PLC can read it with `ADSREAD` on por
 program with `AdsDevice::read`. Requests without an answer, here all others, get the error
 `AdsErrDeviceSrvNotSupp`.
 
+For a server with many addresses, turn on the feature `routing` and write an async function for each of them. The
+[`tcads-server` README][server] shows you how to do it.
+
 ### Create ADS requests
 
 `tcads::core` has the structures of the ADS protocol. This program creates a request and converts it to
@@ -194,11 +197,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## Features
 
-| Feature    | Default | Adds                                      |
-|------------|---------|-------------------------------------------|
-| `blocking` | yes     | Clients and servers that use threads      |
-| `tokio`    | no      | Async clients and servers                 |
-| `derive`   | no      | `tcads::derive`, macros such as `AdsType` |
+| Feature    | Default | Adds                                                                           |
+|------------|---------|--------------------------------------------------------------------------------|
+| `blocking` | yes     | Clients and servers that use threads                                           |
+| `tokio`    | no      | Async clients and servers                                                      |
+| `routing`  | no      | `tcads::server::routing`, an async function for each address. Includes `tokio` |
+| `derive`   | no      | `tcads::derive`, macros such as `AdsType`                                      |
 
 ## Further reading
 
